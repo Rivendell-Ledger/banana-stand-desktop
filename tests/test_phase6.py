@@ -347,10 +347,11 @@ def test_weekly_schedule_fills_earlier_days_in_the_month(client):
     hid, account = setup_household(client)
     # A weekly paycheck whose next due date is late in the month must still show
     # every earlier week — the month view is not only what remains.
-    rid = recurring.create(hid, "ACME PAYROLL", 200000, "weekly", (TODAY + timedelta(days=6)).isoformat(),
-                           kind="income")
-    row = recurring.get(hid, rid)
     first, last = budgets.month_bounds(budgets.month_key())
+    # Anchor late in the month so the earlier weeks are always in range, whatever today is.
+    late = date.fromisoformat(first).replace(day=25)
+    rid = recurring.create(hid, "ACME PAYROLL", 200000, "weekly", late.isoformat(), kind="income")
+    row = recurring.get(hid, rid)
     occ = recurring.occurrences_between(row, date.fromisoformat(first), date.fromisoformat(last))
     assert len(occ) >= 4
     assert occ[0] < date.fromisoformat(row["next_due_on"])

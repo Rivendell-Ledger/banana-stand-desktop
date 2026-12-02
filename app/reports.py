@@ -22,7 +22,7 @@ def _spend_by_category(household_id: int, start: str, end: str) -> dict[int, int
     rows = db.query_all(
         """SELECT category_id, SUM(amount_cents) AS total FROM transactions
            WHERE household_id = ? AND posted_on BETWEEN ? AND ?
-             AND deleted_at IS NULL AND is_pending = 0 AND is_transfer = 0 AND excluded = 0
+             AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0
              AND category_id IS NOT NULL AND amount_cents < 0
            GROUP BY category_id""",
         (household_id, start, end),
@@ -33,7 +33,7 @@ def _spend_by_category(household_id: int, start: str, end: str) -> dict[int, int
         """SELECT s.category_id, SUM(s.amount_cents) AS total
            FROM transaction_splits s JOIN transactions t ON t.id = s.transaction_id
            WHERE t.household_id = ? AND t.posted_on BETWEEN ? AND ?
-             AND t.deleted_at IS NULL AND t.is_pending = 0 AND t.is_transfer = 0 AND t.excluded = 0
+             AND t.deleted_at IS NULL AND t.is_transfer = 0 AND t.excluded = 0
              AND s.amount_cents < 0
            GROUP BY s.category_id""",
         (household_id, start, end),
@@ -97,13 +97,13 @@ def month_summary(household_id: int, month: str) -> dict:
     income = db.query_one(
         """SELECT COALESCE(SUM(amount_cents), 0) AS total FROM transactions
            WHERE household_id = ? AND posted_on BETWEEN ? AND ? AND amount_cents > 0
-             AND deleted_at IS NULL AND is_pending = 0 AND is_transfer = 0 AND excluded = 0""",
+             AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0""",
         (household_id, start, end),
     )["total"]
     expense = db.query_one(
         """SELECT COALESCE(SUM(amount_cents), 0) AS total FROM transactions
            WHERE household_id = ? AND posted_on BETWEEN ? AND ? AND amount_cents < 0
-             AND deleted_at IS NULL AND is_pending = 0 AND is_transfer = 0 AND excluded = 0""",
+             AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0""",
         (household_id, start, end),
     )["total"]
 
@@ -133,7 +133,7 @@ def month_summary(household_id: int, month: str) -> dict:
     merchants = db.query_all(
         """SELECT merchant, COUNT(*) AS n, SUM(amount_cents) AS total FROM transactions
            WHERE household_id = ? AND posted_on BETWEEN ? AND ? AND amount_cents < 0
-             AND deleted_at IS NULL AND is_pending = 0 AND is_transfer = 0 AND excluded = 0
+             AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0
            GROUP BY lower(merchant)
            ORDER BY total ASC LIMIT 10""",
         (household_id, start, end),
@@ -156,7 +156,7 @@ def month_summary(household_id: int, month: str) -> dict:
         "merchants": [{"name": m["merchant"], "count": m["n"], "total_cents": abs(int(m["total"]))} for m in merchants],
         "txn_count": db.query_one(
             """SELECT COUNT(*) AS n FROM transactions WHERE household_id = ? AND posted_on BETWEEN ? AND ?
-               AND deleted_at IS NULL AND is_pending = 0""",
+               AND deleted_at IS NULL""",
             (household_id, start, end),
         )["n"],
     }
@@ -173,7 +173,7 @@ def trend(household_id: int, months: int = 12) -> list[dict]:
                   SUM(CASE WHEN amount_cents < 0 THEN amount_cents ELSE 0 END) AS expense
            FROM transactions
            WHERE household_id = ? AND posted_on BETWEEN ? AND ?
-             AND deleted_at IS NULL AND is_pending = 0 AND is_transfer = 0 AND excluded = 0
+             AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0
            GROUP BY m""",
         (household_id, start, end),
     )

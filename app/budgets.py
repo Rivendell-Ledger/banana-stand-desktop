@@ -71,7 +71,7 @@ def income_history(household_id: int, month: str, months: int = 3) -> tuple[int,
                       COUNT(*) AS n
                FROM transactions
                WHERE household_id = ? AND posted_on BETWEEN ? AND ?
-                 AND deleted_at IS NULL AND is_pending = 0 AND is_transfer = 0 AND excluded = 0""",
+                 AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0""",
             (household_id, start, end),
         )
         if row and row["n"]:
@@ -86,7 +86,7 @@ def spent_map(household_id: int) -> dict[tuple[str, int], int]:
     spent: dict[tuple[str, int], int] = {}
     base = """SELECT substr(t.posted_on, 1, 7) AS m, %s AS category_id, SUM(%s) AS total
               FROM %s
-              WHERE %s AND t.deleted_at IS NULL AND t.is_pending = 0 AND t.excluded = 0
+              WHERE %s AND t.deleted_at IS NULL AND t.excluded = 0
                 AND t.is_transfer = 0 AND %s IS NOT NULL
               GROUP BY m, %s"""
     own = db.query_all(
@@ -418,7 +418,7 @@ def month_spend_curve(household_id: int, today: date | None = None) -> dict[str,
         rows = db.query_all(
             """SELECT posted_on, SUM(amount_cents) AS total FROM transactions
                WHERE household_id = ? AND posted_on BETWEEN ? AND ? AND amount_cents < 0
-                 AND deleted_at IS NULL AND is_pending = 0 AND is_transfer = 0 AND excluded = 0
+                 AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0
                GROUP BY posted_on""",
             (household_id, start, end))
         return {int(row["posted_on"][8:10]): abs(int(row["total"])) for row in rows}

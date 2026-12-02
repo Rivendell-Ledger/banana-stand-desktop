@@ -176,6 +176,12 @@ def upsert_transaction(household_id: int, item_pk: int, txn: dict, cats: dict[st
         (household_id, account["id"], posted_on, amount, merchant, category_id,
          1 if txn.get("pending") else 0, 1 if is_transfer else 0, item_pk, external_id, now, now),
     )
+    # A posted row supersedes its authorisation. Plaid sends the posted transaction under a new
+    # id and points back at the pending one; if that `removed` event is ever missed the
+    # authorisation would linger, and since pending charges count toward spend it would double.
+    superseded = txn.get("pending_transaction_id")
+    if superseded:
+        mark_removed(household_id, superseded)
     return "added"
 
 
