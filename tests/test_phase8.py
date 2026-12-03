@@ -1122,6 +1122,7 @@ def test_reports_controls_render_each_view(client):
     assert "sk-node" in flow and "sk-link" in flow
     assert 'class="sankey"' in flow
     assert ">Income<" in flow and ">Unspent<" in flow, "the flow starts at income and ends at uses"
+    assert "viz=sankey" in flow and "group=merchant" in flow, "month arrows keep the chosen view"
     assert 'class="donut"' not in flow
     assert "Top merchants" not in flow
 
@@ -1159,3 +1160,28 @@ def test_month_facts_report_largest_average_and_count(client):
     page = client.get(f"/reports?month={M}").text
     assert "Largest transaction" in page and "Average transaction" in page
     assert "Rent" in page
+
+
+def test_breakdown_switches_to_income(client):
+    hid, account = setup_household(client)
+    add_txn(hid, account, 500000, f"{M}-01", "Payroll", cat(hid, "paycheck"))
+    add_txn(hid, account, 25000, f"{M}-05", "Interest", cat(hid, "interest & dividends"))
+    add_txn(hid, account, -4000, f"{M}-03", "Kroger", cat(hid, "groceries"))
+
+    income = reports.month_summary(hid, M, mode="income")
+    assert income["mode"] == "income"
+    assert income["pie_total_cents"] == 525000
+    assert [row["name"] for row in income["rows"]] == ["Paycheck", "Interest & dividends"]
+    assert income["avg_cents"] == 262500
+    assert income["largest"]["name"] == "Payroll"
+    assert income["largest"]["amount_cents"] == 500000
+
+    flow = reports.month_summary(hid, M, mode="income", viz="sankey")["sankey"]
+    labels = [node["label"] for node in flow["nodes"]]
+    assert "Income" in labels and "Unspent" not in labels
+
+    page = client.get(f"/reports?month={M}&flow=income&group=merchant&viz=pie").text
+    assert 'value="income" checked' in page
+    assert "Share of income" in page
+    assert "Payroll" in page
+    assert "flow=income" in page

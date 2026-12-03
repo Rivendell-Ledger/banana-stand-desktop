@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Reports · {{ app_name }}{% endblock %}
 
-{% macro metrics(row) -%}
+{% macro metrics(row, up_is_good=False) -%}
 <span class="report-spent">{{ row.spent_cents|money }}</span>
 <span class="report-share">{{ '%.0f%%'|format(row.share_pct) }}</span>
-<span class="report-delta {{ 'neg' if row.delta_cents > 0 else ('pos' if row.delta_cents < 0 else 'muted') }}">
+<span class="report-delta {{ 'pos' if (row.delta_cents > 0) == up_is_good else ('neg' if row.delta_cents < 0 else 'muted') }}">
   {% if row.prev_cents %}
     {{ row.delta_cents|money(signed=True) }}
     {% if row.delta_pct is not none %}<span class="muted">{{ '%+.0f'|format(row.delta_pct) }}%</span>{% endif %}
@@ -19,8 +19,8 @@
     <p class="sub">{{ r.label }} · {{ r.txn_count }} transaction{{ '' if r.txn_count == 1 else 's' }}</p>
   </div>
   <div class="head-actions">
-    <a class="btn btn-ghost" href="/reports?month={{ r.prev }}&group={{ r.dimension }}&viz={{ r.viz }}">← {{ r.prev }}</a>
-    <a class="btn btn-ghost" href="/reports?month={{ r.next }}&group={{ r.dimension }}&viz={{ r.viz }}">{{ r.next }} →</a>
+    <a class="btn btn-ghost" data-report-nav href="/reports?month={{ r.prev }}&group={{ r.dimension }}&viz={{ r.viz }}&flow={{ r.mode }}">← {{ r.prev }}</a>
+    <a class="btn btn-ghost" data-report-nav href="/reports?month={{ r.next }}&group={{ r.dimension }}&viz={{ r.viz }}&flow={{ r.mode }}">{{ r.next }} →</a>
     <a class="btn btn-primary" href="/reports/export.csv?month={{ r.month }}">Export CSV</a>
   </div>
 </div>
@@ -46,6 +46,7 @@
   </div>
 </section>
 
+<div id="reports-live" class="report-live">
 <section class="card">
   <h2 class="card-title">This month</h2>
   <div class="report-facts">
@@ -62,37 +63,52 @@
     <div class="report-fact">
       <p class="label">Average transaction</p>
       <p class="fact-value">{{ r.avg_cents|money }}</p>
-      <p class="fact-note">across {{ r.spend_count }} spending transaction{{ '' if r.spend_count == 1 else 's' }}</p>
+      <p class="fact-note">across {{ r.flow_count }} {{ 'spending' if r.mode == 'expense' else 'income' }} transaction{{ '' if r.flow_count == 1 else 's' }}</p>
     </div>
     <div class="report-fact">
       <p class="label">Transactions</p>
       <p class="fact-value">{{ r.txn_count }}</p>
-      <p class="fact-note">this month, income included</p>
+      <p class="fact-note">this month, both directions</p>
     </div>
   </div>
 </section>
 
-<div id="reports-live" class="report-live">
 <section class="card">
   <div class="report-card-head">
     <h2 class="card-title">Breakdown</h2>
     <form class="report-controls" method="get" action="/reports" data-report-controls>
       <input type="hidden" name="month" value="{{ r.month }}">
+      <div class="flow-toggle" role="group" aria-label="Breakdown direction">
+        <label class="flow-opt">
+          <input type="radio" name="flow" value="expense" {{ 'checked' if r.mode == 'expense' }}>
+          <span>Expenses</span>
+        </label>
+        <label class="flow-opt">
+          <input type="radio" name="flow" value="income" {{ 'checked' if r.mode == 'income' }}>
+          <span>Income</span>
+        </label>
+      </div>
       <label class="report-control">
         <span>Chart</span>
-        <select class="input" name="viz" aria-label="Chart type">
-          <option value="pie" {{ 'selected' if r.viz == 'pie' }}>Pie</option>
-          <option value="sankey" {{ 'selected' if r.viz == 'sankey' }}>Sankey</option>
-          <option value="treemap" {{ 'selected' if r.viz == 'treemap' }}>Tree map</option>
-        </select>
+        <span class="select-wrap">
+          <select class="input" name="viz" aria-label="Chart type">
+            <option value="pie" {{ 'selected' if r.viz == 'pie' }}>Pie</option>
+            <option value="sankey" {{ 'selected' if r.viz == 'sankey' }}>Sankey</option>
+            <option value="treemap" {{ 'selected' if r.viz == 'treemap' }}>Tree map</option>
+          </select>
+          <svg class="select-caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg>
+        </span>
       </label>
       <label class="report-control">
         <span>Display</span>
-        <select class="input" name="group" aria-label="Break down by">
-          <option value="category" {{ 'selected' if r.dimension == 'category' }}>Category</option>
-          <option value="merchant" {{ 'selected' if r.dimension == 'merchant' }}>Merchant</option>
-          <option value="group" {{ 'selected' if r.dimension == 'group' }}>Group</option>
-        </select>
+        <span class="select-wrap">
+          <select class="input" name="group" aria-label="Break down by">
+            <option value="category" {{ 'selected' if r.dimension == 'category' }}>Category</option>
+            <option value="merchant" {{ 'selected' if r.dimension == 'merchant' }}>Merchant</option>
+            <option value="group" {{ 'selected' if r.dimension == 'group' }}>Group</option>
+          </select>
+          <svg class="select-caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg>
+        </span>
       </label>
       <noscript><button class="btn btn-ghost" type="submit">Apply</button></noscript>
     </form>
@@ -103,7 +119,7 @@
     <div class="breakdown-visual">
       {% if r.viz == 'pie' %}
       <div class="donut-wrap">
-        <svg class="donut" viewBox="0 0 42 42" role="img" aria-label="Share of spending by {{ r.dim_singular|lower }}">
+        <svg class="donut" viewBox="0 0 42 42" role="img" aria-label="Share of {{ r.flow_title|lower }} by {{ r.dim_singular|lower }}">
           <circle class="donut-track" cx="21" cy="21" r="15.915"></circle>
           {% for s in r.pie %}
           <circle class="donut-seg seg-{{ s.cls }}{% if s.other %} is-other{% endif %}" cx="21" cy="21" r="15.915"
@@ -113,14 +129,14 @@
         </svg>
         <div class="donut-center">
           <strong>{{ r.pie_total_cents|money }}</strong>
-          <span>spent</span>
+          <span>{{ r.flow_noun }}</span>
         </div>
       </div>
       {% elif r.viz == 'sankey' and r.sankey %}
       <div class="chart-scroll sankey-scroll">
         <svg class="sankey" viewBox="0 0 {{ r.sankey.width }} {{ r.sankey.height }}"
              preserveAspectRatio="xMinYMin meet"
-             role="img" aria-label="Spending flow by {{ r.dim_singular|lower }}">
+             role="img" aria-label="{{ r.flow_title }} flow by {{ r.dim_singular|lower }}">
           {% for l in r.sankey.links %}
           <path class="sk-link {% if l.tone %}tone-{{ l.tone }}{% else %}seg-{{ l.cls }}{% endif %}" d="{{ l.d }}"><title>{{ l.title }}</title></path>
           {% endfor %}
@@ -160,10 +176,10 @@
               <span class="report-fill report-row-fill seg-{{ row.cls }}" data-pct="{{ '%.1f'|format(row.share_pct) }}" aria-hidden="true"></span>
               <span class="report-name">
                 <span class="dot seg-{{ row.cls }}"></span>
-                <span class="other-caret" aria-hidden="true">▸</span>
                 Other <span class="muted">{{ r.other_rows|length }}</span>
+                <span class="other-caret" aria-hidden="true">▸</span>
               </span>
-              {{ metrics(row) }}
+              {{ metrics(row, r.mode == 'income') }}
             </summary>
             <div class="other-body">
               <div class="other-head" aria-hidden="true">
@@ -185,12 +201,12 @@
         <li class="report-row has-fill">
           <span class="report-fill report-row-fill seg-{{ row.cls }}" data-pct="{{ '%.1f'|format(row.share_pct) }}" aria-hidden="true"></span>
           <span class="report-name"><span class="dot seg-{{ row.cls }}"></span>{{ row.name }}</span>
-          {{ metrics(row) }}
+          {{ metrics(row, r.mode == 'income') }}
         </li>
         {% endif %}
         {% endfor %}
       </ul>
-      <p class="field-hint">Bars show each line's share of this month's spending. “vs last month” is the change from {{ r.prev }} — red means more.{% if r.other_rows %} Tap <strong>Other</strong> to see what it holds.{% endif %}</p>
+      <p class="field-hint">Bars show each line's share of this month's {{ r.flow_title|lower }}. “vs last month” is the change from {{ r.prev }} — {{ 'red' if r.mode == 'expense' else 'green' }} means more.{% if r.other_rows %} Tap <strong>Other</strong> to see what it holds.{% endif %}</p>
     </div>
   </div>
   {% else %}

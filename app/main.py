@@ -3398,12 +3398,13 @@ async def retirement_save(request: Request):
 
 
 @app.get("/reports", response_class=HTMLResponse)
-def reports_page(request: Request, month: str = "", viz: str = "", group: str = ""):
+def reports_page(request: Request, month: str = "", viz: str = "", group: str = "",
+                 flow: str = ""):
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
     hid = user["household_id"]
-    summary = reports.month_summary(hid, month or budgets.month_key(), group=group, viz=viz)
+    summary = reports.month_summary(hid, month or budgets.month_key(), group=group, viz=viz, mode=flow)
     trend = reports.trend(hid, 12)
     scale = reports.trend_scale(max([t["expense_cents"] for t in trend] + [1]))
     return render(request, "reports.html", r=summary, trend=trend,

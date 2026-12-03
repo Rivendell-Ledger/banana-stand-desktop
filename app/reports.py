@@ -24,11 +24,14 @@ def _category_names(household_id: int) -> dict[int, dict]:
     return {c["id"]: c for c in categories.list_categories(household_id)}
 
 
-def _spend_by_category(household_id: int, start: str, end: str) -> dict[int, dict]:
-    """Spend per category for a date range: ``{id: {total, count}}``.
+def _flow_by_category(household_id: int, start: str, end: str,
+                      positive: bool = False) -> dict[int, dict]:
+    """Money in or out per category: ``{id: {total, count}}``.
 
-    Splits are attributed to their line and count once for that line.
+    ``positive`` selects income (money in); otherwise spending. Splits are
+    attributed to their line and count once for that line.
     """
+    direction = "> 0" if positive else "< 0"
     out: dict[int, dict] = {}
 
     def add(cat_id: int, total, count) -> None:
@@ -37,10 +40,10 @@ def _spend_by_category(household_id: int, start: str, end: str) -> dict[int, dic
         bucket["count"] += int(count or 0)
 
     rows = db.query_all(
-        """SELECT category_id, SUM(amount_cents) AS total, COUNT(*) AS n FROM transactions
+        f"""SELECT category_id, SUM(amount_cents) AS total, COUNT(*) AS n FROM transactions
            WHERE household_id = ? AND posted_on BETWEEN ? AND ?
              AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0
-             AND category_id IS NOT NULL AND amount_cents < 0
+             AND category_id IS NOT NULL AND amount_cents {direction}
            GROUP BY category_id""",
         (household_id, start, end),
     )
@@ -48,12 +51,12 @@ def _spend_by_category(household_id: int, start: str, end: str) -> dict[int, dic
         add(row["category_id"], row["total"], row["n"])
 
     split_rows = db.query_all(
-        """SELECT s.category_id, SUM(s.amount_cents) AS total,
+        f"""SELECT s.category_id, SUM(s.amount_cents) AS total,
                   COUNT(DISTINCT s.transaction_id) AS n
            FROM transaction_splits s JOIN transactions t ON t.id = s.transaction_id
            WHERE t.household_id = ? AND t.posted_on BETWEEN ? AND ?
              AND t.deleted_at IS NULL AND t.is_transfer = 0 AND t.excluded = 0
-             AND s.amount_cents < 0
+             AND s.amount_cents {direction}
            GROUP BY s.category_id""",
         (household_id, start, end),
     )
@@ -62,14 +65,16 @@ def _spend_by_category(household_id: int, start: str, end: str) -> dict[int, dic
     return out
 
 
-def _merchant_totals(household_id: int, start: str, end: str) -> dict[str, dict]:
-    """Spend per merchant for a date range, keyed on the case-folded name."""
+def _merchant_totals(household_id: int, start: str, end: str,
+                     positive: bool = False) -> dict[str, dict]:
+    """Money in or out per merchant, keyed on the case-folded name."""
+    direction = "> 0" if positive else "< 0"
     rows = db.query_all(
-        """SELECT lower(COALESCE(NULLIF(TRIM(merchant), ''), 'No merchant')) AS key,
+        f"""SELECT lower(COALESCE(NULLIF(TRIM(merchant), ''), 'No merchant')) AS key,
                   MAX(COALESCE(NULLIF(TRIM(merchant), ''), 'No merchant')) AS name,
                   COUNT(*) AS n, SUM(amount_cents) AS total
            FROM transactions
-           WHERE household_id = ? AND posted_on BETWEEN ? AND ? AND amount_cents < 0
+           WHERE household_id = ? AND posted_on BETWEEN ? AND ? AND amount_cents {direction}
              AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0
            GROUP BY lower(COALESCE(NULLIF(TRIM(merchant), ''), 'No merchant'))""",
         (household_id, start, end),
@@ -110,6 +115,11 @@ def normalize_dimension(value: str | None) -> str:
 
 def normalize_viz(value: str | None) -> str:
     return value if value in VIZ_TYPES else "pie"
+
+
+def normalize_mode(value: str | None) -> str:
+    """Breakdown direction: money out (default) or money in."""
+    return "income" if value == "income" else "expense"
 
 
 PIE_SLICES = 8
@@ -253,17 +263,18 @@ def _with_deltas(rows: list[dict], previous_total, total_spent: int) -> list[dic
 
 
 def _dimension_rows(household_id: int, month: str, dimension: str,
-                    names: dict[int, dict]) -> tuple[list[dict], int]:
+                    names: dict[int, dict], mode: str = "expense") -> tuple[list[dict], int]:
     """Rows for one Display selection: category, merchant or rolled-up group."""
+    positive = mode == "income"
     start, end = _month_bounds(month)
     prev = budgets.shift_month(month, -1)
     prev_start, prev_end = _month_bounds(prev)
-    current = _spend_by_category(household_id, start, end)
-    previous = _spend_by_category(household_id, prev_start, prev_end)
+    current = _flow_by_category(household_id, start, end, positive)
+    previous = _flow_by_category(household_id, prev_start, prev_end, positive)
 
     if dimension == "merchant":
-        now = _merchant_totals(household_id, start, end)
-        before = _merchant_totals(household_id, prev_start, prev_end)
+        now = _merchant_totals(household_id, start, end, positive)
+        before = _merchant_totals(household_id, prev_start, prev_end, positive)
         rows = [
             {"id": key, "name": value["name"], "count": value["count"],
              "spent_cents": value["total"], "prev_cents": before.get(key, {}).get("total", 0)}
@@ -275,7 +286,7 @@ def _dimension_rows(household_id: int, month: str, dimension: str,
     category_rows = []
     for cat_id, bucket in current.items():
         cat = names.get(cat_id, {"name": "Unknown", "kind": "expense"})
-        if cat.get("kind") == "income":
+        if not positive and cat.get("kind") == "income":
             continue
         category_rows.append({
             "id": cat_id,
@@ -311,11 +322,13 @@ def _dimension_rows(household_id: int, month: str, dimension: str,
 
 
 def month_summary(household_id: int, month: str, group: str = "category",
-                  viz: str = "pie") -> dict:
+                  viz: str = "pie", mode: str = "expense") -> dict:
     if not valid_month(month):
         month = budgets.month_key()
     dimension = normalize_dimension(group)
     viz = normalize_viz(viz)
+    mode = normalize_mode(mode)
+    positive = mode == "income"
     start, end = _month_bounds(month)
     prev = budgets.shift_month(month, -1)
     names = _category_names(household_id)
@@ -333,24 +346,29 @@ def month_summary(household_id: int, month: str, group: str = "category",
         (household_id, start, end),
     )["total"]
 
-    rows, total_spent = _dimension_rows(household_id, month, dimension, names)
+    rows, total_spent = _dimension_rows(household_id, month, dimension, names, mode)
     pie = breakdown_pie(rows)
     if viz == "treemap":
         pie = treemap_rects(pie)
-    flow = sankey(month, dimension, rows, int(income), abs(int(expense))) if viz == "sankey" else None
+    if viz == "sankey":
+        # Income mode fans the month's income into its own buckets; there is no
+        # "unspent"/"from savings" leg because both sides are the same total.
+        flow = sankey(month, dimension, rows, int(income), int(income) if positive else abs(int(expense)))
+    else:
+        flow = None
     other_rows = [dict(r) for r in rows[PIE_SLICES:]]
 
-    spending = db.query_one(
-        """SELECT COUNT(*) AS n FROM transactions
-           WHERE household_id = ? AND posted_on BETWEEN ? AND ? AND amount_cents < 0
+    flow_count = db.query_one(
+        f"""SELECT COUNT(*) AS n FROM transactions
+           WHERE household_id = ? AND posted_on BETWEEN ? AND ? AND amount_cents {"< 0" if not positive else "> 0"}
              AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0""",
         (household_id, start, end),
     )["n"]
     largest = db.query_one(
-        """SELECT merchant, amount_cents, posted_on FROM transactions
-           WHERE household_id = ? AND posted_on BETWEEN ? AND ? AND amount_cents < 0
+        f"""SELECT merchant, amount_cents, posted_on FROM transactions
+           WHERE household_id = ? AND posted_on BETWEEN ? AND ? AND amount_cents {"< 0" if not positive else "> 0"}
              AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0
-           ORDER BY amount_cents ASC, id ASC LIMIT 1""",
+           ORDER BY amount_cents {"ASC" if not positive else "DESC"}, id ASC LIMIT 1""",
         (household_id, start, end),
     )
 
@@ -377,8 +395,13 @@ def month_summary(household_id: int, month: str, group: str = "category",
         "viz": viz,
         "dim_singular": DIMENSIONS[dimension]["singular"],
         "dim_plural": DIMENSIONS[dimension]["plural"],
-        "spend_count": int(spending),
-        "avg_cents": (abs(int(expense)) // int(spending)) if spending else 0,
+        "mode": mode,
+        "flow_label": "Income" if positive else "Expenses",
+        "flow_title": "Income" if positive else "Spending",
+        "flow_noun": "income" if positive else "spent",
+        "flow_count": int(flow_count),
+        "spend_count": int(flow_count),
+        "avg_cents": ((int(income) if positive else abs(int(expense))) // int(flow_count)) if flow_count else 0,
         "largest": (
             {
                 "name": largest["merchant"] or "Unknown",

@@ -1279,6 +1279,23 @@
   window.bsInitReports = initReports;
   initReports(document);
 
+  // The month arrows sit outside the swapped region, so their hrefs would keep the
+  // chart/display that was on screen at first paint. Rewrite them after every change.
+  function syncReportNav() {
+    const viz = document.querySelector("select[name=viz]");
+    const group = document.querySelector("select[name=group]");
+    const flow = document.querySelector("input[name=flow]:checked");
+    if (!viz || !group) return;
+    document.querySelectorAll("a[data-report-nav]").forEach((link) => {
+      const url = new URL(link.getAttribute("href"), location.origin);
+      url.searchParams.set("viz", viz.value);
+      url.searchParams.set("group", group.value);
+      if (flow) url.searchParams.set("flow", flow.value);
+      link.setAttribute("href", url.pathname + "?" + url.searchParams.toString());
+    });
+  }
+  syncReportNav();
+
   if (!document.querySelector("form[data-report-controls]")) return;
   let seq = 0;
   // Delegated: the form lives inside the region that gets swapped, so a bound
@@ -1301,6 +1318,7 @@
       if (!fresh || !host) throw new Error("reports-live missing");
       host.replaceWith(fresh);
       initReports(fresh);
+      syncReportNav();
       history.replaceState(null, "", url);
     } catch (err) {
       if (run === seq) form.submit();

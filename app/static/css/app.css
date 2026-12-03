@@ -1483,10 +1483,48 @@ details[open] .other-caret { transform: rotate(90deg); }
 .report-controls { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
 .report-controls.is-loading { opacity: .55; }
 .report-control { display: flex; align-items: center; gap: 6px; }
-.report-control > span {
+.report-control > span:not(.select-wrap) {
   font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--faint);
 }
-.report-control .input { width: auto; min-height: 36px; padding: 4px 30px 4px 10px; font-size: 13px; }
+.select-wrap { position: relative; display: inline-flex; align-items: center; }
+.report-control select.input {
+  appearance: none; -webkit-appearance: none;
+  width: auto; min-height: 36px; padding: 5px 32px 5px 14px;
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: var(--r-pill); color: var(--ink);
+  font: 600 13px/1.2 var(--font-ui); cursor: pointer;
+  transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
+}
+.report-control select.input:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.report-control select.input:focus {
+  outline: none; border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.report-control select.input option { background: var(--bg-elev); color: var(--ink); }
+.flow-toggle {
+  display: inline-flex; align-items: center; gap: 2px; padding: 3px;
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+}
+.flow-opt { position: relative; display: inline-flex; }
+.flow-opt input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+.flow-opt span {
+  display: block; padding: 4px 12px; border-radius: var(--r-pill);
+  font-size: 12px; font-weight: 650; color: var(--muted); cursor: pointer;
+  transition: color var(--dur-fast), background var(--dur-fast);
+}
+.flow-opt:hover span { color: var(--ink); }
+.flow-opt input:checked + span { background: var(--accent); color: #000; }
+.flow-opt input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.select-caret {
+  position: absolute; right: 12px; top: 50%; width: 10px; height: 6px;
+  transform: translateY(-50%); fill: none; stroke: var(--muted);
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+  pointer-events: none; transition: stroke var(--dur-fast);
+}
+.report-control select.input:hover + .select-caret,
+.report-control select.input:focus + .select-caret { stroke: var(--accent); }
 
 /* Month summary: largest, average, count. */
 .report-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3); }
@@ -1523,6 +1561,7 @@ details[open] .other-caret { transform: rotate(90deg); }
 /* Every legend row carries the same share bar, behind its text. */
 .report-head { padding-left: 8px; padding-right: 8px; }
 .report-row, .report-line { padding-left: 8px; padding-right: 8px; }
+.report-row.report-other { padding: 0; }
 .report-row.has-fill, .report-line.has-fill { position: relative; overflow: hidden; }
 .report-row-fill {
   position: absolute; left: 0; top: 0; bottom: 0; width: 0; z-index: 0;
@@ -1562,8 +1601,15 @@ html.is-private .tm-share { display: none; }
   .report-facts { grid-template-columns: minmax(0, 1fr); }
   .fact-value { font-size: 21px; }
   .sankey { margin-left: 0; margin-right: auto; }
+  .flow-opt span { padding: 3px 10px; font-size: 11.5px; }
+  /* Two selects share a row; the direction toggle gets its own line above them. */
+  .report-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; }
+  .flow-toggle { grid-column: 1 / -1; justify-self: start; }
+  .report-control { min-width: 0; }
+  .select-wrap { flex: 1 1 auto; min-width: 0; }
+  .report-control select.input { width: 100%; }
   .treemap { height: 220px; }
-  .report-control > span { display: none; }
+  .report-control > span:not(.select-wrap) { display: none; }
   .report-card-head { gap: var(--sp-2); }
 }
 
