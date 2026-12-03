@@ -1571,12 +1571,12 @@ details[open] .other-caret { transform: rotate(90deg); }
 .report-row, .report-line { padding-left: 8px; padding-right: 8px; }
 .report-row.report-other { padding: 0; }
 .other-item { position: relative; }
-.report-row > .row-hit, .other-item > .row-hit {
+.report-list .report-row.has-fill > .row-hit, .other-item > .row-hit {
   position: absolute; inset: 0; z-index: 3; border-radius: inherit;
 }
 .report-row.has-fill:hover, .other-item:hover { background: rgba(255, 255, 255, 0.035); }
 .report-row.has-fill:hover .report-name, .other-item:hover .report-name { color: var(--accent-text); }
-.report-row > .row-hit:focus-visible, .other-item > .row-hit:focus-visible {
+.report-list .report-row.has-fill > .row-hit:focus-visible, .other-item > .row-hit:focus-visible {
   outline: 2px solid var(--accent); outline-offset: -2px;
 }
 
