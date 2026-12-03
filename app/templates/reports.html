@@ -143,9 +143,11 @@
           {% for n in r.sankey.nodes %}
           <rect class="sk-node {% if n.tone %}tone-{{ n.tone }}{% else %}seg-{{ n.cls }}{% endif %}"
                 x="{{ n.x }}" y="{{ n.y }}" width="{{ n.w }}" height="{{ n.h }}" rx="2"><title>{{ n.title }}</title></rect>
+          {% if n.h >= 14 %}
           <text class="sk-label sk-label-{{ n.side }}"
                 x="{{ n.x - 6 if n.side == 'left' else n.x + n.w + 6 }}"
                 y="{{ '%.1f'|format(n.y + n.h / 2 + 3.5) }}">{{ n.label }}</text>
+          {% endif %}
           {% endfor %}
         </svg>
       </div>
