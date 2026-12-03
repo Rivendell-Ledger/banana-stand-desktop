@@ -78,20 +78,28 @@ def group_by_account(rows: list[dict]) -> list[dict]:
 
 
 def account_value_rows(household_id: int, rows: list[dict]) -> list[dict]:
-    """Accounts marked "add to portfolio" that have no holdings of their own.
+    """Accounts marked "add to portfolio" that still need a balance row.
 
-    A linked brokerage already reports positions; adding its balance too would count the
-    same money twice, so those accounts are skipped here.
+    A linked brokerage reports positions itself, so its balance must not be added
+    on top of them. A connected account with only *manual* positions is different:
+    those are extras the broker feed does not include, so the broker balance stays
+    and the manual rows sit on top of it. A manual account's balance is derived from
+    its holdings, so it never needs a separate row.
     """
-    tracked = {r["account_id"] for r in rows}
+    synced = {r["account_id"] for r in rows if r.get("source") == "plaid"}
+    held = {r["account_id"] for r in rows}
     out = []
     for account in db.query_all(
-        """SELECT id, name, type, units_sats, current_balance_cents FROM accounts
+        """SELECT id, name, type, units_sats, current_balance_cents, plaid_item_id FROM accounts
            WHERE household_id = ? AND archived_at IS NULL AND include_in_portfolio = 1
            ORDER BY name COLLATE NOCASE""",
         (household_id,),
     ):
-        if account["id"] in tracked or not account["current_balance_cents"]:
+        if account["id"] in synced:
+            continue
+        if account["id"] in held and not account["plaid_item_id"]:
+            continue
+        if not account["current_balance_cents"]:
             continue
         value = int(account["current_balance_cents"])
         # The account's type is the better label: three crypto accounts should read as
@@ -193,7 +201,18 @@ def delete_holding(household_id: int, holding_id: int) -> None:
 
 
 def sync_account_balance(household_id: int, account_id: int) -> None:
-    """An account that holds securities takes its balance from them."""
+    """An account that holds securities takes its balance from them.
+
+    A connected account is the exception: the institution reports cash and
+    positions together, so a partial list of holdings must never overwrite that
+    balance.
+    """
+    account = db.query_one(
+        "SELECT plaid_item_id FROM accounts WHERE id = ? AND household_id = ?",
+        (account_id, household_id),
+    )
+    if account is None or account["plaid_item_id"]:
+        return
     total = db.query_one(
         """SELECT COALESCE(SUM(ROUND(quantity * price_cents)), 0) AS total
            FROM holdings WHERE household_id = ? AND account_id = ?""",

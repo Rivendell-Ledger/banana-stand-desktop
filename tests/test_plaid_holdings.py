@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from app import db, plaid, plaid_sync
+from app import db, plaid, plaid_sync, portfolio
 
 
 @pytest.fixture(autouse=True)
@@ -115,3 +115,35 @@ def test_missing_consent_is_reported_not_raised(monkeypatch):
     summary = plaid_sync.sync_holdings(hid, item)
     assert summary["error"] == "ADDITIONAL_CONSENT_REQUIRED"
     assert db.count("holdings") == 0
+
+
+def test_manual_holding_on_a_connected_account_keeps_the_broker_balance():
+    hid, item, account_id = seed()
+    before = db.query_one("SELECT current_balance_cents FROM accounts WHERE id = ?",
+                          (account_id,))["current_balance_cents"]
+
+    holding_id = portfolio.add_holding(hid, account_id, "AAPL", 2, 30_000, 35_000,
+                                       name="Apple", kind="stock")
+
+    after = db.query_one("SELECT current_balance_cents FROM accounts WHERE id = ?",
+                         (account_id,))["current_balance_cents"]
+    assert after == before
+    row = db.query_one("SELECT source, quantity FROM holdings WHERE id = ?", (holding_id,))
+    assert row["source"] == "manual"
+    assert row["quantity"] == 2
+
+
+def test_a_manual_accounts_balance_follows_its_holdings():
+    hid, item, account_id = seed()
+    now = db.utcnow()
+    manual = db.execute(
+        "INSERT INTO accounts(household_id, institution, name, type, currency,"
+        " current_balance_cents, include_in_net_worth, include_in_budget, is_manual,"
+        " created_at, updated_at) VALUES (?,?,?,?,?,?,1,1,1,?,?)",
+        (hid, "Fidelity", "Old 401k", "retirement", "USD", 0, now, now),
+    )
+    portfolio.add_holding(hid, manual, "SCHG", 10, 250_000, 3_332,
+                          name="Schwab US Large-Cap Growth ETF", kind="etf")
+    balance = db.query_one("SELECT current_balance_cents FROM accounts WHERE id = ?",
+                           (manual,))["current_balance_cents"]
+    assert balance == 33_320

@@ -21,3 +21,34 @@ def test_holdings_are_grouped_by_account_with_subtotals():
 
 def test_group_by_account_on_an_empty_book():
     assert portfolio.group_by_account([]) == []
+
+
+def test_quote_payloads_are_parsed_into_cents_and_names():
+    from app import quotes
+
+    assert quotes.price_cents("$1,234.50") == 123450
+    assert quotes.price_cents("N/A") is None
+    assert quotes.price_cents("33.315") == 3332
+
+    rows = quotes._search_rows(
+        {"data": [
+            {"symbol": "aapl", "name": "Apple Inc. Common Stock", "asset": "STOCKS"},
+            {"symbol": "SPY", "name": "SPDR S&P 500 ETF", "asset": "ETF"},
+            {"symbol": "IXIC", "name": "Nasdaq Composite", "asset": "INDEX"},
+            {"symbol": "AAPL", "name": "duplicate", "asset": "STOCKS"},
+        ]},
+        5,
+    )
+    assert rows == [
+        {"symbol": "AAPL", "name": "Apple Inc. Common Stock", "kind": "stock"},
+        {"symbol": "SPY", "name": "SPDR S&P 500 ETF", "kind": "etf"},
+    ]
+
+    quote = quotes._quote_row(
+        {"data": {"symbol": "aapl", "companyName": "Apple Inc. Common Stock",
+                  "primaryData": {"lastSalePrice": "$350.95"}}},
+        "AAPL", "stock",
+    )
+    assert quote == {"symbol": "AAPL", "name": "Apple Inc. Common Stock",
+                     "price_cents": 35095, "kind": "stock"}
+    assert quotes._quote_row({"data": None}, "AAPL", "stock") is None

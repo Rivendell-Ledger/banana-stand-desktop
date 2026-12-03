@@ -1327,3 +1327,152 @@
     }
   });
 })();
+
+
+/* ---------------------------------------------------------------- symbol lookup */
+/* The Add Holding form asks Nasdaq through our own routes: a typed ticker gets a
+   suggestion list, and picking one fills the name, the type and today's price. */
+(() => {
+  "use strict";
+  const form = document.querySelector("[data-symbol-form]");
+  if (!form) return;
+  const input = form.querySelector("[data-symbol-input]");
+  const menu = form.querySelector("[data-symbol-menu]");
+  const status = form.querySelector("[data-symbol-status]");
+  const nameInput = form.querySelector("[data-name-input]");
+  const priceInput = form.querySelector("[data-price-input]");
+  const kindInput = form.querySelector("[data-kind-input]");
+  if (!input || !menu) return;
+
+  let timer = null;
+  let seq = 0;
+  let rows = [];
+  let active = -1;
+
+  const closeMenu = () => {
+    menu.hidden = true;
+    menu.textContent = "";
+    rows = [];
+    active = -1;
+    input.setAttribute("aria-expanded", "false");
+  };
+
+  const choose = (row) => {
+    input.value = row.symbol;
+    closeMenu();
+    if (kindInput && row.kind) kindInput.value = row.kind;
+    resolve(row.symbol);
+  };
+
+  const paint = () => {
+    menu.textContent = "";
+    rows.forEach((row, index) => {
+      const option = document.createElement("button");
+      option.type = "button";
+      option.className = "symbol-option" + (index === active ? " is-active" : "");
+      option.setAttribute("role", "option");
+      const symbol = document.createElement("strong");
+      symbol.textContent = row.symbol;
+      const name = document.createElement("span");
+      name.textContent = row.name;
+      option.append(symbol, name);
+      // mousedown, not click: the input's blur would close the list first.
+      option.addEventListener("mousedown", (event) => { event.preventDefault(); choose(row); });
+      menu.append(option);
+    });
+    menu.hidden = rows.length === 0;
+    input.setAttribute("aria-expanded", rows.length ? "true" : "false");
+  };
+
+  async function suggest() {
+    const query = input.value.trim();
+    if (!query) { closeMenu(); return; }
+    const mine = ++seq;
+    try {
+      const response = await fetch(`/api/symbols?q=${encodeURIComponent(query)}`,
+                                   { headers: { Accept: "application/json" } });
+      if (!response.ok) throw new Error("lookup");
+      const body = await response.json();
+      if (mine !== seq) return;
+      rows = body.rows || [];
+      active = -1;
+      if (rows.length) paint(); else closeMenu();
+    } catch (err) {
+      if (mine === seq) closeMenu();
+    }
+  }
+
+  async function resolve(symbol) {
+    const clean = (symbol || "").trim().toUpperCase();
+    if (!/^[A-Z0-9][A-Z0-9.\-]{0,11}$/.test(clean)) return;
+    status.textContent = "Checking symbol…";
+    status.className = "symbol-status";
+    try {
+      const response = await fetch(`/api/quote?symbol=${encodeURIComponent(clean)}`,
+                                   { headers: { Accept: "application/json" } });
+      if (!response.ok) throw new Error("lookup");
+      const body = await response.json();
+      const quote = body.quote;
+      if (!quote) {
+        status.textContent = "No listing found — enter the name and price yourself.";
+        status.classList.add("neg");
+        return;
+      }
+      if (nameInput && !nameInput.value.trim()) nameInput.value = quote.name;
+      if (priceInput && (!priceInput.value.trim() || priceInput.dataset.auto === "1")) {
+        priceInput.value = (quote.price_cents / 100).toFixed(2);
+        priceInput.dataset.auto = "1";
+      }
+      if (kindInput && quote.kind) kindInput.value = quote.kind;
+      status.textContent = `${quote.name} · $${(quote.price_cents / 100).toFixed(2)} per unit`;
+      status.classList.add("pos");
+    } catch (err) {
+      status.textContent = "Price lookup is unavailable — enter it yourself.";
+      status.classList.add("neg");
+    }
+  }
+
+  input.addEventListener("input", () => {
+    input.value = input.value.toUpperCase();
+    clearTimeout(timer);
+    timer = setTimeout(suggest, 250);
+  });
+  input.addEventListener("blur", () => {
+    window.setTimeout(closeMenu, 140);
+    if (input.value.trim()) resolve(input.value);
+  });
+  input.addEventListener("keydown", (event) => {
+    if (menu.hidden) {
+      if (event.key === "Enter" && input.value.trim()) { event.preventDefault(); resolve(input.value); }
+      return;
+    }
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      active = Math.min(active + 1, rows.length - 1);
+      paint();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      active = Math.max(active - 1, 0);
+      paint();
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      if (active >= 0) choose(rows[active]); else { resolve(input.value); closeMenu(); }
+    } else if (event.key === "Escape") {
+      closeMenu();
+    }
+  });
+  if (priceInput) {
+    priceInput.addEventListener("input", () => { priceInput.dataset.auto = "0"; });
+  }
+
+  // Click away or Escape closes the Add Holding sheet.
+  const panel = document.querySelector("[data-add-holding]");
+  if (panel) {
+    document.addEventListener("click", (event) => {
+      if (panel.open && !panel.contains(event.target)) panel.open = false;
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") panel.open = false;
+    });
+  }
+})();

@@ -12,7 +12,54 @@
       {% if synced %}{{ synced }} synced from your brokerage{% else %}prices are manual until the brokerage feed lands{% endif %}.</p>
   </div>
   <div class="head-actions">
-    <a class="btn btn-primary" href="#add-holding">Add holding</a>
+    <details class="add-holding-dd" data-add-holding>
+      <summary class="btn btn-primary">Add Holding <span class="dd-caret" aria-hidden="true">▾</span></summary>
+      <div class="dd-panel">
+        <form method="post" action="/portfolio/holdings" class="form-grid" data-symbol-form autocomplete="off">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <div class="field">
+            <label for="h-acct">Account</label>
+            <select class="input" id="h-acct" name="account_id" required>
+              {% for a in all_accounts %}
+              <option value="{{ a.id }}" {% if a.type in ['brokerage','retirement','hsa','crypto'] %}data-investment="1"{% endif %}>{{ a.name }} · {{ a.type_label }}{% if a.plaid_item_id %} · connected{% endif %}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="field symbol-field">
+            <label for="h-sym">Symbol</label>
+            <input class="input upper" id="h-sym" name="symbol" required placeholder="SCHG"
+                   data-symbol-input role="combobox" aria-autocomplete="list" aria-controls="symbol-menu"
+                   aria-expanded="false">
+            <div class="symbol-menu" id="symbol-menu" data-symbol-menu role="listbox" hidden></div>
+            <p class="symbol-status" data-symbol-status aria-live="polite"></p>
+          </div>
+          <div class="field">
+            <label for="h-name">Name <span class="optional">optional</span></label>
+            <input class="input" id="h-name" name="name" placeholder="Filled from the symbol" data-name-input>
+          </div>
+          <div class="field">
+            <label for="h-kind">Type</label>
+            <select class="input" id="h-kind" name="kind" data-kind-input>
+              {% for key, label in kinds %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label for="h-qty">Shares</label>
+            <input class="input" id="h-qty" name="quantity" inputmode="decimal" required placeholder="10">
+          </div>
+          <div class="field">
+            <label for="h-cost">Total paid</label>
+            <input class="input" id="h-cost" name="cost_basis" inputmode="decimal" required placeholder="1,250.00">
+          </div>
+          <div class="field">
+            <label for="h-price">Price now</label>
+            <input class="input" id="h-price" name="price" inputmode="decimal" required placeholder="Auto-filled" data-price-input>
+          </div>
+          <div class="form-actions"><button class="btn btn-primary" type="submit">Add holding</button></div>
+          <p class="field-hint dd-hint">A manual account takes its balance from holdings. A connected account keeps the broker's balance, so this adds the position without disturbing it.</p>
+        </form>
+      </div>
+    </details>
   </div>
 </div>
 
@@ -116,48 +163,7 @@
 </form>
 {% endif %}
 
-<details class="card" id="add-holding" {% if accounts and not rows %}open{% endif %}>
-  <summary class="card-title">Add a holding</summary>
-  <form method="post" action="/portfolio/holdings" class="form-grid">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <div class="field">
-      <label for="h-sym">Symbol</label>
-      <input class="input upper" id="h-sym" name="symbol" required placeholder="SCHG">
-    </div>
-    <div class="field">
-      <label for="h-name">Name <span class="optional">optional</span></label>
-      <input class="input" id="h-name" name="name" placeholder="Schwab US Large-Cap Growth ETF">
-    </div>
-    <div class="field">
-      <label for="h-kind">Type</label>
-      <select class="input" id="h-kind" name="kind">
-        {% for key, label in kinds %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
-      </select>
-    </div>
-    <div class="field">
-      <label for="h-acct">Account</label>
-      <select class="input" id="h-acct" name="account_id" required>
-        {% for a in all_accounts %}
-        <option value="{{ a.id }}" {% if a.type in ['brokerage','retirement','hsa','crypto'] %}data-investment="1"{% endif %}>{{ a.name }} · {{ a.type_label }}</option>
-        {% endfor %}
-      </select>
-      <p class="field-hint">Holdings in an account replace that account's balance.</p>
-    </div>
-    <div class="field">
-      <label for="h-qty">Shares</label>
-      <input class="input" id="h-qty" name="quantity" inputmode="decimal" required placeholder="10">
-    </div>
-    <div class="field">
-      <label for="h-cost">Total paid</label>
-      <input class="input" id="h-cost" name="cost_basis" inputmode="decimal" required placeholder="1,250.00">
-    </div>
-    <div class="field">
-      <label for="h-price">Price now</label>
-      <input class="input" id="h-price" name="price" inputmode="decimal" required placeholder="138.40">
-    </div>
-    <div class="form-actions"><button class="btn btn-primary" type="submit">Add holding</button></div>
-  </form>
-</details>
+
 
 <details class="card" open>
   <summary class="card-title-row">

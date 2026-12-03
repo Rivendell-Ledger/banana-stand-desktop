@@ -1185,3 +1185,12 @@ def test_breakdown_switches_to_income(client):
     assert "Share of income" in page
     assert "Payroll" in page
     assert "flow=income" in page
+
+
+def test_portfolio_offers_an_add_holding_dropdown(client):
+    hid, account = setup_household(client)
+    db.execute("UPDATE accounts SET plaid_item_id = 'item-1' WHERE id = ?", (account,))
+    page = client.get("/portfolio").text
+    assert "data-add-holding" in page
+    assert "data-symbol-form" in page
+    assert "· connected" in page

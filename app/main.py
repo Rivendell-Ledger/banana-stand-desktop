@@ -29,7 +29,7 @@ from starlette.middleware.gzip import GZipMiddleware
 
 from . import (alerts, bitcoin, budgets, categories, config, csv_import, db, forecast, goals,
                maintenance, market, money, networth, performance, plaid, plaid_sync, portfolio,
-               recovery, recurring, reports, retirement, rules, security, settings_store, txns,
+               quotes, recovery, recurring, reports, retirement, rules, security, settings_store, txns,
                updates)
 
 # ---------------------------------------------------------------- logging
@@ -3211,6 +3211,25 @@ def portfolio_delete(request: Request, holding_id: int, csrf: str = Form("")):
     if csrf_ok(request, csrf):
         portfolio.delete_holding(user["household_id"], holding_id)
     return redirect("/portfolio")
+
+
+@app.get("/api/symbols")
+def api_symbols(request: Request, q: str = ""):
+    """Ticker suggestions for the Add Holding form (session required)."""
+    user = _require_or_redirect(request)
+    if user is None:
+        raise HTTPException(status_code=401)
+    return {"rows": quotes.search(q)}
+
+
+@app.get("/api/quote")
+def api_quote(request: Request, symbol: str = ""):
+    """Name and latest sale price for one ticker (session required)."""
+    user = _require_or_redirect(request)
+    if user is None:
+        raise HTTPException(status_code=401)
+    return {"quote": quotes.quote(symbol)}
+
 
 
 @app.post("/portfolio/flows")

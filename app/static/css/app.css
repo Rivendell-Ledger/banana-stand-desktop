@@ -1476,11 +1476,16 @@ details[open] .other-caret { transform: rotate(90deg); }
 /* Breakdown controls: chart type and Display dimension. */
 .report-live { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
 .report-card-head {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: var(--sp-3); flex-wrap: wrap; margin-bottom: var(--sp-3);
+  display: grid; grid-template-columns: minmax(0, 1fr);
+  gap: 10px; margin-bottom: var(--sp-3);
 }
 .report-card-head .card-title { margin-bottom: 0; }
-.report-controls { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+/* Direction toggle sits under the header, selects stay on the right of its row. */
+.report-controls {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: var(--sp-3); flex-wrap: wrap; width: 100%;
+}
+.report-selects { display: flex; align-items: center; gap: var(--sp-3); }
 .report-controls.is-loading { opacity: .55; }
 .report-control { display: flex; align-items: center; gap: 6px; }
 .report-control > span:not(.select-wrap) {
@@ -1603,8 +1608,9 @@ html.is-private .tm-share { display: none; }
   .sankey { margin-left: 0; margin-right: auto; }
   .flow-opt span { padding: 3px 10px; font-size: 11.5px; }
   /* Two selects share a row; the direction toggle gets its own line above them. */
-  .report-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; }
+  .report-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; width: 100%; }
   .flow-toggle { grid-column: 1 / -1; justify-self: start; }
+  .report-selects { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .report-control { min-width: 0; }
   .select-wrap { flex: 1 1 auto; min-width: 0; }
   .report-control select.input { width: 100%; }
@@ -2263,3 +2269,56 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; ma
 /* Edge paints its own reveal eye inside password fields; the app has one. */
 input[type="password"]::-ms-reveal,
 input[type="password"]::-ms-clear { display: none; }
+
+
+/* ---------------------------------------------------------------- add-holding dropdown */
+.add-holding-dd { position: relative; }
+.add-holding-dd > summary {
+  list-style: none; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 8px;
+}
+.add-holding-dd > summary::-webkit-details-marker { display: none; }
+.add-holding-dd > summary::marker { content: ""; }
+.dd-caret { font-size: 10px; opacity: .85; }
+.dd-panel {
+  position: absolute; right: 0; top: calc(100% + 10px); z-index: 80;
+  width: min(720px, calc(100vw - 40px)); padding: var(--sp-4);
+  max-height: calc(100vh - 120px); overflow-y: auto;
+  background: var(--bg-elev); border: 1px solid var(--border);
+  border-radius: var(--r-card); box-shadow: var(--shadow-lg);
+}
+.dd-panel .form-grid { margin: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3) var(--sp-4); }
+.dd-panel .form-actions { grid-column: 1 / -1; }
+.dd-hint { grid-column: 1 / -1; margin: 0; }
+
+/* Symbol typeahead */
+.symbol-field { position: relative; }
+.symbol-menu {
+  position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 6;
+  max-height: 220px; overflow-y: auto;
+  background: var(--bg-elev); border: 1px solid var(--border);
+  border-radius: var(--r-input); box-shadow: var(--shadow-lg);
+}
+.symbol-option {
+  display: flex; flex-direction: column; gap: 1px; width: 100%;
+  padding: 8px 10px; border: 0; background: transparent; cursor: pointer;
+  text-align: left; color: var(--ink); font: inherit;
+}
+.symbol-option strong { font-size: 12.5px; letter-spacing: .02em; }
+.symbol-option span {
+  font-size: 11.5px; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.symbol-option:hover, .symbol-option.is-active { background: var(--surface-2); }
+.symbol-status { margin: 6px 0 0; min-height: 14px; font-size: 11.5px; color: var(--muted); }
+.symbol-status.pos { color: var(--positive); }
+.symbol-status.neg { color: var(--negative); }
+
+@media (max-width: 719px) {
+  /* A bottom sheet, so the form never runs off the side of a phone. */
+  .dd-panel {
+    position: fixed; inset: auto 12px 12px 12px; width: auto;
+    max-height: 78vh; overflow-y: auto; padding: var(--sp-3);
+  }
+  .dd-panel .form-grid { grid-template-columns: minmax(0, 1fr); }
+}
