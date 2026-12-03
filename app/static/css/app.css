@@ -886,6 +886,9 @@ p { margin: 0; }
 .detail-amount.pos { color: var(--positive); }
 
 .check-row { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-5); }
+.rule-check { margin-top: var(--sp-2); align-items: flex-start; }
+.rule-check span { font-size: 13px; color: var(--muted); line-height: 1.35; }
+
 .field-wide { grid-column: 1 / -1; }
 textarea.input { min-height: 88px; resize: vertical; }
 .inline-edit.wide { max-width: none; }

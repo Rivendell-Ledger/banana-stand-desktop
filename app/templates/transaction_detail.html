@@ -20,7 +20,9 @@
   </div>
 </div>
 
-{% if request.query_params.get('saved') %}<div class="alert alert-ok">Saved.</div>{% endif %}
+{% if request.query_params.get('saved') %}
+<div class="alert alert-ok">Saved.{% if request.query_params.get('rule') %} Rule {{ 'created' if request.query_params.get('rule') == 'new' else 'updated' }} — {{ request.query_params.get('swept', '0') }} earlier transaction{{ '' if request.query_params.get('swept') == '1' else 's' }} categorised.{% endif %}</div>
+{% endif %}
 {% if request.query_params.get('error') %}<div class="alert alert-error" role="alert">Merchant, date, and amount are required.</div>{% endif %}
 {% if request.query_params.get('splits') %}<div class="alert alert-error" role="alert">{{ request.query_params.get('splits')|replace('+', ' ') }}</div>{% endif %}
 {% if txn.deleted_at %}<div class="alert alert-error" role="alert">This transaction is in the trash.</div>{% endif %}
@@ -51,6 +53,9 @@
         {% endfor %}
       </select>
       {% if txn.splits %}<p class="field-hint">Split across {{ txn.splits|length }} categories — edit the lines below.</p>{% endif %}
+      {% if not txn.splits %}
+      <label class="check rule-check"><input type="checkbox" name="make_rule" value="1"><span>Always use this category for “{{ txn.merchant }}”</span></label>
+      {% endif %}
     </div>
     <div class="field field-wide">
       <label for="d-notes">Notes</label>

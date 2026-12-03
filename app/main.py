@@ -1087,6 +1087,7 @@ def transaction_update(
     is_pending: str = Form(""),
     excluded: str = Form(""),
     is_transfer: str = Form(""),
+    make_rule: str = Form(""),
 ):
     user = _require_or_redirect(request)
     if user is None:
@@ -1119,6 +1120,13 @@ def transaction_update(
         db.execute("UPDATE transactions SET category_source = 'manual' WHERE id = ? AND household_id = ?",
                    (txn_id, hid))
     audit("txn.updated", request, user, txn_id=txn_id)
+    if make_rule and category_id.isdigit() and not has_splits:
+        try:
+            rule_id, created, swept = rules.learn_merchant_rule(hid, merchant.strip(), int(category_id))
+        except ValueError:
+            return redirect(f"/transactions/{txn_id}?saved=1")
+        audit("rule.learned", request, user, rule=rule_id, swept=swept)
+        return redirect(f"/transactions/{txn_id}?saved=1&rule={'new' if created else 'updated'}&swept={swept}")
     return redirect(f"/transactions/{txn_id}?saved=1")
 
 

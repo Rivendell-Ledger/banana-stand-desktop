@@ -259,6 +259,43 @@ def run_history(household_id: int, rule_id: int) -> int:
     return len(hits)
 
 
+def learn_merchant_rule(household_id: int, merchant: str, category_id: int) -> tuple[int, bool, int]:
+    """Make "merchant contains X → category" from a single edit, then sweep.
+
+    Reuses an existing rule with the same single merchant condition instead of
+    piling up duplicates when the same merchant is recategorised twice.
+    """
+    needle = merchant.strip()[:80]
+    if not needle:
+        raise ValueError("Merchant is required.")
+    existing = None
+    for rule in list_rules(household_id):
+        conds = rule["conditions"]
+        if rule["action_type"] != "category" or len(conds) != 1:
+            continue
+        cond = conds[0]
+        if (cond.get("field") == "merchant" and cond.get("op") in ("contains", "equals")
+                and str(cond.get("value", "")).strip().lower() == needle.lower()):
+            existing = rule
+            break
+    if existing is not None:
+        db.execute(
+            "UPDATE category_rules SET action_value = ?, enabled = 1, updated_at = ?"
+            " WHERE id = ? AND household_id = ?",
+            (str(category_id), db.utcnow(), existing["id"], household_id),
+        )
+        rule_id, created = existing["id"], False
+    else:
+        cat = db.query_one("SELECT name FROM categories WHERE id = ? AND household_id = ?",
+                           (category_id, household_id))
+        label = f"{needle[:40]} → {cat['name'] if cat else 'Category'}"
+        rule_id = create_rule(household_id, label,
+                              [{"field": "merchant", "op": "contains", "value": needle}],
+                              "category", str(category_id), "uncategorized")
+        created = True
+    return rule_id, created, run_history(household_id, rule_id)
+
+
 def rule_summary(rule: dict) -> str:
     parts = []
     for c in rule["conditions"]:

@@ -1203,3 +1203,34 @@ def test_transaction_detail_shows_uncategorized_once(client):
     block = page.split('id="d-category"', 1)[1].split("</select>", 1)[0]
     assert block.count(">Uncategorized</option>") == 1
     assert 'value="" selected' in block
+
+
+def test_categorising_with_always_creates_a_merchant_rule(client):
+    hid, account = setup_household(client)
+    groceries = cat(hid, "Groceries")
+    txn_id = add_txn(hid, account, -1234, f"{M}-03", "Kroger", category_id=None)
+    sibling = add_txn(hid, account, -2345, f"{M}-05", "Kroger #441", category_id=None)
+
+    page = client.get(f"/transactions/{txn_id}")
+    r = client.post(f"/transactions/{txn_id}/update", data={
+        "csrf": csrf_of(page.text), "merchant": "Kroger", "posted_on": f"{M}-03",
+        "amount": "-12.34", "category_id": str(groceries), "make_rule": "1",
+    }, follow_redirects=False)
+    assert r.status_code == 303
+    rule = db.query_one("SELECT * FROM category_rules WHERE household_id = ?", (hid,))
+    assert rule["action_value"] == str(groceries)
+    assert "Kroger" in rule["conditions_json"]
+    assert db.query_one("SELECT category_id FROM transactions WHERE id = ?",
+                        (sibling,))["category_id"] == groceries
+
+    # Ticking again on the same merchant reuses the rule instead of duplicating it.
+    shopping = cat(hid, "Shopping")
+    page = client.get(f"/transactions/{txn_id}")
+    client.post(f"/transactions/{txn_id}/update", data={
+        "csrf": csrf_of(page.text), "merchant": "Kroger", "posted_on": f"{M}-03",
+        "amount": "-12.34", "category_id": str(shopping), "make_rule": "1",
+    }, follow_redirects=False)
+    assert db.query_one("SELECT COUNT(*) AS n FROM category_rules WHERE household_id = ?",
+                        (hid,))["n"] == 1
+    assert db.query_one("SELECT action_value FROM category_rules WHERE id = ?",
+                        (rule["id"],))["action_value"] == str(shopping)
