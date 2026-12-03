@@ -26,7 +26,7 @@ _load_dotenv(BASE_DIR / ".env")
 
 APP_NAME = "The Banana Stand"
 APP_SLUG = "banana-stand"
-VERSION = "1.21.35"  # keep in step with the release tag; CI fails a tag that disagrees
+VERSION = "1.21.36"  # keep in step with the release tag; CI fails a tag that disagrees
 
 # Guard: a pytest run that skipped tests/conftest.py has no BANANA_DATA set and would
 # otherwise point at the live database (the test fixture deletes DB_PATH before migrating).
@@ -44,6 +44,18 @@ SECRET_DIR = Path(os.environ.get("BANANA_SECRETS", BASE_DIR / "secret"))
 MIGRATIONS_DIR = BASE_DIR / "migrations"
 TEMPLATES_DIR = BASE_DIR / "app" / "templates"
 STATIC_DIR = BASE_DIR / "app" / "static"
+
+
+def _static_stamp() -> int:
+    """Newest mtime under static/, so a CSS/JS edit busts the browser cache even
+    when VERSION has not been bumped yet."""
+    try:
+        return int(max(f.stat().st_mtime for f in STATIC_DIR.rglob("*") if f.is_file()))
+    except (OSError, ValueError):
+        return 0
+
+
+ASSET_V = f"{VERSION}-{_static_stamp()}"
 
 TIMEZONE = "America/New_York"
 SESSION_DAYS = 30

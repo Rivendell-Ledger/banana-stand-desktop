@@ -20,8 +20,8 @@
   <link rel="icon" href="/static/img/favicon-32.png" sizes="32x32" type="image/png">
   <link rel="icon" href="/static/img/favicon-48.png" sizes="48x48" type="image/png">
   <link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">
-  <link rel="stylesheet" href="/static/css/tokens.css?v={{ version }}">
-  <link rel="stylesheet" href="/static/css/app.css?v={{ version }}">
+  <link rel="stylesheet" href="/static/css/tokens.css?v={{ asset_v }}">
+  <link rel="stylesheet" href="/static/css/app.css?v={{ asset_v }}">
   <meta name="csrf" content="{{ csrf }}">
 </head>
 <body>
@@ -79,7 +79,7 @@
   </footer>
   {% endblock %}
 
-  <script src="/static/js/app.js?v={{ version }}" defer></script>
+  <script src="/static/js/app.js?v={{ asset_v }}" defer></script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

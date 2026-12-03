@@ -343,6 +343,7 @@ def render(request: Request, template: str, status_code: int = 200, **ctx):
         "request": request,
         "app_name": config.APP_NAME,
         "version": config.VERSION,
+        "asset_v": config.ASSET_V,
         "csrf": getattr(request.state, "csrf", ""),
         "user": current_user(request),
         "now": now,
