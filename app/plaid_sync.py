@@ -5,7 +5,7 @@ import logging
 import time
 from datetime import date
 
-from . import db, networth, plaid, portfolio, txns
+from . import db, networth, plaid, portfolio, rules, txns
 
 logger = logging.getLogger("banana.plaid")
 
@@ -167,15 +167,26 @@ def upsert_transaction(household_id: int, item_pk: int, txn: dict, cats: dict[st
             (account["id"], posted_on, amount, merchant, cats.get("Uncategorized"), category_id,
              1 if txn.get("pending") else 0, 1 if is_transfer else 0, item_pk, now, row["id"]),
         )
+        # A merchant can change on an authorisation that later posts; re-run the
+        # rules while the row is still uncategorised.
+        current = db.query_one("SELECT category_id FROM transactions WHERE id = ?",
+                               (row["id"],))["category_id"]
+        if current is None or current == cats.get("Uncategorized"):
+            rules.apply_to_transaction(household_id, row["id"])
         return "modified"
 
-    db.execute(
+    txn_id = db.execute(
         """INSERT INTO transactions(household_id, account_id, posted_on, amount_cents, merchant,
-               category_id, is_pending, is_transfer, plaid_item_id, external_id, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+               category_id, category_source, is_pending, is_transfer, plaid_item_id, external_id,
+               created_at, updated_at)
+           VALUES (?,?,?,?,?,?,'plaid',?,?,?,?,?,?)""",
         (household_id, account["id"], posted_on, amount, merchant, category_id,
          1 if txn.get("pending") else 0, 1 if is_transfer else 0, item_pk, external_id, now, now),
     )
+    # Only rows the provider left uncategorised go through the rules: Transfer and
+    # Income are already deliberate mappings.
+    if category_id == cats.get("Uncategorized"):
+        rules.apply_to_transaction(household_id, txn_id)
     # A posted row supersedes its authorisation. Plaid sends the posted transaction under a new
     # id and points back at the pending one; if that `removed` event is ever missed the
     # authorisation would linger, and since pending charges count toward spend it would double.

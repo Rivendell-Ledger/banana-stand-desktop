@@ -45,8 +45,8 @@
     <div class="field">
       <label for="d-category">Category</label>
       <select class="input" id="d-category" name="category_id" {% if txn.splits %}disabled{% endif %}>
-        <option value="">Uncategorized</option>
-        {% for c in categories %}
+        <option value="" {% if not txn.category_id or txn.category_name == 'Uncategorized' %}selected{% endif %}>Uncategorized</option>
+        {% for c in categories if c.name != 'Uncategorized' %}
         <option value="{{ c.id }}" {% if txn.category_id == c.id %}selected{% endif %}>{{ c.name }}</option>
         {% endfor %}
       </select>

@@ -1194,3 +1194,12 @@ def test_portfolio_offers_an_add_holding_dropdown(client):
     assert "data-add-holding" in page
     assert "data-symbol-form" in page
     assert "· connected" in page
+
+
+def test_transaction_detail_shows_uncategorized_once(client):
+    hid, account = setup_household(client)
+    txn_id = add_txn(hid, account, -1234, f"{M}-03", "Kroger", category_id=None)
+    page = client.get(f"/transactions/{txn_id}").text
+    block = page.split('id="d-category"', 1)[1].split("</select>", 1)[0]
+    assert block.count(">Uncategorized</option>") == 1
+    assert 'value="" selected' in block

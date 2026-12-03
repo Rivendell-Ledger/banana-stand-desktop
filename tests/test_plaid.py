@@ -8,7 +8,7 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, db, plaid, plaid_sync
+from app import config, db, plaid, plaid_sync, rules
 from app.main import app
 
 PASSWORD = "correct horse battery staple"
@@ -463,3 +463,35 @@ def test_a_rate_limited_link_token_says_so_plainly(client, fake):
     body = r.json()
     assert body["ok"] is False and body["rate_limited"] is True
     assert "rate-limiting" in body["error"]
+
+
+def test_new_plaid_rows_go_through_the_category_rules(client, fake):
+    sign_up(client)
+    hid = db.query_one("SELECT id FROM households ORDER BY id DESC LIMIT 1")["id"]
+    coffee = db.execute(
+        "INSERT INTO categories(household_id, name, kind, is_system, created_at)"
+        " VALUES (?,?,?,0,?)", (hid, "Coffee", "expense", db.utcnow()))
+    rules.create_rule(hid, "Starbucks → Coffee",
+                      [{"field": "merchant", "op": "contains", "value": "starbucks"}],
+                      "category", str(coffee))
+
+    item_id = link_item(client, fake)
+    page = client.get("/settings")
+    r = client.post("/plaid/review", data={
+        "csrf": csrf_of(page.text),
+        "item": str(item_id),
+        "plaid_account_id": ["plaid-checking", "plaid-card"],
+        "mode_plaid-checking": "new",
+        "mode_plaid-card": "new",
+    }, follow_redirects=False)
+    assert r.status_code == 303
+
+    coffee_row = db.query_one(
+        "SELECT category_id, category_source FROM transactions WHERE external_id = 'txn-a'")
+    assert coffee_row["category_id"] == coffee
+    assert coffee_row["category_source"] == "rule"
+
+    # The provider's own Income mapping is left alone.
+    income_row = db.query_one(
+        "SELECT category_source FROM transactions WHERE external_id = 'txn-b'")
+    assert income_row["category_source"] == "plaid"
