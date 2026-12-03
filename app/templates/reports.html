@@ -118,13 +118,14 @@
       </div>
       {% elif r.viz == 'sankey' and r.sankey %}
       <div class="chart-scroll sankey-scroll">
-        <svg class="sankey sankey-{{ r.sankey.columns }}" viewBox="0 0 {{ r.sankey.width }} {{ r.sankey.height }}"
+        <svg class="sankey" viewBox="0 0 {{ r.sankey.width }} {{ r.sankey.height }}"
+             preserveAspectRatio="xMinYMin meet"
              role="img" aria-label="Spending flow by {{ r.dim_singular|lower }}">
           {% for l in r.sankey.links %}
-          <path class="sk-link seg-{{ l.cls }}" d="{{ l.d }}"><title>{{ l.title }}</title></path>
+          <path class="sk-link {% if l.tone %}tone-{{ l.tone }}{% else %}seg-{{ l.cls }}{% endif %}" d="{{ l.d }}"><title>{{ l.title }}</title></path>
           {% endfor %}
           {% for n in r.sankey.nodes %}
-          <rect class="sk-node seg-{{ n.cls }}{% if n.is_total %} sk-total{% endif %}"
+          <rect class="sk-node {% if n.tone %}tone-{{ n.tone }}{% else %}seg-{{ n.cls }}{% endif %}"
                 x="{{ n.x }}" y="{{ n.y }}" width="{{ n.w }}" height="{{ n.h }}" rx="2"><title>{{ n.title }}</title></rect>
           <text class="sk-label sk-label-{{ n.side }}"
                 x="{{ n.x - 6 if n.side == 'left' else n.x + n.w + 6 }}"

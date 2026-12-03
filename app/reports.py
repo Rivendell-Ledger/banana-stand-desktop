@@ -246,7 +246,9 @@ def _with_deltas(rows: list[dict], previous_total, total_spent: int) -> list[dic
     for row in rows:
         row["share_pct"] = row["spent_cents"] / total * 100
     for index, row in enumerate(rows):
-        row["cls"] = index if index < PIE_SLICES else PIE_SLICES - 1
+        # Cycle the palette so neighbouring rows in the Sankey never share a colour;
+        # slices past eight are rolled into Other anyway.
+        row["cls"] = index % PIE_SLICES
     return rows
 
 
@@ -335,7 +337,7 @@ def month_summary(household_id: int, month: str, group: str = "category",
     pie = breakdown_pie(rows)
     if viz == "treemap":
         pie = treemap_rects(pie)
-    flow = sankey(household_id, month, dimension, rows, names) if viz == "sankey" else None
+    flow = sankey(month, dimension, rows, int(income), abs(int(expense))) if viz == "sankey" else None
     other_rows = [dict(r) for r in rows[PIE_SLICES:]]
 
     spending = db.query_one(
@@ -394,41 +396,7 @@ def month_summary(household_id: int, month: str, group: str = "category",
     }
 
 
-SANKY_NODES = 9
-
-
-def _flow_pairs(household_id: int, start: str, end: str) -> list[tuple]:
-    """(category_id, merchant_key, merchant_name, cents) for the month's spending.
-
-    A transaction with splits is represented only by its split lines, so the same
-    dollars never flow through two ribbons. ``category_id`` may be None.
-    """
-    base = db.query_all(
-        """SELECT t.category_id AS cat,
-                  lower(COALESCE(NULLIF(TRIM(t.merchant), ''), 'No merchant')) AS mkey,
-                  MAX(COALESCE(NULLIF(TRIM(t.merchant), ''), 'No merchant')) AS mname,
-                  SUM(t.amount_cents) AS total
-           FROM transactions t
-           WHERE t.household_id = ? AND t.posted_on BETWEEN ? AND ? AND t.amount_cents < 0
-             AND t.deleted_at IS NULL AND t.is_transfer = 0 AND t.excluded = 0
-             AND NOT EXISTS (SELECT 1 FROM transaction_splits s0 WHERE s0.transaction_id = t.id)
-           GROUP BY t.category_id, mkey""",
-        (household_id, start, end),
-    )
-    out = [(r["cat"], r["mkey"], r["mname"], abs(int(r["total"]))) for r in base]
-    splits = db.query_all(
-        """SELECT s.category_id AS cat,
-                  lower(COALESCE(NULLIF(TRIM(t.merchant), ''), 'No merchant')) AS mkey,
-                  MAX(COALESCE(NULLIF(TRIM(t.merchant), ''), 'No merchant')) AS mname,
-                  SUM(s.amount_cents) AS total
-           FROM transaction_splits s JOIN transactions t ON t.id = s.transaction_id
-           WHERE t.household_id = ? AND t.posted_on BETWEEN ? AND ? AND s.amount_cents < 0
-             AND t.deleted_at IS NULL AND t.is_transfer = 0 AND t.excluded = 0
-           GROUP BY s.category_id, mkey""",
-        (household_id, start, end),
-    )
-    out.extend((r["cat"], r["mkey"], r["mname"], abs(int(r["total"]))) for r in splits)
-    return out
+SANKY_USES = 10
 
 
 def _short_label(text: str, limit: int = 24) -> str:
@@ -436,175 +404,107 @@ def _short_label(text: str, limit: int = 24) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
-def _sankey_stages(household_id: int, month: str, dimension: str,
-                   names: dict[int, dict], rows: list[dict]) -> tuple[list, list]:
-    """Node columns and links for the Sankey, one column per hierarchy level."""
-    start, end = _month_bounds(month)
-    pairs = _flow_pairs(household_id, start, end)
-    roots = _root_categories(names)
+def sankey(month: str, dimension: str, rows: list[dict],
+           income_cents: int, expense_cents: int) -> dict | None:
+    """Income on the left fanning out into how the month was used.
 
-    def cat_name(cat_id) -> str:
-        if not cat_id:
-            return "No category"
-        return names.get(cat_id, {}).get("name", "Unknown")
-
-    colour: dict[tuple, int] = {}
-    for row in rows:
-        if dimension == "category":
-            colour[("c", row["id"])] = row["cls"]
-        elif dimension == "merchant":
-            colour[("m", row["id"])] = row["cls"]
-        else:
-            colour[("g", row["id"])] = row["cls"]
-
-    links: dict[tuple, int] = {}
-    stages: list[dict] = []
-
-    if dimension == "group":
-        values: dict[int, int] = {}
-        for cat, _mkey, _mname, cents in pairs:
-            if not cat:
-                continue
-            root = roots.get(cat, cat)
-            values[root] = values.get(root, 0) + cents
-        stages = [{("g", key): {"label": cat_name(key), "value": value}
-                   for key, value in values.items()}]
-        links = {(0, ("g", key), ("t", "spent")): value for key, value in values.items()}
-
-    elif dimension == "category":
-        groups: dict[int, int] = {}
-        cats: dict[int, int] = {}
-        for cat, _mkey, _mname, cents in pairs:
-            if not cat:
-                continue
-            root = roots.get(cat, cat)
-            groups[root] = groups.get(root, 0) + cents
-            cats[cat] = cats.get(cat, 0) + cents
-            links[(0, ("g", root), ("c", cat))] = links.get((0, ("g", root), ("c", cat)), 0) + cents
-        stages = [
-            {("g", key): {"label": cat_name(key), "value": value} for key, value in groups.items()},
-            {("c", key): {"label": cat_name(key), "value": value} for key, value in cats.items()},
-        ]
-
-    else:  # merchant
-        cats: dict[int, int] = {}
-        merchants: dict[str, dict] = {}
-        for cat, mkey, mname, cents in pairs:
-            cat_key = cat or 0
-            cats[cat_key] = cats.get(cat_key, 0) + cents
-            bucket = merchants.setdefault(mkey, {"label": mname, "value": 0})
-            bucket["value"] += cents
-            links[(0, ("c", cat_key), ("m", mkey))] = links.get((0, ("c", cat_key), ("m", mkey)), 0) + cents
-        stages = [
-            {("c", key): {"label": cat_name(key), "value": value} for key, value in cats.items()},
-            {("m", key): {"label": value["label"], "value": value["value"]}
-             for key, value in merchants.items()},
-        ]
-
-    total = sum(node["value"] for node in stages[0].values()) if stages else 0
-    stages = [dict(sorted(stage.items(), key=lambda item: -item[1]["value"])) for stage in stages]
-
-    # Nine nodes a column keeps every label readable; the tail becomes one Other node.
-    capped, remap = [], []
-    for index, stage in enumerate(stages):
-        items = list(stage.items())
-        keep = dict(items[:SANKY_NODES])
-        folded = {key: ("x", f"other{index}") for key, _ in items[SANKY_NODES:]}
-        if folded:
-            keep[("x", f"other{index}")] = {
-                "label": "Other",
-                "value": sum(node["value"] for _, node in items[SANKY_NODES:]),
-            }
-        capped.append(keep)
-        remap.append(folded)
-    if remap:
-        folded_links: dict[tuple, int] = {}
-        for (stage_index, src, dst), cents in links.items():
-            src = remap[stage_index].get(src, src)
-            if stage_index + 1 < len(remap):
-                dst = remap[stage_index + 1].get(dst, dst)
-            folded_links[(stage_index, src, dst)] = folded_links.get((stage_index, src, dst), 0) + cents
-        links = folded_links
-    stages = capped
-
-    stages.append({("t", "spent"): {"label": "Spent", "value": total}})
-    if len(stages) > 2:
-        last = len(stages) - 2
-        # Every penultimate node feeds the single Spent node.
-        for key, node in stages[last].items():
-            links[(last, key, ("t", "spent"))] = links.get((last, key, ("t", "spent")), 0) + node["value"]
-    else:
-        links = {(0, key, ("t", "spent")): node["value"] for key, node in stages[0].items()}
-
-    return stages, links, colour, roots
-
-
-def sankey(household_id: int, month: str, dimension: str, rows: list[dict],
-           names: dict[int, dict]) -> dict | None:
-    """A left-to-right flow: dimension -> next level -> Spent.
-
-    Geometry is computed here (not in JS) so the SVG is plain server markup; the
-    wrapper scrolls horizontally on a phone.
+    The right column is the Display dimension (plus Other, Uncategorized when some
+    spend has no category, and Unspent). There is no terminal total node — the
+    question this chart answers is where the income went, not what it summed to.
+    ``From savings`` appears on the left only when spending ran past income.
     """
-    stages, links, colour, _roots = _sankey_stages(household_id, month, dimension, names, rows)
-    if not stages or not stages[0]:
-        return None
-    total = sum(node["value"] for node in stages[0].values())
-    if total <= 0:
+    uses = []
+    for index, row in enumerate(rows[:SANKY_USES]):
+        uses.append({"key": f"u{index}", "label": row["name"], "value": row["spent_cents"],
+                     "cls": row.get("cls")})
+    tail = rows[SANKY_USES:]
+    if tail:
+        uses.append({"key": "other", "label": f"Other ({len(tail)})",
+                     "value": sum(row["spent_cents"] for row in tail), "cls": 8})
+    covered = sum(node["value"] for node in uses)
+    if expense_cents > covered:
+        uses.append({"key": "uncat", "label": "Uncategorized",
+                     "value": expense_cents - covered, "cls": 8})
+    unspent = max(0, income_cents - expense_cents)
+    if unspent:
+        uses.append({"key": "unspent", "label": "Unspent", "value": unspent,
+                     "cls": None, "tone": "unspent"})
+    deficit = max(0, expense_cents - income_cents)
+    total = max(income_cents, expense_cents)
+    if total <= 0 or not uses:
         return None
 
-    width = 900 if len(stages) == 3 else 640
-    height = 380
+    left = []
+    if income_cents > 0:
+        left.append({"key": "income", "label": "Income", "value": income_cents, "tone": "income"})
+    if deficit:
+        left.append({"key": "savings", "label": "From savings", "value": deficit, "tone": "savings"})
+    if not left:
+        return None
+
+    width, height = 760, 380
     node_w, gap = 14, 9
-    left_pad, right_pad = 150, 110
-    span = width - left_pad - right_pad - node_w
-    xs = [left_pad + (span * i / (len(stages) - 1)) for i in range(len(stages))]
-    scale = (height - gap * (max(len(s) for s in stages) - 1)) / total
-    # Tiny nodes get a 1.5px floor, which can push a column past the box; shrink until it fits.
+    # The gutter is only as wide as the longest left-hand label, so the flow starts
+    # near the card's left edge instead of floating in the middle on a phone.
+    for node in left:
+        node["label"] = _short_label(node["label"], 20)
+    left_pad = min(150, max(44, max(len(node["label"]) for node in left) * 6.0 + 10))
+    right_pad = 150
+    x_left = round(left_pad, 1)
+    x_right = width - right_pad - node_w
+
+    scale = (height - gap * (max(len(left), len(uses)) - 1)) / total
+    # A 1.5px floor on tiny nodes can push a column past the box; shrink until both fit.
     for _ in range(4):
-        tallest = max(sum(max(1.5, node["value"] * scale) for node in stage.values())
-                      + gap * (len(stage) - 1) for stage in stages)
+        tallest = max(
+            sum(max(1.5, node["value"] * scale) for node in left) + gap * (len(left) - 1),
+            sum(max(1.5, node["value"] * scale) for node in uses) + gap * (len(uses) - 1),
+        )
         if tallest <= height:
             break
         scale *= (height - 2) / tallest
 
-    for index, (stage, x) in enumerate(zip(stages, xs)):
-        column_height = sum(node["value"] * scale for node in stage.values()) + gap * (len(stage) - 1)
+    def place(nodes: list[dict], x: float, side: str, limit: int) -> None:
+        column_height = sum(max(1.5, node["value"] * scale) for node in nodes) + gap * (len(nodes) - 1)
         y = (height - column_height) / 2
-        for rank, (key, node) in enumerate(stage.items()):
-            node["key"] = key
-            node["x"] = round(x, 2)
-            node["y"] = round(y, 2)
+        for node in nodes:
+            node["x"] = x
             node["w"] = node_w
+            node["y"] = round(y, 2)
             node["h"] = round(max(1.5, node["value"] * scale), 2)
             node["share_pct"] = node["value"] / total * 100
-            node["side"] = "left" if index == 0 else "right"
-            node["label"] = _short_label(node["label"], 26 if index == 0 else 24)
-            node["cls"] = colour.get(key)
-            node["is_total"] = key == ("t", "spent")
-            if node["is_total"]:
-                node["cls"] = 8
-            elif node["cls"] is None:
-                node["cls"] = 8 if str(key[1]).startswith("other") else rank % 8
-            node["title"] = f"{node['label']} · {money.format_money(node['value'])} · {node['share_pct']:.0f}%"
+            node["side"] = side
+            node["label"] = _short_label(node["label"], limit)
             y += node["h"] + gap
 
-    positioned = {node["key"]: node for stage in stages for node in stage.values()}
-    out_cursor = {key: node["y"] for key, node in positioned.items()}
-    in_cursor = {key: node["y"] for key, node in positioned.items()}
+    place(left, x_left, "left", 20)
+    place(uses, x_right, "right", 24)
+
+    position = {node["key"]: node for node in left + uses}
+    links: list[tuple] = []
+    if deficit:
+        for node in uses:
+            share = round(node["value"] * income_cents / total) if income_cents else 0
+            if share:
+                links.append(("income", node["key"], share))
+            rest = node["value"] - share
+            if rest:
+                links.append(("savings", node["key"], rest))
+    else:
+        for node in uses:
+            links.append(("income", node["key"], node["value"]))
+    links = [link for link in links if link[2] > 0]
+
+    out_cursor = {key: node["y"] for key, node in position.items()}
+    in_cursor = {key: node["y"] for key, node in position.items()}
     out_links = []
-    for (stage_index, src, dst), cents in sorted(
-            links.items(), key=lambda item: (positioned.get(item[0][2], {}).get("y", 0),
-                                             positioned.get(item[0][1], {}).get("y", 0))):
-        source = positioned.get(src)
-        target = positioned.get(dst)
-        if not source or not target or cents <= 0:
-            continue
+    for src_key, dst_key, cents in sorted(
+            links, key=lambda link: (position[link[1]]["y"], position[link[0]]["y"])):
+        source, target = position[src_key], position[dst_key]
         thickness = max(0.8, cents * scale)
-        y0 = out_cursor[src]
-        y1 = in_cursor[dst]
-        out_cursor[src] += thickness
-        in_cursor[dst] += thickness
+        y0, y1 = out_cursor[src_key], in_cursor[dst_key]
+        out_cursor[src_key] += thickness
+        in_cursor[dst_key] += thickness
         x0 = source["x"] + node_w
         x1 = target["x"]
         mid = (x0 + x1) / 2
@@ -612,21 +512,19 @@ def sankey(household_id: int, month: str, dimension: str, rows: list[dict],
             "d": (f"M{x0:.1f},{y0:.1f} C{mid:.1f},{y0:.1f} {mid:.1f},{y1:.1f} {x1:.1f},{y1:.1f} "
                   f"L{x1:.1f},{y1 + thickness:.1f} C{mid:.1f},{y1 + thickness:.1f} "
                   f"{mid:.1f},{y0 + thickness:.1f} {x0:.1f},{y0 + thickness:.1f} Z"),
-            "cls": source["cls"],
+            "cls": target.get("cls"),
+            "tone": target.get("tone"),
             "title": f"{source['label']} → {target['label']} · {money.format_money(int(cents))}",
         })
 
-    nodes = []
-    for stage in stages:
-        for node in stage.values():
-            node = {k: v for k, v in node.items() if k != "key"}
-            nodes.append(node)
+    def clean(nodes: list[dict]) -> list[dict]:
+        return [{k: v for k, v in node.items() if k != "key"} for node in nodes]
+
     return {
-        "nodes": nodes,
+        "nodes": clean(left) + clean(uses),
         "links": out_links,
         "width": width,
         "height": height,
-        "columns": len(stages),
         "total_cents": total,
     }
 

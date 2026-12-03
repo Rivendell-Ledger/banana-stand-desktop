@@ -1107,6 +1107,7 @@ def test_display_dimension_switches_rows_and_top(client):
 
 def test_reports_controls_render_each_view(client):
     hid, account = setup_household(client)
+    add_txn(hid, account, 500000, f"{M}-01", "Payroll", cat(hid, "paycheck"))
     add_txn(hid, account, -4200, f"{M}-03", "Kroger", cat(hid, "groceries"))
 
     page = client.get(f"/reports?month={M}").text
@@ -1119,7 +1120,8 @@ def test_reports_controls_render_each_view(client):
 
     flow = client.get(f"/reports?month={M}&viz=sankey&group=merchant").text
     assert "sk-node" in flow and "sk-link" in flow
-    assert 'class="sankey sankey-3"' in flow
+    assert 'class="sankey"' in flow
+    assert ">Income<" in flow and ">Unspent<" in flow, "the flow starts at income and ends at uses"
     assert 'class="donut"' not in flow
     assert "Top merchants" not in flow
 

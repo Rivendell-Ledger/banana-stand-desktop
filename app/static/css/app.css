@@ -1507,13 +1507,13 @@ details[open] .other-caret { transform: rotate(90deg); }
 
 /* Sankey: a wide left-to-right flow; the wrapper pans so a phone can swipe it. */
 .sankey-scroll { margin-top: var(--sp-2); }
-.sankey { display: block; height: 380px; margin: 0 auto; }
-.sankey-2 { width: 640px; }
-.sankey-3 { width: 900px; }
+.sankey { display: block; width: 760px; height: auto; margin: 0 auto; }
+.tone-income { color: var(--positive); }
+.tone-savings { color: var(--negative); }
+.tone-unspent { color: color-mix(in srgb, var(--positive) 65%, var(--bg)); }
 .sk-link { fill: currentColor; opacity: .28; }
 .sk-link:hover { opacity: .45; }
 .sk-node { fill: currentColor; }
-.sk-total { fill: var(--accent); }
 .sk-label {
   font-size: 10.5px; fill: var(--ink-2); font-weight: 500;
   paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round;
@@ -1561,7 +1561,7 @@ html.is-private .tm-share { display: none; }
 @media (max-width: 719px) {
   .report-facts { grid-template-columns: minmax(0, 1fr); }
   .fact-value { font-size: 21px; }
-  .sankey { height: 320px; }
+  .sankey { margin-left: 0; margin-right: auto; }
   .treemap { height: 220px; }
   .report-control > span { display: none; }
   .report-card-head { gap: var(--sp-2); }
