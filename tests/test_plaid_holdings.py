@@ -147,3 +147,25 @@ def test_a_manual_accounts_balance_follows_its_holdings():
     balance = db.query_one("SELECT current_balance_cents FROM accounts WHERE id = ?",
                            (manual,))["current_balance_cents"]
     assert balance == 33_320
+
+
+def test_a_manual_holding_in_a_connected_account_is_information_only():
+    hid, item, account_id = seed()
+    portfolio.add_holding(hid, account_id, "AAPL", 2, 30_000, 35_000,
+                          name="Apple", kind="stock")
+
+    rows = portfolio.holdings(hid)
+    manual = next(row for row in rows if row["symbol"] == "AAPL")
+    assert manual["informational"] is True
+    assert manual["value_cents"] == 70_000
+    # The position shows its own value, but contributes nothing to the book.
+    assert portfolio.totals(rows)["value_cents"] == 0
+    assert all(group["value_cents"] == 0 for group in portfolio.group_by_account(rows))
+    assert portfolio.allocation(rows) == []
+
+    # The broker's balance row still represents the account.
+    db.execute("UPDATE accounts SET include_in_portfolio = 1 WHERE id = ?", (account_id,))
+    values = portfolio.account_value_rows(hid, rows)
+    assert [row["account_name"] for row in values] == ["Brokerage"]
+    assert values[0]["value_cents"] == 1_000_000
+    assert portfolio.totals(rows + values)["value_cents"] == 1_000_000

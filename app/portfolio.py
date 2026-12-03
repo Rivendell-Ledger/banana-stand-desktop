@@ -41,7 +41,8 @@ def ensure_security(household_id: int, symbol: str, name: str | None = None, kin
 
 def holdings(household_id: int) -> list[dict]:
     rows = db.query_all(
-        """SELECT h.*, s.symbol, s.name AS security_name, s.kind, a.name AS account_name, a.type AS account_type
+        """SELECT h.*, s.symbol, s.name AS security_name, s.kind, a.name AS account_name,
+                  a.type AS account_type, a.plaid_item_id
            FROM holdings h
            JOIN securities s ON s.id = h.security_id
            JOIN accounts a ON a.id = h.account_id
@@ -57,6 +58,9 @@ def holdings(household_id: int) -> list[dict]:
         item["gain_cents"] = item["value_cents"] - item["cost_basis_cents"]
         item["gain_pct"] = (item["gain_cents"] / item["cost_basis_cents"] * 100) if item["cost_basis_cents"] else None
         item["kind_label"] = KIND_LABELS.get(item["kind"], item["kind"].title())
+        # A position typed into a connected account is there to watch, not to revalue
+        # the account: the broker's balance already covers that money.
+        item["informational"] = bool(item["plaid_item_id"]) and item["source"] != "plaid"
         out.append(item)
     return out
 
@@ -70,8 +74,9 @@ def group_by_account(rows: list[dict]) -> list[dict]:
             {"name": row["account_name"], "rows": [], "value_cents": 0, "gain_cents": 0},
         )
         group["rows"].append(row)
-        group["value_cents"] += row["value_cents"]
-        group["gain_cents"] += row["gain_cents"]
+        if not row.get("informational"):
+            group["value_cents"] += row["value_cents"]
+            group["gain_cents"] += row["gain_cents"]
     for group in groups.values():
         group["has_gain"] = any(not r.get("is_account_value") for r in group["rows"])
     return [groups[name] for name in sorted(groups)]
@@ -228,8 +233,9 @@ def sync_account_balance(household_id: int, account_id: int) -> None:
 
 # ---------------------------------------------------------------- totals + allocation
 def totals(rows: list[dict]) -> dict:
-    value = sum(r["value_cents"] for r in rows)
-    cost = sum(r["cost_basis_cents"] for r in rows)
+    counted = [r for r in rows if not r.get("informational")]
+    value = sum(r["value_cents"] for r in counted)
+    cost = sum(r["cost_basis_cents"] for r in counted)
     gain = value - cost
     return {
         "value_cents": value,
@@ -240,9 +246,10 @@ def totals(rows: list[dict]) -> dict:
 
 
 def allocation(rows: list[dict], key: str = "kind") -> list[dict]:
-    total = sum(r["value_cents"] for r in rows) or 1
+    counted = [r for r in rows if not r.get("informational")]
+    total = sum(r["value_cents"] for r in counted) or 1
     buckets: dict[str, int] = {}
-    for r in rows:
+    for r in counted:
         label = KIND_LABELS.get(r[key], r[key]) if key == "kind" else str(r[key])
         buckets[label] = buckets.get(label, 0) + r["value_cents"]
     out = [{"label": k, "value_cents": v, "pct": v / total * 100} for k, v in buckets.items()]

@@ -36,7 +36,7 @@ def _positions(household_id: int) -> tuple[list[tuple[str | None, float, int]], 
     prices: dict[str, int] = {}
     for row in rows:
         value = int(row.get("value_cents") or 0)
-        if not value:
+        if not value or row.get("informational"):
             continue
         if row.get("is_account_value"):
             sats = row.get("units_sats")

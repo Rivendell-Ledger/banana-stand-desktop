@@ -56,7 +56,7 @@
             <input class="input" id="h-price" name="price" inputmode="decimal" required placeholder="Auto-filled" data-price-input>
           </div>
           <div class="form-actions"><button class="btn btn-primary" type="submit">Add holding</button></div>
-          <p class="field-hint dd-hint">A manual account takes its balance from holdings. A connected account keeps the broker's balance, so this adds the position without disturbing it.</p>
+          <p class="field-hint dd-hint">A connected account keeps the broker's balance — a holding added there is tracked for information only and doesn't change the account's value.</p>
         </form>
       </div>
     </details>
@@ -135,7 +135,7 @@
     <span class="hold-kind">{{ r.kind_label }}</span>
     <span class="hold-sym">
       <strong>{{ r.symbol }}</strong>
-      <span class="muted">{{ r.security_name }}</span>
+      <span class="muted">{{ r.security_name }}{% if r.informational %} · tracking only{% endif %}</span>
     </span>
     <span>{% if r.source == 'plaid' %}<span class="muted">{{ '%.6g'|format(r.quantity) }}</span>
       {% else %}<input class="input" name="qty_{{ r.id }}" value="{{ '%.6g'|format(r.quantity) }}" inputmode="decimal" aria-label="Shares of {{ r.symbol }}">{% endif %}</span>
@@ -159,6 +159,9 @@
   {% endfor %}
   {% if manual_count %}
   <p class="field-hint hold-note">Manual holdings save as you edit. Synced holdings come from your brokerage and stay read-only.</p>
+  {% endif %}
+  {% if rows | selectattr("informational") | list %}
+  <p class="field-hint hold-note">“Tracking only” rows sit in a connected account: they show that position's performance but do not change the account's value.</p>
   {% endif %}
 </form>
 {% endif %}
