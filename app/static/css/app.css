@@ -2322,3 +2322,15 @@ input[type="password"]::-ms-clear { display: none; }
   }
   .dd-panel .form-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* A manual holding's delete control is a quiet ×, not a pill. */
+.hold-del { display: flex; justify-content: flex-end; align-items: center; }
+.hold-x {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--faint);
+  font-size: 17px; line-height: 1; cursor: pointer;
+  transition: color .15s, background .15s;
+}
+.hold-x::after { content: ""; position: absolute; inset: -7px; }
+.hold-x:hover, .hold-x:focus-visible { color: var(--negative); background: var(--surface-2); }

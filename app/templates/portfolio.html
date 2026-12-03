@@ -146,10 +146,11 @@
       {{ r.gain_cents|money(signed=True) }}
       {% if r.gain_pct is not none %}<span class="muted">{{ '%+.1f'|format(r.gain_pct) }}%</span>{% endif %}
     </span>
-    <span>
+    <span class="hold-del">
       {% if r.source != 'plaid' %}
-      <button class="btn btn-ghost btn-sm danger" type="submit" formaction="/portfolio/holdings/{{ r.id }}/delete"
-              formnovalidate data-confirm="Remove {{ r.symbol }} from the portfolio?">Remove</button>
+      <button class="hold-x" type="submit" formaction="/portfolio/holdings/{{ r.id }}/delete"
+              formnovalidate data-confirm="Remove {{ r.symbol }} from the portfolio?"
+              aria-label="Remove {{ r.symbol }}" title="Remove {{ r.symbol }}">×</button>
       {% endif %}
     </span>
   </div>
