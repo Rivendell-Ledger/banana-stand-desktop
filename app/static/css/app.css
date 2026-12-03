@@ -1473,6 +1473,101 @@ details[open] .other-caret { transform: rotate(90deg); }
 .seg-7 { color: var(--chart-8); }
 .seg-8 { color: var(--faint); }
 
+/* Breakdown controls: chart type and Display dimension. */
+.report-live { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
+.report-card-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: var(--sp-3); flex-wrap: wrap; margin-bottom: var(--sp-3);
+}
+.report-card-head .card-title { margin-bottom: 0; }
+.report-controls { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+.report-controls.is-loading { opacity: .55; }
+.report-control { display: flex; align-items: center; gap: 6px; }
+.report-control > span {
+  font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--faint);
+}
+.report-control .input { width: auto; min-height: 36px; padding: 4px 30px 4px 10px; font-size: 13px; }
+
+/* Month summary: largest, average, count. */
+.report-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3); }
+.report-fact {
+  min-width: 0;
+  padding: 12px 14px; border-radius: var(--r-input);
+  background: var(--surface-2); border: 1px solid var(--border-soft);
+}
+.report-fact .label { font-size: 10px; }
+.fact-value { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; margin-top: 6px; }
+.fact-note {
+  margin-top: 2px; font-size: 12px; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* Sankey and tree map fill the card width; the legend list stays underneath. */
+.breakdown.viz-sankey, .breakdown.viz-treemap { grid-template-columns: minmax(0, 1fr); gap: var(--sp-5); }
+
+/* Sankey: a wide left-to-right flow; the wrapper pans so a phone can swipe it. */
+.sankey-scroll { margin-top: var(--sp-2); }
+.sankey { display: block; height: 380px; margin: 0 auto; }
+.sankey-2 { width: 640px; }
+.sankey-3 { width: 900px; }
+.sk-link { fill: currentColor; opacity: .28; }
+.sk-link:hover { opacity: .45; }
+.sk-node { fill: currentColor; }
+.sk-total { fill: var(--accent); }
+.sk-label {
+  font-size: 10.5px; fill: var(--ink-2); font-weight: 500;
+  paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round;
+}
+.sk-label-left { text-anchor: end; }
+
+/* Every legend row carries the same share bar, behind its text. */
+.report-head { padding-left: 8px; padding-right: 8px; }
+.report-row, .report-line { padding-left: 8px; padding-right: 8px; }
+.report-row.has-fill, .report-line.has-fill { position: relative; overflow: hidden; }
+.report-row-fill {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 0; z-index: 0;
+  background: currentColor; opacity: .14; border-radius: 0 6px 6px 0;
+  transition: width .4s ease-out; pointer-events: none;
+}
+.report-row.has-fill > *:not(.report-row-fill),
+.report-line.has-fill > *:not(.report-row-fill) { position: relative; z-index: 1; }
+
+/* Tree map cells are placed from data-* by app.js — CSP forbids inline styles. */
+.treemap {
+  position: relative; height: 300px; margin-top: var(--sp-2);
+  border-radius: var(--r-input); overflow: hidden; background: var(--surface-3);
+}
+.tm-cell {
+  position: absolute; display: flex; flex-direction: column; justify-content: flex-end;
+  gap: 1px; padding: 8px 10px; overflow: hidden;
+  background: currentColor; border: 1px solid var(--bg);
+}
+.tm-cell .tm-name {
+  font-size: 12.5px; font-weight: 600; color: var(--bg);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tm-cell .tm-share { font-size: 11px; color: var(--bg); opacity: .8; font-variant-numeric: tabular-nums; }
+.tm-cell.tm-sm { padding: 5px 7px; }
+.tm-cell.tm-sm .tm-name { font-size: 11px; }
+.tm-cell.tm-xs { padding: 3px 5px; }
+.tm-cell.tm-xs .tm-name { display: none; }
+.tm-cell.tm-xs .tm-share { font-size: 9.5px; }
+
+/* Privacy: a chart is magnitude end to end. */
+html.is-private .sankey { filter: blur(7px); }
+html.is-private .tm-cell { background: var(--surface-3); }
+html.is-private .tm-share { display: none; }
+
+@media (max-width: 719px) {
+  .report-facts { grid-template-columns: minmax(0, 1fr); }
+  .fact-value { font-size: 21px; }
+  .sankey { height: 320px; }
+  .treemap { height: 220px; }
+  .report-control > span { display: none; }
+  .report-card-head { gap: var(--sp-2); }
+}
+
+
 .trend-wrap { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; margin-top: var(--sp-3); }
 .trend-yaxis {
   display: flex; flex-direction: column; justify-content: space-between;

@@ -1078,3 +1078,82 @@ def test_performance_frames_pick_the_window(client):
     assert performance.frame_days("nonsense", today) == 365
     # YTD must reach back to the prior year's close, not stop at Jan 1.
     assert today - __import__("datetime").timedelta(days=performance.frame_days("ytd", today)) < date(2026, 1, 1)
+
+# ---------------------------------------------------------------- report views
+def test_display_dimension_switches_rows_and_top(client):
+    hid, account = setup_household(client)
+    groceries = cat(hid, "groceries")
+    dining = cat(hid, "dining out")
+    add_txn(hid, account, -4000, f"{M}-03", "Kroger", groceries)
+    add_txn(hid, account, -6000, f"{M}-04", "Kroger", dining)
+    add_txn(hid, account, -2000, f"{M}-05", "Blue Bottle", dining)
+
+    by_category = reports.month_summary(hid, M)
+    assert [r["name"] for r in by_category["rows"]] == ["Dining out", "Groceries"]
+    assert by_category["top"][0]["name"] == "Dining out"
+
+    by_merchant = reports.month_summary(hid, M, group="merchant")
+    top = by_merchant["top"][0]
+    assert top["name"] == "Kroger"
+    assert top["spent_cents"] == 10000
+    assert top["count"] == 2
+    assert by_merchant["dimension"] == "merchant"
+
+    by_group = reports.month_summary(hid, M, group="group")
+    assert [r["name"] for r in by_group["rows"]] == ["Food"]
+    assert by_group["rows"][0]["spent_cents"] == 12000
+    assert by_group["top"][0]["count"] == 3
+
+
+def test_reports_controls_render_each_view(client):
+    hid, account = setup_household(client)
+    add_txn(hid, account, -4200, f"{M}-03", "Kroger", cat(hid, "groceries"))
+
+    page = client.get(f"/reports?month={M}").text
+    assert "data-report-controls" in page
+    assert 'name="viz"' in page and 'name="group"' in page
+    assert 'value="sankey"' in page and 'value="treemap"' in page
+    assert 'class="donut"' in page, "pie is the default view"
+    assert "Top categories" not in page, "the separate Top card is gone"
+    assert "report-row-fill" in page, "legend rows carry their share bar"
+
+    flow = client.get(f"/reports?month={M}&viz=sankey&group=merchant").text
+    assert "sk-node" in flow and "sk-link" in flow
+    assert 'class="sankey sankey-3"' in flow
+    assert 'class="donut"' not in flow
+    assert "Top merchants" not in flow
+
+    tree = client.get(f"/reports?month={M}&viz=treemap&group=group").text
+    assert "tm-cell" in tree
+
+
+def test_treemap_rectangles_fill_the_box():
+    boxes = reports.squarify([50, 30, 15, 5])
+    assert abs(sum(w * h for _, _, w, h in boxes) - 100 * 36) < 0.01
+    for x, y, w, h in boxes:
+        assert x >= -0.001 and y >= -0.001
+        assert x + w <= 100.001 and y + h <= 36.001, (x, y, w, h)
+    for i, (x, y, w, h) in enumerate(boxes):
+        for x2, y2, w2, h2 in boxes[i + 1:]:
+            overlap = x < x2 + w2 - 0.001 and x2 < x + w - 0.001 and y < y2 + h2 - 0.001 and y2 < y + h - 0.001
+            assert not overlap
+    assert len(reports.squarify([0, 0])) == 2
+
+
+def test_month_facts_report_largest_average_and_count(client):
+    hid, account = setup_household(client)
+    add_txn(hid, account, 500000, f"{M}-01", "Payroll", cat(hid, "paycheck"))
+    add_txn(hid, account, -10000, f"{M}-02", "Rent", cat(hid, "rent / mortgage"))
+    add_txn(hid, account, -5000, f"{M}-03", "Kroger", cat(hid, "groceries"))
+
+    summary = reports.month_summary(hid, M)
+    assert summary["spend_count"] == 2
+    assert summary["avg_cents"] == 7500
+    assert summary["largest"]["name"] == "Rent"
+    assert summary["largest"]["amount_cents"] == 10000
+    assert summary["largest"]["on_label"] == date.fromisoformat(f"{M}-02").strftime("%m/%d")
+    assert summary["txn_count"] == 3
+
+    page = client.get(f"/reports?month={M}").text
+    assert "Largest transaction" in page and "Average transaction" in page
+    assert "Rent" in page

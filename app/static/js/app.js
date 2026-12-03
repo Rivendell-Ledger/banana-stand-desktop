@@ -994,15 +994,13 @@
    The grey "Other" slice opens the list row that spells out what it holds. */
 (function () {
   "use strict";
-  const wedges = document.querySelectorAll("[data-other-wedge]");
-  if (!wedges.length) return;
-  wedges.forEach((wedge) => {
-    wedge.addEventListener("click", () => {
-      const details = document.getElementById("other-details");
-      if (!details) return;
-      details.open = true;
-      details.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    });
+  // Delegated: the breakdown region is re-rendered when the Chart/Display selects change.
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest("[data-other-wedge]")) return;
+    const details = document.getElementById("other-details");
+    if (!details) return;
+    details.open = true;
+    details.scrollIntoView({ block: "nearest", behavior: "smooth" });
   });
 })();
 
@@ -1030,30 +1028,36 @@
    window follows it 1:1 and the tab swipe never sees the gesture. */
 (() => {
   "use strict";
-  document.querySelectorAll(".chart-scroll, .curve-scroll").forEach((box) => {
-    if (box.querySelector("[data-scrub]")) return;  // this one is scrubbed, not panned
-    let drag = null;
-    box.addEventListener("pointerdown", (event) => {
-      if (event.button != null && event.button !== 0) return;
-      if (box.scrollWidth <= box.clientWidth + 1) return;
-      drag = { x: event.clientX, left: box.scrollLeft, id: event.pointerId };
-      box.classList.add("is-dragging");
-      try { box.setPointerCapture(event.pointerId); } catch (err) { /* moves still bubble */ }
-      event.preventDefault();
+  function initChartPan(root) {
+    (root || document).querySelectorAll(".chart-scroll, .curve-scroll").forEach((box) => {
+      if (box.dataset.panReady) return;
+      box.dataset.panReady = "1";
+      if (box.querySelector("[data-scrub]")) return;  // this one is scrubbed, not panned
+      let drag = null;
+      box.addEventListener("pointerdown", (event) => {
+        if (event.button != null && event.button !== 0) return;
+        if (box.scrollWidth <= box.clientWidth + 1) return;
+        drag = { x: event.clientX, left: box.scrollLeft, id: event.pointerId };
+        box.classList.add("is-dragging");
+        try { box.setPointerCapture(event.pointerId); } catch (err) { /* moves still bubble */ }
+        event.preventDefault();
+      });
+      box.addEventListener("pointermove", (event) => {
+        if (!drag || event.pointerId !== drag.id) return;
+        box.scrollLeft = drag.left - (event.clientX - drag.x);
+      });
+      const end = (event) => {
+        if (!drag || (event && event.pointerId !== drag.id)) return;
+        drag = null;
+        box.classList.remove("is-dragging");
+      };
+      box.addEventListener("pointerup", end);
+      box.addEventListener("pointercancel", end);
+      box.addEventListener("lostpointercapture", end);
     });
-    box.addEventListener("pointermove", (event) => {
-      if (!drag || event.pointerId !== drag.id) return;
-      box.scrollLeft = drag.left - (event.clientX - drag.x);
-    });
-    const end = (event) => {
-      if (!drag || (event && event.pointerId !== drag.id)) return;
-      drag = null;
-      box.classList.remove("is-dragging");
-    };
-    box.addEventListener("pointerup", end);
-    box.addEventListener("pointercancel", end);
-    box.addEventListener("lostpointercapture", end);
-  });
+  }
+  window.bsInitChartPan = initChartPan;
+  initChartPan(document);
 })();
 
 
@@ -1246,4 +1250,62 @@
   });
 
 
+})();
+
+/* ---------------------------------------------------------------- reports view switch
+   The Chart and Display selects re-render only the breakdown/top region, so the
+   page keeps its scroll position; without JS the same form is a plain GET. */
+(() => {
+  "use strict";
+
+  function initReports(root) {
+    const scope = root || document;
+    scope.querySelectorAll(".tm-cell[data-x]").forEach((el) => {
+      el.style.left = (Number(el.dataset.x) || 0) + "%";
+      el.style.top = (Number(el.dataset.y) || 0) + "%";
+      el.style.width = (Number(el.dataset.w) || 0) + "%";
+      el.style.height = (Number(el.dataset.h) || 0) + "%";
+    });
+    if (window.bsInitChartPan) window.bsInitChartPan(scope);
+    const fills = scope.querySelectorAll(".report-fill[data-pct]");
+    if (!fills.length) return;
+    requestAnimationFrame(() => {
+      fills.forEach((el) => {
+        const pct = Math.max(0, Math.min(100, Number(el.dataset.pct) || 0));
+        el.style.width = pct + "%";
+      });
+    });
+  }
+  window.bsInitReports = initReports;
+  initReports(document);
+
+  if (!document.querySelector("form[data-report-controls]")) return;
+  let seq = 0;
+  // Delegated: the form lives inside the region that gets swapped, so a bound
+  // listener would die with the first re-render.
+  document.addEventListener("change", async (event) => {
+    const form = event.target.closest("form[data-report-controls]");
+    if (!form) return;
+    const run = ++seq;
+    const params = new URLSearchParams(new FormData(form));
+    const url = form.action + "?" + params.toString();
+    form.classList.add("is-loading");
+    try {
+      const res = await fetch(url, { headers: { "X-Requested-With": "fetch" }, credentials: "same-origin" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const html = await res.text();
+      if (run !== seq) return;
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const fresh = doc.getElementById("reports-live");
+      const host = document.getElementById("reports-live");
+      if (!fresh || !host) throw new Error("reports-live missing");
+      host.replaceWith(fresh);
+      initReports(fresh);
+      history.replaceState(null, "", url);
+    } catch (err) {
+      if (run === seq) form.submit();
+    } finally {
+      if (run === seq) form.classList.remove("is-loading");
+    }
+  });
 })();
