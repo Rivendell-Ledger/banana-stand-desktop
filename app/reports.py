@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import calendar
 from datetime import date
+from urllib.parse import urlencode
 
 from . import budgets, categories, db, money
 
@@ -347,6 +348,13 @@ def month_summary(household_id: int, month: str, group: str = "category",
     )["total"]
 
     rows, total_spent = _dimension_rows(household_id, month, dimension, names, mode)
+    # Every breakdown line links to the transactions behind it, same month and side.
+    link_key = {"category": "category_id", "merchant": "merchant", "group": "group_id"}[dimension]
+    for row in rows:
+        row["href"] = "/transactions?" + urlencode({
+            link_key: row["name"] if dimension == "merchant" else row["id"],
+            "from": start, "to": end, "kind": "income" if positive else "expense",
+        })
     pie = breakdown_pie(rows)
     if viz == "treemap":
         pie = treemap_rects(pie)

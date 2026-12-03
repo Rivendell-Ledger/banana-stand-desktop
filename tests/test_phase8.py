@@ -1234,3 +1234,41 @@ def test_categorising_with_always_creates_a_merchant_rule(client):
                         (hid,))["n"] == 1
     assert db.query_one("SELECT action_value FROM category_rules WHERE id = ?",
                         (rule["id"],))["action_value"] == str(shopping)
+
+
+def test_a_transfer_category_row_never_counts_as_income(client):
+    hid, account = setup_household(client)
+    transfer = db.query_one(
+        "SELECT id, name FROM categories WHERE household_id = ? AND kind = 'transfer'", (hid,))
+    txn_id = add_txn(hid, account, 50000, f"{M}-02", "From Savings", category_id=None)
+
+    page = client.get(f"/transactions/{txn_id}")
+    client.post(f"/transactions/{txn_id}/update", data={
+        "csrf": csrf_of(page.text), "merchant": "From Savings", "posted_on": f"{M}-02",
+        "amount": "500.00", "category_id": str(transfer["id"]),
+    }, follow_redirects=False)
+
+    assert db.query_one("SELECT is_transfer FROM transactions WHERE id = ?",
+                        (txn_id,))["is_transfer"] == 1
+    summary = reports.month_summary(hid, M, mode="income")
+    assert summary["income_cents"] == 0
+    assert all(row["name"] != transfer["name"] for row in summary["rows"])
+
+
+def test_breakdown_rows_link_to_their_transactions(client):
+    hid, account = setup_household(client)
+    groceries = cat(hid, "Groceries")
+    first = add_txn(hid, account, -2500, f"{M}-04", "Kroger", category_id=groceries)
+    second = add_txn(hid, account, -1200, f"{M}-05", "Kroger", category_id=groceries)
+
+    summary = reports.month_summary(hid, M, group="category", mode="expense")
+    row = next(r for r in summary["rows"] if r["name"] == "Groceries")
+    assert row["href"].startswith("/transactions?")
+    assert f"from={M}-01" in row["href"] and f"to={M}-" in row["href"]
+    page = client.get(row["href"]).text
+    assert f"/transactions/{first}" in page and f"/transactions/{second}" in page
+
+    by_merchant = reports.month_summary(hid, M, group="merchant", mode="expense")
+    mrow = next(r for r in by_merchant["rows"] if r["name"] == "Kroger")
+    assert "merchant=Kroger" in mrow["href"]
+    assert f"/transactions/{first}" in client.get(mrow["href"]).text

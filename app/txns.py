@@ -115,6 +115,27 @@ def _where(household_id: int, f: dict[str, Any]) -> tuple[str, list[Any]]:
         clauses.append("t.amount_cents < 0 AND t.is_transfer = 0")
     elif f.get("kind") == "transfer":
         clauses.append("t.is_transfer = 1")
+    if f.get("merchant"):
+        clauses.append("lower(COALESCE(NULLIF(TRIM(t.merchant), ''), 'No merchant')) = lower(?)")
+        params.append(f["merchant"])
+    group_id = _as_int(f.get("group_id"))
+    if group_id is not None:
+        # A group is a category plus every category under it, two levels deep at most.
+        tree, frontier = {group_id}, [group_id]
+        while frontier:
+            marks = ",".join("?" for _ in frontier)
+            kids = db.query_all(
+                f"SELECT id FROM categories WHERE household_id = ? AND parent_id IN ({marks})",
+                tuple([household_id] + frontier),
+            )
+            frontier = [k["id"] for k in kids if k["id"] not in tree]
+            tree.update(frontier)
+        marks = ",".join("?" for _ in tree)
+        clauses.append(
+            f"(t.category_id IN ({marks}) OR EXISTS (SELECT 1 FROM transaction_splits s"
+            f" WHERE s.transaction_id = t.id AND s.category_id IN ({marks})))"
+        )
+        params.extend(sorted(tree) * 2)
     if f.get("q"):
         clauses.append("t.id IN (SELECT rowid FROM transactions_fts WHERE transactions_fts MATCH ?)")
         params.append(fts_query(f["q"]))
@@ -215,10 +236,22 @@ def create(
              (notes or "").strip() or None, category_id or cats["Uncategorized"],
              1 if is_pending else 0, now, now),
         )
-        return cur.lastrowid
+        txn_id = cur.lastrowid
+        if is_transfer_category(household_id, category_id):
+            conn.execute("UPDATE transactions SET is_transfer = 1 WHERE id = ?", (txn_id,))
+        return txn_id
 
 
 EDITABLE = {"merchant", "notes", "posted_on", "amount_cents", "category_id", "is_pending", "excluded", "is_transfer"}
+
+
+def is_transfer_category(household_id: int, category_id: int | None) -> bool:
+    """True when the category is one of the Transfer-kind ones."""
+    if not category_id:
+        return False
+    row = db.query_one("SELECT kind FROM categories WHERE id = ? AND household_id = ?",
+                       (category_id, household_id))
+    return bool(row and row["kind"] == "transfer")
 
 
 def update_field(household_id: int, txn_id: int, field: str, value: Any) -> bool:
@@ -228,6 +261,11 @@ def update_field(household_id: int, txn_id: int, field: str, value: Any) -> bool
         f"UPDATE transactions SET {field} = ?, updated_at = ? WHERE id = ? AND household_id = ?",
         (value, db.utcnow(), txn_id, household_id),
     )
+    # Filing a row under a Transfer category *is* declaring it a transfer; the
+    # reports key off the flag, so keep the two in step.
+    if field == "category_id" and is_transfer_category(household_id, value):
+        db.execute("UPDATE transactions SET is_transfer = 1 WHERE id = ? AND household_id = ?",
+                   (txn_id, household_id))
     return True
 
 
@@ -366,6 +404,11 @@ def bulk(household_id: int, ids: Iterable[int], action: str, value: str | None =
                 f" WHERE household_id = ? AND id IN ({marks})",
                 tuple([int(value), now, household_id] + ids),
             )
+            if is_transfer_category(household_id, int(value)):
+                conn.execute(
+                    f"UPDATE transactions SET is_transfer = 1 WHERE household_id = ? AND id IN ({marks})",
+                    tuple([household_id] + ids),
+                )
         elif action == "tag":
             for name in [v.strip() for v in (value or "").split(",") if v.strip()][:5]:
                 row = conn.execute(

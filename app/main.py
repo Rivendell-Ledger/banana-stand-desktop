@@ -923,7 +923,8 @@ def net_worth_page(request: Request):
 # ---------------------------------------------------------------- transactions
 def _tx_filters(request: Request) -> dict[str, str]:
     out: dict[str, str] = {}
-    for key in ("q", "account_id", "category_id", "tag", "from", "to", "pending", "kind"):
+    for key in ("q", "account_id", "category_id", "group_id", "merchant", "tag", "from", "to",
+                "pending", "kind"):
         value = (request.query_params.get(key) or "").strip()
         if value:
             out[key] = value
@@ -1119,6 +1120,9 @@ def transaction_update(
     if category_id.isdigit() and not has_splits:
         db.execute("UPDATE transactions SET category_source = 'manual' WHERE id = ? AND household_id = ?",
                    (txn_id, hid))
+        if txns.is_transfer_category(hid, int(category_id)):
+            db.execute("UPDATE transactions SET is_transfer = 1 WHERE id = ? AND household_id = ?",
+                       (txn_id, hid))
     audit("txn.updated", request, user, txn_id=txn_id)
     if make_rule and category_id.isdigit() and not has_splits:
         try:

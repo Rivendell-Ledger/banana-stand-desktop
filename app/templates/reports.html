@@ -195,6 +195,7 @@
                   <span class="report-name">{{ o.name }}</span>
                   <span class="report-spent">{{ o.spent_cents|money }}</span>
                   <span class="report-share">{{ '%.1f%%'|format(o.share_pct) }}</span>
+                  <a class="row-hit" href="{{ o.href }}" aria-label="{{ o.name }} — {{ o.spent_cents|money_plain }} this month; open these transactions"></a>
                 </li>
                 {% endfor %}
               </ul>
@@ -206,6 +207,7 @@
           <span class="report-fill report-row-fill seg-{{ row.cls }}" data-pct="{{ '%.1f'|format(row.share_pct) }}" aria-hidden="true"></span>
           <span class="report-name"><span class="dot seg-{{ row.cls }}"></span>{{ row.name }}</span>
           {{ metrics(row, r.mode == 'income') }}
+          <a class="row-hit" href="{{ row.href }}" aria-label="{{ row.name }} — {{ row.spent_cents|money_plain }} this month; open these transactions"></a>
         </li>
         {% endif %}
         {% endfor %}
