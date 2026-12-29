@@ -1864,8 +1864,8 @@ details.card > summary:hover { color: var(--accent-text); }
 }
 .person-body .ret-mini:first-child { margin-top: 4px; }
 .page-tabs {
-  display: flex; gap: 4px; margin: 0 0 var(--sp-4);
-  border-bottom: 1px solid var(--border); overflow-x: auto;
+  display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 var(--sp-4);
+  border-bottom: 1px solid var(--border);
 }
 .page-tab {
   flex: none; border: 0; background: transparent; cursor: pointer;
@@ -2133,16 +2133,17 @@ details.filter-wrap:not([open]) { display: none; }
 /* ---------------------------------------------------------------- retirement */
 .ret-hero { padding: var(--sp-6) var(--sp-5); }
 .ret-hero .sub { max-width: 72ch; }
-.ret-accounts { list-style: none; margin: 0; padding: 0; }
-.ret-accounts li {
-  display: grid; grid-template-columns: minmax(0, 1fr) 150px 130px;
-  gap: var(--sp-3); align-items: center;
-  padding: 10px 0; border-top: 1px solid var(--border-soft);
-}
-.ret-accounts li:first-child { border-top: 0; }
-.ret-acct-name { font-weight: 500; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ret-accounts .chip { justify-self: start; }
-.ret-acct-value { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+/* "Where the money is": today beside the projected retirement-year and plan-end balances. */
+.ret-acct-table { min-width: 560px; }
+.ret-acct-table th.num { white-space: normal; }
+.ret-table th .ret-thsub { display: block; text-transform: none; letter-spacing: 0;
+  font-size: 10.5px; color: var(--faint); font-weight: 500; }
+.ret-acct-table th:first-child, .ret-acct-table td:first-child { padding-right: 18px; }
+.ret-acct-table td:nth-child(2) { white-space: nowrap; }
+.ret-acct-table .num { font-weight: 500; }
+.ret-acct-table tfoot td { border-top: 1px solid var(--border); border-bottom: 0; font-weight: 650; }
+.ret-acct-table tfoot td:first-child { text-transform: uppercase; letter-spacing: .06em;
+  font-size: 11px; color: var(--muted); }
 .ret-section {
   margin: var(--sp-5) 0 var(--sp-3); font-size: 11px; letter-spacing: .08em;
   text-transform: uppercase; color: var(--muted);
@@ -2184,14 +2185,20 @@ details.filter-wrap:not([open]) { display: none; }
 .ret-table td.num, .ret-table th.num { white-space: nowrap; }
 .ret-table th {
   text-align: left; font-size: 11px; letter-spacing: .06em; text-transform: uppercase;
-  color: var(--muted); padding: 8px 0; border-bottom: 1px solid var(--border);
+  color: var(--muted); padding: 8px 16px 8px 0; border-bottom: 1px solid var(--border);
 }
-.ret-table td { padding: 7px 0; border-bottom: 1px solid var(--border-soft); }
-.ret-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.ret-table td { padding: 7px 16px 7px 0; border-bottom: 1px solid var(--border-soft); }
+.ret-table .num { text-align: left; font-variant-numeric: tabular-nums; }
+.ret-table td[data-label="Year"], .ret-table td[data-label="Age"] { white-space: nowrap; }
+/* Ten money columns left-justified need a gap; below ~1000px tighten both so the
+   year table still fits its card instead of growing a horizontal scrollbar. */
+@media (max-width: 999px) {
+  .ret-year-table { font-size: 11.5px; }
+  .ret-year-table th, .ret-year-table td { padding-right: 6px; }
+}
 .ret-table tr.is-over td { color: var(--negative); }
 @media (max-width: 459px) {
-  .ret-accounts li { grid-template-columns: minmax(0, 1fr) 104px; row-gap: 2px; }
-  .ret-accounts .chip { display: none; }
+  .ret-acct-table .chip { display: none; }
 }
 .ret-sub { margin: var(--sp-2) 0 var(--sp-2); font-size: 12px; font-weight: 600; color: var(--ink-2); }
 .plan-grid { stroke: var(--border-soft); stroke-width: 1; }
@@ -2365,6 +2372,92 @@ input[type="password"]::-ms-clear { display: none; }
 }
 .hold-x::after { content: ""; position: absolute; inset: -7px; }
 .hold-x:hover, .hold-x:focus-visible { color: var(--negative); background: var(--surface-2); }
+
+/* Ledger bulk select: the checkbox rides in the date cell, so the row grid stays six columns. */
+.txn-date .txn-pick { width: 16px; height: 16px; accent-color: var(--accent); margin-right: 5px; vertical-align: -2px; cursor: pointer; }
+.txn-date .txn-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* A range tab the history cannot honour: same shape, not a link, obviously not clickable. */
+.chart-tab.is-disabled { cursor: not-allowed; opacity: .45; border-style: dashed; }
+/* The accounts page states, under the headline, the balances it left out. */
+.acct-excluded-note { margin: calc(var(--sp-2) * -1) 0 var(--sp-4); }
+
+/* ---------------------------------------------------------------- back to top */
+/* The stand's own awning: a banana-yellow button with the awning stripes, so the
+   scroll control reads as part of the shop rather than a browser chrome default. */
+.top-fab {
+  position: fixed;
+  left: 18px;
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  z-index: 50;
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--brown) 40%, var(--border));
+  border-radius: 50%;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 94%, white) 0%,
+    var(--accent) 58%,
+    color-mix(in srgb, var(--accent) 88%, var(--brown)) 100%
+  );
+  color: var(--accent-ink);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .28);
+  cursor: pointer;
+  overflow: hidden;
+  isolation: isolate;
+  opacity: 0;
+  transform: translateY(6px);
+  pointer-events: none;
+  transition: opacity .16s ease, transform .16s ease, box-shadow .16s ease, border-color .16s ease;
+}
+.top-fab[data-shown="1"] { opacity: 1; transform: translateY(0); pointer-events: auto; }
+.top-fab[hidden] { display: none; }
+.top-fab svg { position: relative; display: block; margin-top: -3px; }
+/* The stand's awning: a striped band across the bottom of the disc, clipped by
+   the circle so it reads as fabric rather than a stray rule. */
+.top-fab-awning {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 11px;
+  background: repeating-linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent-ink) 22%, transparent) 0 5px,
+    transparent 5px 10px
+  );
+  pointer-events: none;
+}
+.top-fab:hover {
+  transform: translateY(-2px);
+  border-color: var(--brown);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, .34);
+}
+.top-fab:active { transform: translateY(0); }
+/* The global focus ring is accent-on-accent here, so it would vanish. */
+.top-fab:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+
+@media (max-width: 559px) {
+  .top-fab {
+    left: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    width: 42px;
+    height: 42px;
+  }
+  .top-fab-awning { left: 10px; right: 10px; bottom: 9px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .top-fab { transition: opacity .01ms; transform: none; }
+  .top-fab[data-shown="1"] { transform: none; }
+}
+
+@media print {
+  .top-fab { display: none !important; }
+}
 
 /* Ledger bulk select: the checkbox rides in the date cell, so the row grid stays six columns. */
 .txn-date .txn-pick { width: 16px; height: 16px; accent-color: var(--accent); margin-right: 5px; vertical-align: -2px; cursor: pointer; }

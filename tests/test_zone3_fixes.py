@@ -296,7 +296,7 @@ def test_z3_11_contributions_and_xirr_are_reachable(client):
     hid, checking = setup_household(client)
     acct = make_account(hid, "Brokerage", "brokerage", cents=0)
     portfolio.add_holding(hid, acct, "SPY", 10, 100000, 10000)      # $1,000, no gain
-    portfolio.add_flow(hid, (date.today() - timedelta(days=730)).isoformat(), 100000,
+    portfolio.add_flow(hid, (db.local_today() - timedelta(days=730)).isoformat(), 100000,
                        account_id=acct, note="Opening transfer")
     perf = portfolio.performance(hid, portfolio.holdings(hid))
     assert perf["has_flows"] and perf["flows_cover_cost"]
@@ -308,7 +308,7 @@ def test_z3_11_contributions_and_xirr_are_reachable(client):
     assert "Opening transfer" in page
 
     posted = client.post("/portfolio/flows", data={
-        "csrf": csrf_of(page), "occurred_on": (date.today() - timedelta(days=30)).isoformat(),
+        "csrf": csrf_of(page), "occurred_on": (db.local_today() - timedelta(days=30)).isoformat(),
         "amount": "500.00", "note": "Monthly"}, follow_redirects=False)
     assert posted.status_code in (302, 303)
     assert db.query_one("SELECT COUNT(*) AS n FROM investment_flows")["n"] == 2
@@ -333,14 +333,14 @@ def test_z3_13_a_same_day_contribution_cannot_poison_the_return(client):
     hid, checking = setup_household(client)
     acct = make_account(hid, "Brokerage", "brokerage", cents=0)
     portfolio.add_holding(hid, acct, "SPY", 10, 100000, 10000)
-    portfolio.add_flow(hid, date.today().isoformat(), 100000, account_id=acct)
+    portfolio.add_flow(hid, db.local_today().isoformat(), 100000, account_id=acct)
 
     perf = portfolio.performance(hid, portfolio.holdings(hid))
     assert perf["flows_used"] == 0
     assert perf["xirr"] is None                        # no return, rather than -100%
 
     with pytest.raises(ValueError):
-        portfolio.add_flow(hid, (date.today() + timedelta(days=1)).isoformat(), 100)
+        portfolio.add_flow(hid, (db.local_today() + timedelta(days=1)).isoformat(), 100)
 
 
 # ---------------------------------------------------------------- Z3-14
@@ -375,6 +375,10 @@ def test_z3_15_rmds_follow_each_owners_birth_year(client):
 
     # Born 1970 (RMD at 75), the older owner's IRA starts RMDs in 2045.
     assert first_rmd_year() == 2045
+    # "Where the money is" can name each account's own balance in that year.
+    snap = retirement.project(hid, plan)["account_snapshots"]
+    assert snap[2045][older] < 100000000
+    assert snap[2045][younger] > snap[2045][older]
     # Re-filing that same account under the younger person pushes the start to 2065.
     db.execute("UPDATE accounts SET owner_person = 1 WHERE id = ?", (older,))
     assert first_rmd_year() == 2065
@@ -448,11 +452,13 @@ def test_z3_23_purge_reports_the_swept_file_count(client):
 # ---------------------------------------------------------------- Z3-21
 def test_z3_21_snapshots_use_the_household_clock(client, monkeypatch):
     hid, checking = setup_household(client)
-    monkeypatch.setattr(db, "local_today", lambda: date(2026, 12, 28))
+    # A day the household clock owns, not today's date and not the UTC date.
+    household_day = db.local_today() + timedelta(days=1)
+    monkeypatch.setattr(db, "local_today", lambda: household_day)
     networth.recalc(hid)
     rows = db.query_all("SELECT as_of_date FROM net_worth_snapshots ORDER BY as_of_date DESC")
-    assert rows[0]["as_of_date"] == "2026-12-28"
-    assert networth.series(hid)[-1]["as_of_date"] == "2026-12-28"
+    assert rows[0]["as_of_date"] == household_day.isoformat()
+    assert networth.series(hid)[-1]["as_of_date"] == household_day.isoformat()
 
 
 # ---------------------------------------------------------------- Z3-22
@@ -590,11 +596,13 @@ def test_z3_23_purge_reports_the_swept_file_count(client):
 # ---------------------------------------------------------------- Z3-21
 def test_z3_21_snapshots_use_the_household_clock(client, monkeypatch):
     hid, checking = setup_household(client)
-    monkeypatch.setattr(db, "local_today", lambda: date(2026, 12, 28))
+    # A day the household clock owns, not today's date and not the UTC date.
+    household_day = db.local_today() + timedelta(days=1)
+    monkeypatch.setattr(db, "local_today", lambda: household_day)
     networth.recalc(hid)
     rows = db.query_all("SELECT as_of_date FROM net_worth_snapshots ORDER BY as_of_date DESC")
-    assert rows[0]["as_of_date"] == "2026-12-28"
-    assert networth.series(hid)[-1]["as_of_date"] == "2026-12-28"
+    assert rows[0]["as_of_date"] == household_day.isoformat()
+    assert networth.series(hid)[-1]["as_of_date"] == household_day.isoformat()
 
 
 # ---------------------------------------------------------------- Z3-22
@@ -665,3 +673,26 @@ def test_zone3_cross_page_totals_agree(client, monkeypatch):
 
     rows = portfolio.holdings(hid) + portfolio.account_value_rows(hid, portfolio.holdings(hid))
     assert money.format_money(portfolio.totals(rows)["value_cents"]) in client.get("/portfolio").text
+
+
+# ---------------------------------------------------------------- group gains (desktop port)
+def test_a_tracking_only_position_never_claims_a_group_gain():
+    """A row that is informational (or a plain balance) has no gain to report."""
+    from app import portfolio
+
+    def row(**kw):
+        base = {"account_name": "Brokerage", "account_id": 7, "symbol": "SPY",
+                "value_cents": 100000, "gain_cents": 0, "cost_cents": 100000,
+                "is_account_value": False, "informational": False, "plaid_item_id": 3,
+                "source": "plaid", "priced_on": None}
+        base.update(kw)
+        return base
+
+    tracking = portfolio.group_by_account([row(informational=True, source="manual")])
+    assert tracking[0]["has_gain"] is False
+    real = portfolio.group_by_account([row(informational=True, source="manual"),
+                                       row(symbol="VTI", value_cents=50000, cost_cents=40000,
+                                           gain_cents=10000, informational=False)])
+    assert real[0]["has_gain"] is True
+    balance_only = portfolio.group_by_account([row(is_account_value=True, symbol=None)])
+    assert balance_only[0]["has_gain"] is False

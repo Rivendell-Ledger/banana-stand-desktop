@@ -565,6 +565,13 @@ def project(household_id: int, plan: dict | None = None, today: date | None = No
     fail_year = None
     retirement_year = min(retire_years)
     balance_at_retirement = None
+    # Per-account balances by year, so "Where the money is" can show today beside the
+    # projected retirement-year and plan-end values. Skipped for Monte Carlo (1,000 runs).
+    snapshots = {} if return_overrides is None else None
+
+    def age_text(year: int) -> str:
+        ages_ = [year - b for b in births]
+        return str(ages_[0]) if len(ages_) == 1 else "%d / %d" % (ages_[0], ages_[-1])
 
     for year in range(start_year, end_year + 1):
         ages = [year - b for b in births]
@@ -720,6 +727,8 @@ def project(household_id: int, plan: dict | None = None, today: date | None = No
         if portfolio <= 0 and spending > external:
             failed, fail_year = True, year
             row["portfolio_cents"] = 0
+            if snapshots is not None:
+                snapshots[year] = {a.id: int(round(a.value * 100)) for a in sim}
             years.append(row)
             break
 
@@ -734,6 +743,8 @@ def project(household_id: int, plan: dict | None = None, today: date | None = No
             grown = begin[account.id] * (1 + rate) + flows[account.id] * (1 + rate * HALF)
             account.value = max(grown, ZERO)
         row["portfolio_cents"] = int(round(sum(a.value for a in sim) * 100))
+        if snapshots is not None:
+            snapshots[year] = {a.id: int(round(a.value * 100)) for a in sim}
         if balance_at_retirement is None and year >= retirement_year:
             balance_at_retirement = row["portfolio_cents"]
         years.append(row)
@@ -768,11 +779,14 @@ def project(household_id: int, plan: dict | None = None, today: date | None = No
         "final_cents": values[-1] if values else 0,
         "accounts": rows,
         "totals": totals,
+        "account_snapshots": snapshots or {},
+        "retirement_age": retirement_year - births[0],
         "chart": {"points": points, "area": f"6,{height - 6} {points} {width - 6},{height - 6}",
                   "width": width, "height": height, "peak_cents": peak,
                   # dollars, to match `series` (the scrub maps values, not cents)
                   "hi": round(peak * 1.05 / 100, 2),
                   "labels": [str(row["year"]) for row in years],
+                  "ages": [age_text(row["year"]) for row in years],
                   "series": [{"key": "portfolio", "label": "Portfolio",
                               "values": [round(v / 100, 2) for v in values]}],
                   "ticks": [{"pct": round(i / 3 * 100, 1),

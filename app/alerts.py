@@ -48,7 +48,7 @@ def dismissed_keys(household_id: int, day: str) -> set[str]:
 
 
 def dismiss(household_id: int, keys, day: str | None = None) -> int:
-    day = day or date.today().isoformat()
+    day = day or db.local_today().isoformat()
     now = db.utcnow()
     count = 0
     for key in keys:
@@ -64,7 +64,7 @@ def dismiss(household_id: int, keys, day: str | None = None) -> int:
 
 def evaluate(household_id: int, today: date | None = None,
              include_dismissed: bool = False) -> list[dict]:
-    today = today or date.today()
+    today = today or db.local_today()
     alerts: list[dict] = []
 
     # --- budgets over their envelope
@@ -79,6 +79,28 @@ def evaluate(household_id: int, today: date | None = None,
                 "amount_cents": abs(row["remaining_cents"]),
                 "href": "/budget",
             })
+
+    # --- bank connections that stopped syncing
+    # A dead Item is the one failure the app cannot recover from on its own: the balances
+    # freeze at their last value and every screen keeps rendering them as current, so it
+    # has to be said out loud rather than waiting for someone to notice a stale number.
+    for item in db.query_all(
+        """SELECT institution_name, status, error_code, last_sync_at FROM plaid_items
+           WHERE household_id = ? AND status != 'good'""",
+        (household_id,),
+    ):
+        needs_login = item["status"] == "login_required"
+        bank = item["institution_name"] or "A bank connection"
+        last = (item["last_sync_at"] or "")[:10]
+        alerts.append({
+            "kind": "connection_login" if needs_login else "connection_error",
+            "severity": "warning" if needs_login else "critical",
+            "title": f"{bank} needs a login" if needs_login else f"{bank} stopped syncing",
+            "detail": f"{'Last synced ' + last if last else 'Never synced'}"
+                      f" · {item['error_code'] or 'sync failed'}",
+            "amount_cents": None,
+            "href": "/settings?tab=bank",
+        })
 
     # --- cash-flow breach
     fc = forecast.forecast(household_id, int(get_setting(household_id, "alert_forecast_days") or 30), today)
@@ -139,7 +161,7 @@ def evaluate(household_id: int, today: date | None = None,
                 "href": "/goals",
             })
 
-    alerts.sort(key=lambda a: (SEVERITY_ORDER.get(a["severity"], 3), -a["amount_cents"]))
+    alerts.sort(key=lambda a: (SEVERITY_ORDER.get(a["severity"], 3), -(a.get("amount_cents") or 0)))
     for alert in alerts:
         alert["key"] = alert_key(alert)
     if include_dismissed:

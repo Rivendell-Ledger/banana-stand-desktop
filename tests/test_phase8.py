@@ -12,7 +12,7 @@ from app import alerts, budgets, categories, config, db, goals, portfolio, repor
 from app.main import app
 
 PASSWORD = "correct horse battery staple"
-TODAY = date.today()
+TODAY = db.local_today()
 M = budgets.month_key()
 PREV = budgets.shift_month(M, -1)
 
@@ -389,7 +389,7 @@ def test_credit_card_series_walks_back_through_the_feed(client):
     hid, account = setup_household(client)
     db.execute("UPDATE accounts SET type = 'credit_card', current_balance_cents = 15000 WHERE id = ?",
                (account,))
-    today = date.today()
+    today = db.local_today()
     for delta, cents in ((2, -10000), (1, -5000)):
         day = (today - timedelta(days=delta)).isoformat()
         add_txn(hid, account, cents, day, "Card shop")
@@ -448,6 +448,9 @@ def test_retirement_page_saves_the_plan_and_shows_the_verdict(client):
     page = client.get("/retirement").text
     assert "Projected at retirement" in page and "Portfolio through retirement" in page
     assert "Where the money is" in page
+    # The per-account projection table: today beside the retirement year and the plan's end.
+    assert "ret-acct-table" in page and "At retirement" in page
+    assert "At age 95" in page
 
 
 def test_an_explicit_tax_treatment_beats_the_account_name(client):
@@ -1050,7 +1053,7 @@ def test_auto_budget_averages_only_whole_covered_months(client):
     mortgage = cat(hid, "Rent / Mortgage")
 
     def months_back(delta: int) -> date:
-        year, month = date.today().year, date.today().month - delta
+        year, month = db.local_today().year, db.local_today().month - delta
         while month <= 0:
             month += 12
             year -= 1
@@ -1063,7 +1066,7 @@ def test_auto_budget_averages_only_whole_covered_months(client):
     for delta in (2, 1):
         add_txn(hid, account, -121000, months_back(delta), "Mortgage", mortgage)
 
-    target = date.today().strftime("%Y-%m")
+    target = db.local_today().strftime("%Y-%m")
     budgets.auto_budget(hid, target, lookback=3)
     row = db.query_one(
         "SELECT budget_cents FROM budgets WHERE household_id = ? AND month = ? AND category_id = ?",

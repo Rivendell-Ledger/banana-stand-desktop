@@ -396,6 +396,7 @@
            preserveAspectRatio="none" role="img" aria-label="Projected portfolio balance by year"
            data-scrub data-format="money"
            data-labels='{{ chart.labels|tojson }}'
+           data-ages='{{ chart.ages|tojson }}'
            data-series='{{ (chart.series + (mc.chart_series if mc else []))|tojson }}'
            data-geom='{{ {"lo": 0, "hi": chart.hi, "w": chart.width, "h": chart.height, "pad": 6}|tojson }}'>
         {% for y in chart.grid %}<line class="plan-grid" x1="0" x2="{{ chart.width }}" y1="{{ y }}" y2="{{ y }}"></line>
@@ -418,7 +419,7 @@
     </div>
   </div>
   <div class="flow-legend perf-legend">
-    <span class="perf-day" data-chart-day>{{ result.started }} – {{ result.ends }}</span>
+    <span class="perf-day" data-chart-day>{{ result.started }} · age {{ chart.ages[0] }} – {{ result.ends }} · age {{ chart.ages[-1] }}</span>
     <span><i class="perf-dot perf-portfolio"></i>Portfolio
       <b class="perf-value" data-chart-value="portfolio">{{ result.final_cents|money }}</b></span>
     {% if mc and mc.chart_bands %}
@@ -437,15 +438,45 @@
   <h2 class="card-title">Where the money is</h2>
   <p class="sub">Read from your connected accounts — the projection treats each by its tax class.
     Edit balances on <a href="/accounts">Accounts</a>.</p>
-  <ul class="ret-accounts">
-    {% for a in account_rows %}
-    <li>
-      <span class="ret-acct-name">{{ a.name }}</span>
-      <span class="chip chip-muted">{{ a.type_label }}</span>
-      <span class="ret-acct-value">{{ a.value_cents|money }}</span>
-    </li>
-    {% endfor %}
-  </ul>
+  {% set snaps = result.account_snapshots or {} %}
+  {% set at_ret = snaps.get(result.retirement_year) or {} %}
+  {% set at_end = snaps.get(result.ends) or {} %}
+  <div class="table-wrap">
+    <table class="ret-table ret-acct-table">
+      <thead>
+        <tr>
+          <th>Account</th>
+          <th>Type</th>
+          <th class="num">Today</th>
+          <th class="num">At retirement <span class="ret-thsub">{{ result.retirement_year }}</span></th>
+          <th class="num">At age {{ plan.max_age }} <span class="ret-thsub">{{ result.ends }}</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for a in account_rows %}
+        <tr>
+          <td data-label="Account">{{ a.name }}</td>
+          <td data-label="Type"><span class="chip chip-muted">{{ a.type_label }}</span></td>
+          <td class="num" data-label="Today">{{ a.value_cents|money }}</td>
+          <td class="num" data-label="At retirement">{{ (at_ret.get(a.id) if at_ret else a.value_cents)|money }}</td>
+          <td class="num" data-label="At age {{ plan.max_age }}">{{ (at_end.get(a.id) if at_end else 0)|money }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr class="ret-acct-total">
+          <td data-label="Total">Total</td>
+          <td></td>
+          <td class="num" data-label="Today">{{ result.totals.assets_cents|money }}</td>
+          <td class="num" data-label="At retirement">{{ result.balance_at_retirement_cents|money }}</td>
+          <td class="num" data-label="At age {{ plan.max_age }}">{{ result.final_cents|money }}</td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+  <p class="field-hint">Now is what each account holds today; the other two columns are the
+    projected balance of that same account in the retirement year and in the plan's last year
+    (age {{ plan.max_age }}), before any later withdrawal or tax.</p>
   {% if excluded_equity %}
   <p class="sub ret-excluded">
     Not counted: {{ excluded_equity|money }}{% if excluded_equity_names %} ({{ excluded_equity_names|join(', ') }}){% endif %}.
@@ -458,7 +489,7 @@
 <div class="tab-panel" id="year-by-year" data-panel="year-by-year" role="tabpanel" aria-labelledby="tabbtn-year-by-year"{% if active != 'year-by-year' %} hidden{% endif %}>
 <section class="card">
   <div class="table-wrap">
-    <table class="data-table ret-table">
+    <table class="data-table ret-table ret-year-table">
       <thead>
         <tr>
           <th>Year</th><th>Age</th><th>Portfolio</th><th>Spending</th>

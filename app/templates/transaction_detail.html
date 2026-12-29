@@ -4,17 +4,16 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <p class="eyebrow"><a href="/transactions">Transactions</a></p>
     <h1 class="detail-title">{{ txn.merchant }}</h1>
     <p class="sub">{{ txn.posted_on|datefmt }} · {{ txn.account_name }}</p>
   </div>
-  <div class="head-actions">
-    <a class="btn btn-ghost btn-sm" href="/transactions">← Back to Transactions</a>
+  <div class="head-actions-stack">
+    <a class="btn btn-ghost" href="/transactions">← Back to transactions</a>
     <span class="detail-amount {{ 'pos' if txn.amount_cents > 0 else 'neg' }}">{{ txn.amount_cents|money }}</span>
     {% if txn.is_pending %}
     <form method="post" action="/transactions/{{ txn.id }}/posted">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn btn-ghost btn-sm" type="submit">Mark posted</button>
+      <button class="btn btn-ghost" type="submit">Mark posted</button>
     </form>
     {% endif %}
   </div>

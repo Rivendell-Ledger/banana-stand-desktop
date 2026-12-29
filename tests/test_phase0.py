@@ -169,3 +169,21 @@ def test_privacy_mode_is_one_header_toggle_and_survives_reloads(client):
     hidden = client.get("/")
     assert 'class="is-private"' in hidden.text
     assert hidden.text.count("data-privacy") == 1
+
+
+def test_back_to_top_button_is_on_every_page_and_starts_hidden(client):
+    """One shell button; JS un-hides it, so it must ship hidden and out of the tab order."""
+    create_household(client)
+    sign_in(client)
+    for path in ("/", "/transactions", "/settings"):
+        page = client.get(path)
+        assert 'class="top-fab"' in page.text, path
+        assert "data-top" in page.text, path
+        assert 'aria-label="Back to top"' in page.text, path
+        # `hidden` is the initial state: no visible button, nothing to tab into.
+        assert '<button class="top-fab" type="button" data-top' in page.text, path
+        assert 'data-top aria-label="Back to top" title="Back to top" hidden>' in page.text, path
+
+    # The sign-in screen has no session chrome, but the control is harmless there too.
+    client.cookies.clear()
+    assert 'class="top-fab"' in client.get("/login").text

@@ -4,7 +4,6 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <p class="eyebrow"><a href="/accounts">Accounts</a></p>
     <h1>{{ account.name }}</h1>
     <p class="sub">{{ account.institution or 'Manual account' }}{% if account.mask %} · ••{{ account.mask }}{% endif %}</p>
   </div>

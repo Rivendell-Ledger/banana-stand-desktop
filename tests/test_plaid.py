@@ -8,7 +8,7 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, db, plaid, plaid_sync, rules
+from app import alerts, config, db, plaid, plaid_sync, rules
 from app.main import app
 
 PASSWORD = "correct horse battery staple"
@@ -495,3 +495,40 @@ def test_new_plaid_rows_go_through_the_category_rules(client, fake):
     income_row = db.query_one(
         "SELECT category_source FROM transactions WHERE external_id = 'txn-b'")
     assert income_row["category_source"] == "plaid"
+
+
+def test_dead_connections_are_reported_on_the_alerts_page(client, fake):
+    """A stale Item freezes balances at their last value, so it has to be announced."""
+    sign_up(client)
+    hid = db.query_one("SELECT household_id FROM users")["household_id"]
+    now = db.utcnow()
+    for name, status, code, last in (
+        ("Truist", "error", "NO_ACCOUNTS", "2026-12-03T01:28:24+00:00"),
+        ("Invest529", "login_required", "ITEM_LOGIN_REQUIRED", "2026-12-05T07:28:27+00:00"),
+        ("Chase", "good", None, now),
+    ):
+        db.execute(
+            "INSERT INTO plaid_items(household_id, plaid_item_id, access_token_enc, institution_name,"
+            " status, error_code, last_sync_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            (hid, f"item-{name}", plaid.encrypt_token(f"access-{name}"), name, status, code, last, now, now),
+        )
+
+    found = {a["kind"]: a for a in alerts.evaluate(hid)}
+    assert found["connection_error"]["severity"] == "critical"
+    assert found["connection_error"]["title"] == "Truist stopped syncing"
+    assert "NO_ACCOUNTS" in found["connection_error"]["detail"]
+    assert "2026-12-03" in found["connection_error"]["detail"]
+    assert found["connection_login"]["severity"] == "warning"
+    assert found["connection_login"]["title"] == "Invest529 needs a login"
+    # A healthy Item must not show up, and nothing may claim an amount it does not know.
+    assert [a for a in found.values() if a["kind"].startswith("connection_") and "Chase" in a["title"]] == []
+    assert found["connection_error"]["amount_cents"] is None
+    # An alert with no amount must still sort and render (the sort key handles None).
+    assert [a["kind"] for a in alerts.evaluate(hid)][:1]
+
+    page = client.get("/alerts")
+    assert "Truist stopped syncing" in page.text
+    assert "Invest529 needs a login" in page.text
+
+    db.execute("UPDATE plaid_items SET status = 'good', error_code = NULL WHERE institution_name = 'Truist'")
+    assert "connection_error" not in {a["kind"] for a in alerts.evaluate(hid)}

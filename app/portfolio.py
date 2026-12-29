@@ -90,7 +90,11 @@ def group_by_account(rows: list[dict]) -> list[dict]:
             group["value_cents"] += row["value_cents"]
             group["gain_cents"] += row["gain_cents"]
     for group in groups.values():
-        group["has_gain"] = any(not r.get("is_account_value") for r in group["rows"])
+        # A balance row carries cost equal to value, so it must not claim a $0.00 gain,
+        # and a tracking-only row is not a gain either.
+        group["has_gain"] = any(
+            not r.get("is_account_value") and not r.get("informational") for r in group["rows"]
+        )
     return [groups[key] for key in sorted(groups, key=lambda k: (str(groups[k]["name"]).lower(), k))]
 
 

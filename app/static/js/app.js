@@ -1527,3 +1527,49 @@
   sync();
   syncValue();
 })();
+
+/* ---------------------------------------------------------------- back to top */
+/* Appears once the page has scrolled roughly a screen. It stays out of the tab
+   order while hidden so keyboard users never tab into an invisible button. */
+(() => {
+  const btn = document.querySelector("[data-top]");
+  if (!btn) return;
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let shown = false;
+
+  const update = () => {
+    const y = window.scrollY || document.documentElement.scrollTop || 0;
+    const want = y > Math.max(320, window.innerHeight * 0.55);
+    if (want === shown) return;
+    shown = want;
+    if (want) {
+      btn.hidden = false;
+      requestAnimationFrame(() => { btn.dataset.shown = "1"; });
+    } else {
+      delete btn.dataset.shown;
+      window.setTimeout(() => { if (!shown) btn.hidden = true; }, 180);
+    }
+  };
+
+  let queued = false;
+  const onScroll = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => { queued = false; update(); });
+  };
+
+  window.addEventListener("scroll", onScroll, { passive: true });
+  window.addEventListener("resize", onScroll, { passive: true });
+
+  btn.addEventListener("click", () => {
+    window.scrollTo({ top: 0, behavior: reduce.matches ? "auto" : "smooth" });
+    // Keyboard users land back at the top of the document, not on a fixed button.
+    const main = document.querySelector("main");
+    if (main) {
+      if (!main.hasAttribute("tabindex")) main.setAttribute("tabindex", "-1");
+      main.focus({ preventScroll: true });
+    }
+  });
+
+  update();
+})();
