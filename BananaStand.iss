@@ -2,9 +2,9 @@
 ; Build with:  iscc BananaStand.iss   (from the repo root, after PyInstaller)
 
 #define AppName "The Banana Stand"
-; CI passes the release tag: iscc /DAppVersion=1.21.10 BananaStand.iss
+; CI passes the release tag: iscc /DAppVersion=2.0.1 BananaStand.iss
 #ifndef AppVersion
-  #define AppVersion "1.21.40"
+  #define AppVersion "2.0.1"
 #endif
 #define AppExe "BananaStand.exe"
 

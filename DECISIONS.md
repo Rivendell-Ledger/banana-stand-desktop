@@ -420,6 +420,33 @@ plus one missing dimension (category groups). These are the calls behind the fix
   merchant looks like a pattern. Detection also now requires a cadence to have continued inside the
   last 120 days (`recurring.RECENT_DAYS`), so old history cannot resurrect a bill that stopped.
 
+## Release 2.0.1 (P7b) — 2026-12-29
+
+- **One quote vendor is not a source.** `app/quotes.py` walks Nasdaq → Yahoo (chart v8) → Stooq
+  (CSV) per symbol and keeps the first usable answer. Nasdaq stopped answering this host at all
+  (no route), which froze four hand-kept ETFs and emptied the ticker lookup; a network failure now
+  marks that provider down for the rest of the refresh (one timeout, not one per position), while a
+  404 only means "that vendor does not list it". `quote()` takes an optional `Run` so a single form
+  lookup and a batch reprice share the walk. **Yahoo's v8 chart endpoint works from here; v7 quote
+  (401) and the crumb handshake still do not.**
+- **A suspect price is not applied.** A reprice more than 40% away from the stored price is flagged
+  (`quotes.suspicious`) and left alone — the row keeps its old price and gains a "stale since
+  <date>" chip once the price is older than three days. A bad print silently moving a holding is
+  worse than a stale one, and the marker makes the staleness visible instead of plausible.
+- **The price's age is part of the price.** `portfolio.holdings()` carries `price_age_days` /
+  `price_stale` (3 days) and the Investments table prints the chip on that row; the drawer and the
+  account subtotal keep using the stored price, because hiding it would understate a real position.
+- **Plan screens keep one navigation.** The Budget / Bills / Forecast / Goals `.subnav` was page
+  chrome that repeated the sidebar; it is removed from all four (and from the recurring form), so
+  those screens navigate exactly like the rest of 2.0 — sidebar at ≥1024 px, tab strip plus drawer
+  below. `/bills`, `/forecast`, `/goals`, `/budget/plan` and `/recurring` all still resolve.
+- **The cash forecast keeps an entry point that is not the sidebar.** `/forecast` (next N days of
+  confirmed bills) is not one of the ten nav items, so Cash Flow's header carries one ghost
+  "Forecast" link. Without it, removing the bar would have orphaned a working screen.
+- **2.0.1 does not re-announce 2.0.** `WHATS_NEW_KEY` stays "2.0"; the release-note page names the
+  running version and lists the fix-release changes under the 2.0 notes instead of starting a new
+  announcement. `CHANGELOG.md` carries the plain-language history.
+
 ## Final QA gate (P7a) — 2026-12-29
 
 - **A month's money is one number, and a test now proves it for every month.** Cash Flow, Reports
