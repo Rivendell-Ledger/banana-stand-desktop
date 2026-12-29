@@ -25,6 +25,14 @@
   </div>
 </div>
 
+{% if request.query_params.get('from') == 'cash-flow' %}
+<div class="alert alert-info" role="status">
+  <strong>Cash Flow is being rebuilt.</strong> Its own page arrives with the reports work; until then
+  this is the Stand's cash-flow view — income and expenses month by month, with the net line and the
+  breakdown. Nothing is missing, it is just wearing the Reports frame.
+</div>
+{% endif %}
+
 <section class="totals report-totals">
   <div class="total">
     <p class="label">Income</p>

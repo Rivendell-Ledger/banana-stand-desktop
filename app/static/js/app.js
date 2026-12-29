@@ -537,40 +537,9 @@
 })();
 
 /* ---------------------------------------------------------------- privacy eye
-   Hides the money on the Home cards for when someone is looking over a shoulder. */
-(function () {
-  const root = document.documentElement;
-  const buttons = Array.from(document.querySelectorAll("[data-privacy]"));
-  if (!buttons.length) return;
-  // A native tooltip would whisper the amount the blur is hiding.
-  const stashed = [];
-  const veilTitles = (hidden) => {
-    if (hidden) {
-      document.querySelectorAll("[title]").forEach((el) => {
-        const text = el.getAttribute("title");
-        if (text && text.indexOf("$") >= 0) { stashed.push([el, text]); el.removeAttribute("title"); }
-      });
-    } else {
-      stashed.splice(0).forEach(([el, text]) => el.setAttribute("title", text));
-    }
-  };
-  const paint = (hidden) => {
-    root.classList.toggle("is-private", hidden);
-    veilTitles(hidden);
-    buttons.forEach((b) => {
-      b.setAttribute("aria-pressed", hidden ? "true" : "false");
-      b.title = hidden ? "Show amounts" : "Hide amounts";
-      b.setAttribute("aria-label", hidden ? "Privacy mode on" : "Privacy mode");
-    });
-  };
-  paint(root.classList.contains("is-private"));
-  buttons.forEach((b) => b.addEventListener("click", () => {
-    const hidden = !root.classList.contains("is-private");
-    paint(hidden);
-    document.cookie = "bs_privacy=" + (hidden ? "1" : "0") +
-      "; path=/; max-age=31536000; samesite=lax";
-  }));
-})();
+   The toggle and its persistence moved to shell.js in the 2.0 shell, because the
+   preference is now a database row per user rather than a cookie only. app.js stays
+   free of it so a page cannot end up with two handlers flipping the same class. */
 
 /* ---------------------------------------------------------------- chart scrubber
    Drag across a chart to read the snapshot under your finger. */

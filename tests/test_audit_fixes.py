@@ -261,23 +261,35 @@ def test_audit_filter_and_confirm_use_data_attributes(client):
 
 
 def test_parent_tab_stays_active_on_child_pages(client):
+    """The 2.0 shell moved these screens under new parents; the parent stays lit."""
     sign_up(client)
     add_account(client)
-    for path in ("/bills", "/forecast", "/goals"):
+
+    def active_in(page: str, href: str) -> bool:
+        return re.search(rf'href="{re.escape(href)}"[^>]*aria-current="page"', page) is not None
+
+    for path, href in (("/bills", "/recurring"), ("/forecast", "/forecasting"),
+                       ("/goals", "/goals")):
         page = client.get(path)
-        assert page.status_code == 200
-        assert 'class="active" href="/budget"' in page.text or 'href="/budget" class="active"' in page.text, path
-    # Reports graduated to a primary tab of its own.
+        assert page.status_code == 200, path
+        assert active_in(page.text, href), (path, href)
+        assert not active_in(page.text, "/budget"), path
+
     page = client.get("/reports")
     assert page.status_code == 200
-    assert 'href="/reports" class="active"' in page.text or 'class="active" href="/reports"' in page.text
-    assert 'href="/budget" class="active"' not in page.text
+    assert active_in(page.text, "/reports")
+    assert not active_in(page.text, "/budget")
+
+    # Portfolio is Investments now; Performance rides under the same parent.
     page = client.get("/portfolio")
-    assert 'href="/accounts" class="active"' in page.text or 'class="active" href="/accounts"' in page.text
-    # Net worth is a primary tab of its own, not part of the Accounts group.
+    assert active_in(page.text, "/investments")
+    page = client.get("/performance")
+    assert active_in(page.text, "/investments")
+
+    # Net worth stays its own URL but lives under Accounts.
     page = client.get("/net-worth")
-    assert 'href="/net-worth" class="active"' in page.text or 'class="active" href="/net-worth"' in page.text
-    assert 'href="/accounts" class="active"' not in page.text
+    assert active_in(page.text, "/accounts")
+    assert not active_in(page.text, "/net-worth")
 
 
 def test_archived_section_renders_with_restore(client):

@@ -122,7 +122,9 @@ def test_bank_keys_screen_follows_the_edition(client):
 def test_settings_tabs_only_list_sections_this_edition_has(client):
     sign_up(client)
     page = client.get("/settings").text
-    assert "Bank Connections" in page and "About" in page
+    # The 2.0 shell renamed Bank Connections to Institutions and moved About into
+    # Settings; both must still be reachable from the settings sub-navigation.
+    assert "Institutions" in page and "About" in page
     assert ("Phone Access" in page) is config.features()["desktop_lan"]
     assert ("Updates" in page) is config.features()["updater"]
 
@@ -191,7 +193,7 @@ def test_legacy_migration_names_are_recognised_not_rerun():
                 "012_alert_dismissals", "013_recurring_series", "014_portfolio_and_varies",
                 "015_budget_hidden", "016_market_bars", "017_account_tax_treatment",
                 "018_password_hint", "019_ledger_integrity", "020_account_owner",
-                "021_data_truth")])
+                "021_data_truth", "022_user_prefs")])
     applied = db.migrate()
     assert applied == [], "every legacy name maps to a file already in the schema"
     and_again = db.migrate()

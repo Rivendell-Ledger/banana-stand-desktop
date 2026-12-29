@@ -31,7 +31,8 @@
   --ease: cubic-bezier(.2, .7, .3, 1);
 }
 
-:root[data-theme="dark"] {
+:root[data-theme="dark"],
+:root[data-theme="system"] {
   --bg:          #0B120F;
   --bg-elev:     #0E1713;
   --surface:     #111A16;
@@ -105,4 +106,47 @@
   --shadow:      0 10px 30px rgba(60, 45, 20, .10);
   --glow:        0 0 0 1px rgba(122, 92, 0, .35), 0 8px 24px rgba(122, 92, 0, .10);
   color-scheme: light;
+}
+
+/* "System" is the dark block above unless the operating system asks for light. One
+   duplicated block is the price of resolving the choice before JavaScript runs — the
+   alternative is a flash of the wrong theme on every load. */
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] {
+  --bg:          #FBF8EF;
+  --bg-elev:     #FFFFFF;
+  --surface:     #FFFFFF;
+  --surface-2:   #F3EFE2;
+  --surface-3:   #E9E3D2;
+  --border:      #DFD8C6;
+  --border-soft: #EDE7D8;
+
+  --ink:         #121711;
+  --ink-2:       #3A473D;
+  --muted:       #61756A;
+  --faint:       #86988D;
+
+  --accent:      #FFD23F;
+  --accent-text: #7A5C00;
+  --accent-ink:  #1A1405;
+  --accent-2:    #0E8C74;
+  --positive:    #12855B;
+  --negative:    #C8402F;
+  --brown:       #B98157;
+  --warning:     #A9611A;
+  --info:        #2C6BD1;
+  --chart-1:     #D9A400;
+  --chart-2:     #0E8C74;
+  --chart-3:     #2C6BD1;
+  --chart-4:     #C4652E;
+  --chart-5:     #7C4DD6;
+  --chart-6:     #C2426B;
+  --chart-7:     #6B8E23;
+  --chart-8:     #5B6B7A;
+
+  --grid:        rgba(97, 117, 106, .16);
+  --shadow:      0 10px 30px rgba(60, 45, 20, .10);
+  --glow:        0 0 0 1px rgba(122, 92, 0, .35), 0 8px 24px rgba(122, 92, 0, .10);
+  color-scheme: light;
+}
 }

@@ -1,0 +1,35 @@
+<section class="card">
+  <h2 class="card-title">Profile</h2>
+  {% if saved == 'profile' %}<div class="alert alert-ok">Profile saved.</div>{% endif %}
+  <form method="post" action="/settings/profile" class="form-grid" data-save>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="field">
+      <label for="p-display">Your name</label>
+      <input class="input" id="p-display" name="display_name" value="{{ user.display_name }}"
+             maxlength="40" required>
+      <p class="field-hint">How the app addresses you. Not used to sign in.</p>
+    </div>
+    <div class="field">
+      <label for="p-user">Username</label>
+      <input class="input" id="p-user" name="username" value="{{ user.email }}" maxlength="120"
+             required autocapitalize="none" spellcheck="false">
+      <p class="field-hint">What you type on the sign-in screen — a name or an email address.</p>
+    </div>
+    <div class="field">
+      <label for="h-name">Household name</label>
+      <input class="input" id="h-name" name="household"
+             value="{{ household.name if household else '' }}" maxlength="80">
+      <p class="field-hint">A label for this household. It appears here and on the About tab; it does not change how anything is calculated.</p>
+    </div>
+    <div class="field">
+      <label for="h-buffer">Buffer</label>
+      <input class="input" id="h-buffer" name="buffer" inputmode="decimal"
+             value="{{ (household.buffer_cents if household else 0)|money_input }}">
+      <p class="field-hint">Held back from safe-to-spend and the forecast. Your never-touch floor.</p>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit" data-busy="Saving…">Save profile</button>
+      <span class="save-status" data-save-status role="status"></span>
+    </div>
+  </form>
+</section>

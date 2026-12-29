@@ -1,0 +1,42 @@
+{% from "_icons.html" import icon %}
+<div class="bell-wrap" data-bell>
+  <button class="icon-btn bell-btn" type="button" data-bell-toggle aria-expanded="false"
+          aria-controls="bell-panel"
+          aria-label="Notifications{% if bell_unread %}, {{ bell_unread }} unread{% endif %}"
+          title="Notifications">
+    {{ icon('bell', 18) }}
+    {% if bell_unread %}<span class="bell-count" data-bell-count>{{ bell_unread if bell_unread < 10 else '9+' }}</span>{% endif %}
+  </button>
+  <div class="bell-panel" id="bell-panel" data-bell-panel hidden>
+    <div class="bell-head">
+      <p class="bell-title">Notifications</p>
+      {% if bell_alerts %}
+      <form method="post" action="/notifications/read" class="inline-form">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="all" value="1">
+        <input type="hidden" name="next" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
+        <button class="link-btn" type="submit">Mark all read</button>
+      </form>
+      {% endif %}
+    </div>
+    {% if bell_alerts %}
+    <ul class="bell-list">
+      {% for a in bell_alerts %}
+      <li class="bell-item{{ '' if a.read else ' is-unread' }}">
+        <a href="{{ a.href }}" data-bell-read="{{ a.key }}">
+          <span class="bell-dot sev-{{ a.severity }}" aria-hidden="true"></span>
+          <span class="bell-text">
+            <span class="bell-item-title">{{ a.title }}</span>
+            <span class="bell-item-detail">{{ a.detail }}</span>
+          </span>
+          {% if a.amount_cents %}<span class="bell-amt">{{ a.amount_cents|money }}</span>{% endif %}
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+    <a class="bell-all" href="/alerts">All alerts {{ icon('arrow-right', 16) }}</a>
+    {% else %}
+    <p class="bell-empty">{{ icon('check', 18) }} Nothing needs you right now.</p>
+    {% endif %}
+  </div>
+</div>

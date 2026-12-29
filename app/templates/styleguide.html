@@ -1,0 +1,174 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_charts.html" import sparkline, area_chart %}
+{% block title %}Styleguide · {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Design system · debug only</p>
+    <h1>Styleguide</h1>
+    <p class="sub">Every token and component the 2.0 shell draws with. This page exists so a later screen can copy a pattern instead of inventing one — it is not served on the household server.</p>
+  </div>
+</div>
+
+<section class="card">
+  <h2 class="card-title">Colour tokens · current theme</h2>
+  <div class="sg-swatches">
+    {% for name in ['bg', 'surface', 'surface-2', 'surface-3', 'border', 'ink', 'muted', 'accent', 'positive', 'negative', 'warning', 'info'] %}
+    <div class="sg-swatch">
+      <div class="sg-swatch-chip sg-fill-{{ name }}"></div>
+      <div class="sg-swatch-label"><span>{{ name }}</span><code>--{{ name }}</code></div>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="card">
+  <h2 class="card-title">Type scale</h2>
+  <p class="sg-display">Display · 44</p>
+  <h1>Heading one · 26</h1>
+  <h2>Heading two · 20</h2>
+  <p>Body · 15. The quick brown fox jumps over the lazy dog while the ledger reconciles.</p>
+  <p class="sub">Sub · 13 muted, for the sentence under a title.</p>
+  <p class="hint">Hint · 12 faint, for the footnote.</p>
+</section>
+
+<section class="card">
+  <h2 class="card-title">Buttons and pills</h2>
+  <div class="sg-row">
+    <button class="btn btn-primary" type="button">Primary</button>
+    <button class="btn btn-ghost" type="button">Ghost</button>
+    <button class="btn" type="button">Neutral</button>
+    <button class="btn btn-primary" type="button" disabled>Disabled</button>
+  </div>
+  <div class="sg-row sg-gap">
+    <span class="pill">Neutral pill</span>
+    <span class="pill pill-pos">+$412.00</span>
+    <span class="pill pill-neg">−$88.10</span>
+    <span class="pill pill-warn">Due soon</span>
+    <span class="pill pill-muted">Muted</span>
+    <span class="delta pos">▲ 2.4%</span>
+    <span class="delta neg">▼ 1.1%</span>
+    <span class="delta flat">0.0%</span>
+    <span class="chip">chip</span>
+  </div>
+</section>
+
+<section class="card">
+  <h2 class="card-title">Segmented control</h2>
+  <div class="seg" role="tablist" aria-label="Demo">
+    <button class="seg-item" type="button" role="tab" aria-selected="true">Month</button>
+    <button class="seg-item" type="button" role="tab" aria-selected="false">Year</button>
+    <button class="seg-item" type="button" role="tab" aria-selected="false">Decade</button>
+  </div>
+</section>
+
+<section class="card">
+  <h2 class="card-title">Stat tiles</h2>
+  <div class="tile-row">
+    <div class="tile"><span class="tile-label">Income</span><span class="tile-value">{{ 1250000|money }}</span><span class="tile-note">this month</span></div>
+    <div class="tile"><span class="tile-label">Expenses</span><span class="tile-value">{{ -842310|money }}</span><span class="tile-note"><span class="delta neg">▼ 4.2%</span></span></div>
+    <div class="tile"><span class="tile-label">Savings rate</span><span class="tile-value">32.6%</span><span class="tile-note">of income kept</span></div>
+  </div>
+</section>
+
+<section class="card">
+  <h2 class="card-title">Progress, with a pace tick</h2>
+  <div class="prog" role="progressbar" aria-valuenow="42" aria-valuemin="0" aria-valuemax="100" aria-label="Demo progress">
+    <span class="prog-fill" data-pct="42"></span>
+    <span class="prog-tick" data-pct="50" title="Where you should be by today"></span>
+  </div>
+  <p class="field-hint">The tick is "where you should be by today"; the fill is actual. Set widths with <code>data-pct</code> and the shell script — an inline style is blocked by the CSP.</p>
+  <div class="prog is-over sg-gap" role="progressbar" aria-valuenow="118" aria-valuemin="0" aria-valuemax="100" aria-label="Over budget demo">
+    <span class="prog-fill" data-pct="100"></span>
+    <span class="prog-tick" data-pct="80"></span>
+  </div>
+</section>
+
+<section class="card">
+  <h2 class="card-title">Sparkline and area chart</h2>
+  {{ sparkline([1200, 1180, 1250, 1310, 1290, 1380, 1420, 1390, 1460], 'pos') }}
+  {{ area_chart([1200, 1180, 1250, 1310, 1290, 1380, 1420, 1390, 1460]) }}
+</section>
+
+<section class="card">
+  <h2 class="card-title">Form controls</h2>
+  <div class="form-row">
+    <div class="form-row-main">
+      <span class="form-row-title">A switch row</span>
+      <span class="form-row-hint">Title, hint, control on the right. The same row every settings page uses.</span>
+    </div>
+    <div class="form-row-control">
+      <label class="switch"><input type="checkbox" checked><span class="switch-track" aria-hidden="true"></span><span class="sr-only">Demo</span></label>
+    </div>
+  </div>
+  <div class="form-row">
+    <div class="form-row-main">
+      <label class="form-row-title" for="sg-text">Text input</label>
+      <span class="form-row-hint">A field with its label above is a <code>.field</code>; inside a row it sits here.</span>
+    </div>
+    <div class="form-row-control"><input class="input" id="sg-text" placeholder="Salt &amp; pepper"></div>
+  </div>
+  <div class="form-row">
+    <div class="form-row-main">
+      <span class="form-row-title">Select</span>
+      <span class="form-row-hint">Native select, themed, with its own chevron.</span>
+    </div>
+    <div class="form-row-control">
+      <div class="select-wrap"><select class="input" aria-label="Demo select"><option>Groceries</option><option>Dining out</option></select></div>
+    </div>
+  </div>
+</section>
+
+<section class="card">
+  <h2 class="card-title">Table with a sticky header</h2>
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr><th>Merchant</th><th>Group</th><th class="num">Amount</th></tr></thead>
+      <tbody>
+        <tr><td>Corner shop</td><td><span class="pill pill-muted">Groceries</span></td><td class="num">−$42.10</td></tr>
+        <tr><td>Fuel stop</td><td><span class="pill pill-muted">Gas</span></td><td class="num">−$61.00</td></tr>
+        <tr><td>Payroll</td><td><span class="pill pill-pos">Income</span></td><td class="num">+$4,200.00</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card">
+  <h2 class="card-title">Skeleton, empty state, toast</h2>
+  <div class="sg-grid">
+    <div>
+      <span class="skel skel-line w60"></span>
+      <span class="skel skel-line"></span>
+      <span class="skel skel-line w40"></span>
+    </div>
+    <div class="empty">
+      <span class="empty-ico">{{ icon('receipt') }}</span>
+      <p class="empty-title">Nothing here yet</p>
+      <p class="empty-body">An empty state names the next action, never just "no data".</p>
+    </div>
+    <div>
+      <button class="btn btn-ghost" type="button" data-demo-toast>Show a toast</button>
+      <button class="btn btn-ghost" type="button" data-demo-undo>Show an undo toast</button>
+      <p class="field-hint">Toasts stack bottom-centre; an undo toast keeps its action for seven seconds.</p>
+    </div>
+  </div>
+</section>
+
+<section class="card">
+  <h2 class="card-title">Right-hand drawer</h2>
+  <div class="sg-drawer-preview">
+    <div class="drawer sg-static">
+      <div class="drawer-head"><span class="drawer-title">Transaction details</span><span class="icon-btn">{{ icon('close', 18) }}</span></div>
+      <div class="drawer-body"><p class="sub">The drawer is where a row's full story lives: merchant, amount, category, notes, tags, history.</p></div>
+      <div class="drawer-foot"><button class="btn btn-ghost" type="button">Close</button><button class="btn btn-primary" type="button">Save</button></div>
+    </div>
+  </div>
+</section>
+
+<section class="card">
+  <h2 class="card-title">Command palette</h2>
+  <p class="sub">Press <kbd class="palette-kbd">Ctrl K</kbd> (or the search box in the sidebar) anywhere in the app.</p>
+</section>
+{% endblock %}

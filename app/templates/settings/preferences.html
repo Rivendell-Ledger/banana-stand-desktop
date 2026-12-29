@@ -1,0 +1,92 @@
+{% from "_icons.html" import icon %}
+{# One form for the whole page: the selects and the switches are one preference set, so
+   a save must carry all of them (an absent checkbox is an unchecked box). #}
+<form method="post" action="/prefs/preferences" data-save>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+
+  <section class="card set-card">
+    <h2>Preferences</h2>
+    <p class="set-lead">Defaults the ledger starts from. Nothing here changes a number that already exists.</p>
+    {% if saved == 'preferences' %}<div class="alert alert-ok">Preferences saved.</div>{% endif %}
+
+    <div class="form-row">
+      <div class="form-row-main">
+        <span class="form-row-title">Default date range</span>
+        <span class="form-row-hint">What a list opens on when no range is in the URL.</span>
+      </div>
+      <div class="form-row-control">
+        <div class="select-wrap">
+          <select class="input" name="default_range" aria-label="Default date range">
+            {% for value, label in [('this_month', 'This month'), ('last_30', 'Last 30 days'), ('this_year', 'This year'), ('all', 'All time')] %}
+            <option value="{{ value }}" {% if prefs.default_range == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="form-row-main">
+        <span class="form-row-title">First day of the week</span>
+        <span class="form-row-hint">Used by the Bills calendar and week-grouped lists.</span>
+      </div>
+      <div class="form-row-control">
+        <div class="seg" role="radiogroup" aria-label="First day of the week">
+          {% for value, label in [(0, 'Sunday'), (1, 'Monday')] %}
+          <label class="seg-radio">
+            <input type="radio" name="first_day_of_week" value="{{ value }}"
+                   {% if prefs.first_day_of_week|int == value %}checked{% endif %}>
+            <span>{{ label }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="form-row-main">
+        <span class="form-row-title">Rows per page</span>
+        <span class="form-row-hint">Ledger pages and long settings lists.</span>
+      </div>
+      <div class="form-row-control">
+        <div class="select-wrap">
+          <select class="input" name="page_size" aria-label="Rows per page">
+            {% for size in [25, 50, 100, 200] %}
+            <option value="{{ size }}" {% if prefs.page_size|int == size %}selected{% endif %}>{{ size }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card set-card">
+    <h2>How transactions arrive</h2>
+    <p class="set-lead">The review queue's behaviour.</p>
+
+    {% for field, title, hint in [
+        ('mark_new_review', 'Mark new transactions as Needs Review', 'Anything a bank sync brings in waits for a human glance before it is trusted.'),
+        ('mark_uncategorized_review', 'Mark uncategorized transactions as Needs Review', 'A row the rules could not file joins the review queue.'),
+        ('allow_pending_edits', 'Allow edits to pending transactions', 'Off makes a pending row read-only until the bank settles it.'),
+        ('show_investment_txns', 'Include investment-account transactions', 'On shows buys, sells and dividends in the ledger like any other row.')] %}
+    <div class="form-row">
+      <div class="form-row-main">
+        <span class="form-row-title">{{ title }}</span>
+        <span class="form-row-hint">{{ hint }}</span>
+      </div>
+      <div class="form-row-control">
+        <label class="switch">
+          <input type="checkbox" name="{{ field }}" value="1" {% if prefs[field] %}checked{% endif %}>
+          <span class="switch-track" aria-hidden="true"></span>
+          <span class="sr-only">{{ title }}</span>
+        </label>
+      </div>
+    </div>
+    {% endfor %}
+
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit" data-busy="Saving…">Save preferences</button>
+      <span class="save-status" data-save-status role="status"></span>
+    </div>
+  </section>
+</form>

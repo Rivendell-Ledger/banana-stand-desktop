@@ -1,0 +1,54 @@
+{% from "_icons.html" import icon %}
+<section class="card set-card">
+  <h2>Exports</h2>
+  <p class="set-lead">Take the ledger with you. Everything is plain CSV.</p>
+  <ul class="link-list">
+    <li>
+      <a href="/reports/export.csv?month={{ export_month }}">Transactions CSV · {{ export_month }}</a>
+      <span class="muted">every row of the month, both dates, category and account</span>
+    </li>
+    <li>
+      <a href="/import">Import a CSV</a>
+      <span class="muted">backfill from a card export</span>
+    </li>
+    <li>
+      <a href="/audit">Audit log</a>
+      <span class="muted">every change, who and when</span>
+    </li>
+    <li>
+      <a href="/trash">Trash</a>
+      <span class="muted">restore a deleted transaction</span>
+    </li>
+  </ul>
+  <p class="field-hint">A full-history export and an account-balances CSV arrive with the reports rebuild. Month exports are the same numbers the Reports page shows.</p>
+</section>
+
+<section class="card set-card">
+  <h2>Backups</h2>
+  {% if backups and backups.count %}
+  <p class="sub">{{ backups.count }} backup{{ '' if backups.count == 1 else 's' }} · newest {{ backups.latest }} ·
+    {% if backups.age_days < 1 %}written just now{% elif backups.age_days < 2 %}written today{% else %}{{ backups.age_days|round(0, 'floor')|int }} days old{% endif %}
+    · {{ '%.0f'|format(backups.bytes / 1024) }} KB</p>
+  {% if backups.age_days is not none and backups.age_days > 7 %}
+  <p class="field-hint warn">The last backup is over a week old. Take one now from the tray menu.</p>
+  {% endif %}
+  {% else %}
+  <p class="sub">No backups yet. They run nightly at 03:10 while the app is running.</p>
+  {% endif %}
+  <p class="field-hint">
+    Nightly backup at 03:10, restore check and retention purge at 03:40 — all while the app is running.
+    Backups are plain database files in the data folder's <code>backups</code> directory; copy them
+    somewhere else as well. The database is {{ (database_bytes / 1048576)|round(1) }} MB.
+  </p>
+</section>
+
+{% if features.recovery_kit %}
+<section class="card set-card">
+  <h2>Recovery kit</h2>
+  <p class="set-lead">What to do if this computer is lost, or the app will not open.</p>
+  <p class="field-hint">A printable page with your sign-in name, where the data lives, and how to restore a backup. Keep it somewhere other than this machine.</p>
+  <div class="form-actions">
+    <a class="btn btn-ghost" href="/settings/recovery">Open recovery kit</a>
+  </div>
+</section>
+{% endif %}

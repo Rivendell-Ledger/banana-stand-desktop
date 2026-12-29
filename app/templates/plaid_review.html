@@ -23,7 +23,7 @@
         <div class="acct-main">
           <span class="acct-name">{{ a.name }}{% if a.mask %} <span class="muted">••{{ a.mask }}</span>{% endif %}
             {% if a.account_id in known %}<span class="chip chip-muted">already connected</span>{% endif %}</span>
-          <span class="acct-meta">{{ a.suggested_type|replace('_', ' ') }} · {{ a.balances.current|usd }}</span>
+          <span class="acct-meta">{{ a.suggested_type|replace('_', ' ') }} · {{ a.balances.current|money }}</span>
         </div>
         <input type="hidden" name="plaid_account_id" value="{{ a.account_id }}">
         <label class="sr-only" for="mode-{{ a.account_id }}">Destination for {{ a.name }}</label>

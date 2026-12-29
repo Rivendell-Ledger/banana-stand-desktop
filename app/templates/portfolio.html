@@ -153,7 +153,7 @@
     </span>
     <span>{% if r.source == 'plaid' %}<span class="muted">{{ '%.6g'|format(r.quantity) }}</span>
       {% else %}<input class="input" name="qty_{{ r.id }}" value="{{ '%.6g'|format(r.quantity) }}" inputmode="decimal" aria-label="Shares of {{ r.symbol }}">{% endif %}</span>
-    <span>{% if r.source == 'plaid' %}<span class="muted">{{ r.price_cents|money_plain }}</span>
+    <span>{% if r.source == 'plaid' %}<span class="muted mny">{{ r.price_cents|money_plain }}</span>
       {% else %}<input class="input" name="price_{{ r.id }}" value="{{ r.price_cents|money_input }}" inputmode="decimal" aria-label="Price of {{ r.symbol }}" title="Live quote{% if r.priced_on %} · {{ r.priced_on }}{% endif %}">{% endif %}</span>
     <span class="hold-val">{{ r.value_cents|money }}</span>
     <span class="hold-gain {{ 'pos' if r.gain_cents >= 0 else 'neg' }}">

@@ -1,0 +1,68 @@
+{% from "_icons.html" import icon %}
+{% set settings_nav = nav_items|selectattr('key', 'equalto', 'settings')|first %}
+<aside class="sidebar" id="sidebar" data-sidebar aria-label="Navigation">
+  <div class="side-head">
+    <a class="side-brand" href="/" aria-label="{{ app_name }} — dashboard">
+      <img class="side-mark" src="/static/img/banana-mark.png" alt="" width="26" height="26">
+      <span class="side-word">Banana Stand</span>
+    </a>
+    <button class="icon-btn side-close" type="button" data-drawer-close
+            aria-label="Close navigation" title="Close navigation">
+      {{ icon('close', 18) }}
+    </button>
+    <button class="icon-btn side-collapse" type="button" data-sidebar-toggle
+            aria-label="{{ 'Expand navigation' if prefs.sidebar_collapsed else 'Collapse navigation' }}"
+            aria-pressed="{{ 'true' if prefs.sidebar_collapsed else 'false' }}"
+            title="{{ 'Expand navigation' if prefs.sidebar_collapsed else 'Collapse navigation' }}">
+      {{ icon('chevrons-left') }}
+    </button>
+  </div>
+
+  <button class="side-search" type="button" data-palette-open aria-keyshortcuts="Control+K Meta+K">
+    {{ icon('search', 18) }}
+    <span class="side-search-label">Search</span>
+    <kbd class="side-kbd">Ctrl K</kbd>
+  </button>
+
+  <nav class="side-nav" aria-label="Primary">
+    {% for item in nav_items if item.key != 'settings' %}
+    <a class="side-link{{ ' is-active' if item.active else '' }}" href="{{ item.href }}"
+       {% if item.active %}aria-current="page"{% endif %}
+       title="{{ item.label }}" data-nav="{{ item.key }}">
+      <span class="side-ico">{{ icon(item.icon) }}</span>
+      <span class="side-label">{{ item.label }}</span>
+      {% if item.badge %}<span class="side-badge" title="{{ item.badge }} to review">{{ item.badge if item.badge < 10 else '9+' }}</span>{% endif %}
+    </a>
+    {% endfor %}
+  </nav>
+
+  <div class="side-foot">
+    {% if features.chat %}
+    <button class="side-link side-ask" type="button" data-chat-open title="Ask Dobby">
+      <span class="side-ico side-ico-ask">{{ icon('spark') }}</span>
+      <span class="side-label">Ask Dobby</span>
+    </button>
+    {% endif %}
+    <a class="side-link{{ ' is-active' if settings_nav and settings_nav.active else '' }}" href="/settings"
+       title="Settings" {% if settings_nav and settings_nav.active %}aria-current="page"{% endif %}>
+      <span class="side-ico">{{ icon('gear') }}</span>
+      <span class="side-label">Settings</span>
+    </a>
+
+    <div class="side-user">
+      <a class="side-user-link" href="/settings/profile" title="Your profile">
+        <span class="side-avatar" aria-hidden="true">{{ initials }}</span>
+        <span class="side-user-text">
+          <span class="side-user-name">{{ user.display_name }}</span>
+          <span class="side-user-sub">{{ user.household_name }}</span>
+        </span>
+      </a>
+      <form method="post" action="/logout" class="side-signout-form">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="side-signout" type="submit" title="Sign out" aria-label="Sign out">
+          {{ icon('logout', 18) }}
+        </button>
+      </form>
+    </div>
+  </div>
+</aside>

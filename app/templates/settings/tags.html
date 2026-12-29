@@ -1,0 +1,32 @@
+{% from "_icons.html" import icon %}
+<section class="card set-card">
+  <div class="set-card-head">
+    <div>
+      <h2>Tags</h2>
+      <p class="set-lead">Tags are free-form labels on a transaction — "reimbursable", "Hawaii", "kid 1". They cut across categories and show up in the ledger filters.</p>
+    </div>
+    <a class="btn btn-ghost btn-sm" href="/transactions">Open the ledger</a>
+  </div>
+
+  {% if tag_rows %}
+  <div class="cat-chips">
+    {% for tag in tag_rows %}
+    <a class="cat-chip" href="/transactions?tag={{ tag.name|urlencode }}">
+      <span class="cat-chip-name">{{ tag.name }}</span>
+      <span class="cat-chip-count">{{ tag.n }}</span>
+    </a>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty">
+    <span class="empty-ico">{{ icon('tag') }}</span>
+    <p class="empty-title">No tags yet</p>
+    <p class="empty-body">Add one from a transaction's detail page; it appears here with its count.</p>
+  </div>
+  {% endif %}
+
+  <div class="coming-card">
+    <p class="coming-kicker">Next build step</p>
+    <p class="coming-body">Renaming, merging and colour-coding tags arrive with the transactions rebuild. Today a tag is created and removed from the transaction that carries it.</p>
+  </div>
+</section>

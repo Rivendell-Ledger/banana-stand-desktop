@@ -1,0 +1,35 @@
+{% from "_icons.html" import icon %}
+<section class="card set-card">
+  <h2>Household</h2>
+  <p class="set-lead">The name on the door and the floor you never spend under.</p>
+  {% if saved == 'household' %}<div class="alert alert-ok">Household saved.</div>{% endif %}
+
+  <form method="post" action="/settings/household" class="form-grid" data-save>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="field">
+      <label for="hh-name">Household name</label>
+      <input class="input" id="hh-name" name="household" maxlength="80"
+             value="{{ household.name if household else '' }}">
+      <p class="field-hint">A label only — it appears here, in the sidebar and on About. It does not change a calculation.</p>
+    </div>
+    <div class="field">
+      <label for="hh-buffer">Buffer</label>
+      <input class="input" id="hh-buffer" name="buffer" inputmode="decimal"
+             value="{{ (household.buffer_cents if household else 0)|money_input }}">
+      <p class="field-hint">Held back from safe-to-spend and the forecast. Your never-touch floor.</p>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit" data-busy="Saving…">Save household</button>
+      <span class="save-status" data-save-status role="status"></span>
+    </div>
+  </form>
+</section>
+
+<section class="card set-card">
+  <h2>Address</h2>
+  <p class="set-lead">A mailing address for statements and exports.</p>
+  <div class="coming-card">
+    <p class="coming-kicker">Next build step</p>
+    <p class="coming-body">The address block arrives with the household profile work. Nothing here is stored or sent anywhere today.</p>
+  </div>
+</section>

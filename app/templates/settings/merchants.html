@@ -1,0 +1,43 @@
+{% from "_icons.html" import icon %}
+<section class="card set-card">
+  <div class="set-card-head">
+    <div>
+      <h2>Merchants</h2>
+      <p class="set-lead">{{ merchant_count }} merchant{{ '' if merchant_count == 1 else 's' }} in the ledger. A merchant's name comes from the bank's statement line; renaming and merging live with the rules that do it.</p>
+    </div>
+    <a class="btn btn-ghost btn-sm" href="/rules">Open rules &amp; aliases</a>
+  </div>
+
+  {% if merchant_rows %}
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr><th>Merchant</th><th class="num">Transactions</th><th class="num">Total</th></tr></thead>
+      <tbody>
+        {% for m in merchant_rows %}
+        <tr>
+          <td><a href="/transactions?merchant={{ m.merchant|urlencode }}">{{ m.merchant }}</a></td>
+          <td class="num">{{ m.n }}</td>
+          <td class="num">{{ m.total_cents|money(signed=True) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="field-hint">The forty busiest merchants, newest ledger first. Rename one with an alias on the Rules page; the ledger follows.</p>
+  {% else %}
+  <div class="empty">
+    <span class="empty-ico">{{ icon('building') }}</span>
+    <p class="empty-title">No merchants yet</p>
+    <p class="empty-body">They appear here as soon as a bank sync or a CSV import brings transactions in.</p>
+  </div>
+  {% endif %}
+</section>
+
+<section class="card set-card">
+  <h2>Merge duplicates</h2>
+  <p class="set-lead">Two statement lines for one shop — "SQ *COFFEE" and "COFFEE SHOP" — are merged by the alias tool.</p>
+  <div class="coming-card">
+    <p class="coming-kicker">Next build step</p>
+    <p class="coming-body">The duplicate-merchant review with a merge preview arrives with the transactions rebuild. Until then, aliases on the Rules page rename them one at a time.</p>
+  </div>
+</section>

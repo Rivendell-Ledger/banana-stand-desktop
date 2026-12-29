@@ -1,0 +1,7 @@
+{% if saved == 'phone' %}<div class="alert alert-ok">Saved. Restart the app for the change to take effect.</div>{% endif %}
+{% if lan and not lan_active %}
+<div class="alert alert-error" role="alert">This run is still bound to this computer only. Quit The Banana Stand from the tray icon (right-click → Quit) and open it again — saving the setting does not rebind the running server.</div>
+{% endif %}
+{% if lan and lan_active %}<div class="alert alert-ok">Listening on the local network.</div>{% endif %}
+{% set phone_next = 'settings' %}
+{% include "_phone_access.html" %}

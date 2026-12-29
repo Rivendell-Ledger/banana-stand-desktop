@@ -1,0 +1,69 @@
+{% from "_icons.html" import icon %}
+<section class="card set-card">
+  <h2>Display</h2>
+  <p class="set-lead">How the Stand looks on this account, on every device you sign in from.</p>
+
+  {% if saved == 'display' %}<div class="alert alert-ok">Display saved.</div>{% endif %}
+
+  <form method="post" action="/prefs/display" class="form-grid" data-save>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+
+    <div class="form-row">
+      <div class="form-row-main">
+        <span class="form-row-title">Theme</span>
+        <span class="form-row-hint">Dark is the Stand's native look. System follows the operating system.</span>
+      </div>
+      <div class="form-row-control">
+        <div class="seg" role="radiogroup" aria-label="Theme">
+          {% for value, label in [('dark', 'Dark'), ('light', 'Light'), ('system', 'System')] %}
+          <label class="seg-radio">
+            <input type="radio" name="theme" value="{{ value }}"
+                   {% if prefs.theme == value %}checked{% endif %}>
+            <span>{{ label }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="form-row-main">
+        <span class="form-row-title">Density</span>
+        <span class="form-row-hint">Compact tightens rows and padding — useful for long lists on a laptop.</span>
+      </div>
+      <div class="form-row-control">
+        <div class="select-wrap">
+          <select class="input" name="density" aria-label="Density">
+            <option value="comfortable" {% if prefs.density == 'comfortable' %}selected{% endif %}>Comfortable</option>
+            <option value="compact" {% if prefs.density == 'compact' %}selected{% endif %}>Compact</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="form-row-main">
+        <span class="form-row-title">Start with amounts hidden</span>
+        <span class="form-row-hint">Privacy mode. Blurs every balance and amount until you toggle the eye in the header. The setting follows your account; the header toggle is the quick way to switch it for a moment.</span>
+      </div>
+      <div class="form-row-control">
+        <label class="switch">
+          <input type="checkbox" name="privacy" value="1" {% if prefs.privacy %}checked{% endif %}>
+          <span class="switch-track" aria-hidden="true"></span>
+          <span class="sr-only">Start with amounts hidden</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit" data-busy="Saving…">Save display</button>
+      <span class="save-status" data-save-status role="status"></span>
+    </div>
+  </form>
+</section>
+
+<section class="card set-card">
+  <h2>Sidebar</h2>
+  <p class="set-lead">The navigation can collapse to icons on a narrow laptop screen. The choice is saved here with the rest of your display preferences.</p>
+  <p class="field-hint">Currently {{ 'collapsed' if prefs.sidebar_collapsed else 'expanded' }}. Use the chevrons at the top of the sidebar to switch.</p>
+</section>

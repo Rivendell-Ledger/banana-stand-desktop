@@ -4,6 +4,53 @@ One line per judgment call. The desktop tree gained this file at Stand 2.0.1 P0 
 server tree's log is the long one (`/root/banana-stand/DECISIONS.md`); everything that touches
 shared code is recorded in both.
 
+## The shell and design system (P1, Stand 2.0.1) — 2026-12-29
+
+- **One nav definition.** `app/nav.py` holds the items, their icons, the phone strip and the
+  Settings sections; the sidebar, the 390px strip, the drawer, the command palette's "Go to"
+  group and the old-URL redirects all read it. A route cannot exist in one surface and 404 in
+  another.
+- **Every old URL keeps resolving.** `/recurring` → `/bills`, `/investments` → `/portfolio`,
+  `/forecasting` → `/retirement`, `/dashboard` → `/`, `/budget/plan` → `/budget`, all 302. The
+  screens are not duplicated; the sidebar's new names are what it links to.
+- **Cash Flow's screen is not built yet, so it lands on Reports with a marker.** `/cash-flow`
+  redirects to `/reports?from=cash-flow`, the reports page says so in one line, and the nav keeps
+  **Cash Flow** lit (not Reports) while that marker is present. It is an honest landing, not a
+  404 and not a fake page.
+- **Settings is routed, and the old tabs keep rendering in place.** `/settings/<section>` is
+  registered *after* the literal `/settings/plaid`, `/settings/recovery`, `/settings/audit`
+  routes so those win, and `/settings?tab=bank` renders the same Institutions page instead of
+  bouncing through a redirect. `nav.SETTINGS_ALIASES` maps `bank|plaid → institutions` and
+  `manage → data`; an unknown section is a 404.
+- **Preferences are a database row per user** (`user_prefs`, migration 022): theme, privacy,
+  density, sidebar collapsed, default range, week start, review flags, page size. The server
+  renders them before the first paint — no localStorage, no flash of the wrong theme, and the
+  phone agrees with the laptop.
+- **`system` is resolved in CSS, not JavaScript.** `data-theme="system"` falls back to the dark
+  block and a `prefers-color-scheme: light` media query swaps in the light tokens; the light
+  block is duplicated once for that, which is cheaper than a visible theme flip on every load.
+- **Privacy mode is still one class and one filter.** The DB pref decides the initial class; the
+  header toggle POSTs `/prefs/privacy`, which also writes/clears the `bs_privacy` cookie so a
+  no-JS submit and the pre-paint render agree. Every amount still goes through the `money`
+  filter (`.mny`); the last raw `|usd` usage was converted, and a test greps for both it and
+  literal dollar amounts in markup.
+- **The command palette is a read-only GET.** `/api/search` is session-scoped, capped per group
+  (6 transactions/5 accounts/5 categories/6 pages), escapes `%`/`_` in LIKE patterns, and never
+  writes. Actions that need a change POST to `/prefs/*` with the usual CSRF field.
+- **Alerts stay evaluated, not stored.** The bell lists `alerts.evaluate()` (memoised once per
+  request) and keeps only *read* state — `alert_reads(user_id, alert_key)` — so dismissing an
+  alert and reading the bell are independent, and tomorrow's re-evaluation can surface the same
+  condition again.
+- **The shell is a new stylesheet, not a rewrite of `app.css`.** `shell.css` loads after
+  `app.css`: it owns the frame, the component kit and the responsive rules, while every existing
+  page keeps its own layout. `tokens.css` gained the `system` selector and no value changed.
+- **Phone keeps the tab strip and the swipe.** Seven strip links in the same order the swipe
+  ring uses; the drawer is the same sidebar element slid in, so there is only one nav to keep
+  in step. The strip is hidden at ≥1024px where the sidebar takes over.
+- **One portfolio header fix at phone width.** `.hold-group` wrapped its name and value onto
+  two lines at 390px (33px of page overflow); P4 rebuilds that page, so the fix is scoped to
+  `max-width: 559px` in `shell.css` rather than touching the old holdings layout.
+
 ## One tree, two editions (P0.5, Stand 2.0.1) — 2026-12-29
 
 - **The edition is config, not a fork.** `BANANA_EDITION=home|desktop` and

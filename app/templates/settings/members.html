@@ -1,0 +1,27 @@
+{% from "_icons.html" import icon %}
+<section class="card set-card">
+  <h2>Members</h2>
+  <p class="set-lead">Everyone who can sign in to this household.</p>
+
+  <ul class="member-list">
+    {% for m in members %}
+    <li class="member-row">
+      <span class="side-avatar" aria-hidden="true">{{ (m.display_name or m.email or '?')[0]|upper }}</span>
+      <span class="member-main">
+        <span class="member-name">{{ m.display_name or m.email }}</span>
+        <span class="member-sub">signs in as {{ m.email }}{% if m.id == user.id %} · you{% endif %}</span>
+      </span>
+      <span class="pill pill-muted">{{ 'Owner' if m.id == members[0].id else 'Member' }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+
+<section class="card set-card">
+  <h2>Invite</h2>
+  <p class="set-lead">Adding a second person, with their own sign-in and their own preferences.</p>
+  <div class="coming-card">
+    <p class="coming-kicker">Next build step</p>
+    <p class="coming-body">Invitations arrive with the household-sharing work. Today a second person is added by creating a user row on the machine that runs the app.</p>
+  </div>
+</section>

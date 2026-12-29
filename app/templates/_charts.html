@@ -1,0 +1,38 @@
+{# Small SVG chart helpers — no external library, no inline style, CSP-safe.
+   Pass integer-cent values; the macro scales to a 120x32 (spark) or 320x140 (area) box. #}
+{% macro sparkline(values, cls='') -%}
+{%- set vals = values|list -%}
+{%- if vals|length > 1 -%}
+{%- set lo = vals|min -%}
+{%- set hi = vals|max -%}
+{%- set span = (hi - lo) if hi != lo else 1 -%}
+{%- set pts = [] -%}
+{%- for v in vals -%}
+{%- set x = loop.index0 * 120 / (vals|length - 1) -%}
+{%- set y = 28 - ((v - lo) / span * 24) -%}
+{%- set _ = pts.append('%.1f,%.1f'|format(x, y)) -%}
+{%- endfor -%}
+<svg class="spark {{ cls }}" viewBox="0 0 120 32" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+  <polyline class="spark-line{{ ' pos' if vals[-1] >= vals[0] else ' neg' }}" points="{{ pts|join(' ') }}"/>
+</svg>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro area_chart(values, cls='') -%}
+{%- set vals = values|list -%}
+{%- if vals|length > 1 -%}
+{%- set lo = vals|min -%}
+{%- set hi = vals|max -%}
+{%- set span = (hi - lo) if hi != lo else 1 -%}
+{%- set pts = [] -%}
+{%- for v in vals -%}
+{%- set x = loop.index0 * 320 / (vals|length - 1) -%}
+{%- set y = 130 - ((v - lo) / span * 110) -%}
+{%- set _ = pts.append('%.1f,%.1f'|format(x, y)) -%}
+{%- endfor -%}
+<svg class="area-chart {{ cls }}" viewBox="0 0 320 140" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+  <polygon class="area-fill" points="{{ pts|join(' ') }} 320,140 0,140"/>
+  <polyline class="area-line" points="{{ pts|join(' ') }}"/>
+</svg>
+{%- endif -%}
+{%- endmacro %}

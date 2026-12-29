@@ -1,0 +1,34 @@
+{% from "_icons.html" import icon %}
+<section class="card set-card">
+  <div class="set-card-head">
+    <div>
+      <h2>Rules</h2>
+      <p class="set-lead">Rules categorise a merchant automatically, most specific first. A category you set by hand is never overwritten.</p>
+    </div>
+    <div class="head-actions">
+      <a class="btn btn-ghost btn-sm" href="/rules">Open the rules builder</a>
+      <a class="btn btn-primary btn-sm" href="/rules/new">New rule</a>
+    </div>
+  </div>
+
+  {% if rule_list %}
+  <ul class="rule-summary">
+    {% for r in rule_list %}
+    <li class="rule-summary-row">
+      <span class="rule-summary-main">
+        <a href="/rules/{{ r.id }}">{{ r.name or 'Untitled rule' }}</a>
+        <span class="rule-summary-sub">{{ r.conditions|length }} condition{{ '' if r.conditions|length == 1 else 's' }} · priority {{ r.priority }}</span>
+      </span>
+      <span class="pill {{ 'pill-pos' if r.enabled else 'pill-muted' }}">{{ 'on' if r.enabled else 'off' }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="field-hint">Conditions, actions, drag order and "apply to existing" all live on the rules page — this is the same list, in the new Settings frame.</p>
+  {% else %}
+  <div class="empty">
+    <span class="empty-ico">{{ icon('sliders') }}</span>
+    <p class="empty-title">No rules yet</p>
+    <p class="empty-body">The first rule usually files a recurring merchant — groceries, fuel, a subscription.</p>
+  </div>
+  {% endif %}
+</section>

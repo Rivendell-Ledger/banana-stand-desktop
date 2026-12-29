@@ -28,9 +28,9 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.gzip import GZipMiddleware
 
 from . import (alerts, bitcoin, budgets, categories, config, csv_import, db, extensions, forecast,
-               goals, maintenance, market, money, networth, performance, plaid, plaid_sync, portfolio,
-               quotes, recovery, recurring, reports, retirement, rules, security, settings_store, txns,
-               updates)
+               goals, maintenance, market, money, nav, networth, performance, plaid, plaid_sync,
+               portfolio, prefs, quotes, recovery, recurring, reports, retirement, rules, search,
+               security, settings_store, txns, updates)
 
 # ---------------------------------------------------------------- logging
 logger = logging.getLogger("banana")
@@ -102,6 +102,36 @@ templates.env.filters["pct"] = money.format_percent
 def evaluate_alerts(household_id: int):
     from . import alerts as _alerts
     return _alerts.evaluate(household_id)
+
+
+def _request_alerts(request: Request, household_id: int) -> list[dict]:
+    """Alerts for the bell, evaluated once per request (Home also draws them)."""
+    cached = getattr(request.state, "alerts_cached", None)
+    if cached is not None:
+        return cached
+    try:
+        items = alerts.evaluate(household_id)
+    except Exception:  # a bell must never take a page down
+        logger.warning("alert evaluation failed", exc_info=True)
+        items = []
+    request.state.alerts_cached = items
+    return items
+
+
+def _initials(display_name: str | None) -> str:
+    parts = [part for part in (display_name or "").split() if part][:2]
+    return "".join(part[0].upper() for part in parts) or "·"
+
+
+def _badges(household_id: int) -> dict:
+    """Nav badges. Recurring-to-review is the one count that earns a dot today."""
+    try:
+        row = db.query_one(
+            "SELECT COUNT(*) AS n FROM recurring WHERE household_id = ? AND status = 'suggested'",
+            (household_id,))
+        return {"recurring": int(row["n"]) if row else 0}
+    except Exception:
+        return {}
 
 
 def _day_label(dt) -> str:
@@ -394,8 +424,92 @@ def render(request: Request, template: str, status_code: int = 200, **ctx):
     owner = base["user"]
     if owner:
         base["update_notice"] = updates.notice(owner["household_id"])
+    base.update(_shell_context(request, owner))
     base.update(ctx)
     return templates.TemplateResponse(request, template, base, status_code=status_code)
+
+
+# ---------------------------------------------------------------- shell context
+SETTINGS_SECTION_KEYS = tuple(
+    item["key"] for group in nav.SETTINGS_SECTIONS for item in group["items"]
+) + ("bank", "about", "phone", "updates")
+
+
+def _shell_context(request: Request, user: dict | None) -> dict:
+    """Everything the frame needs before the first paint: nav, theme, privacy, bell.
+
+    Rendered server-side (never localStorage) so the sidebar state, the theme and the
+    privacy veil are already correct in the delivered HTML.
+    """
+    path = request.url.path
+    query = dict(request.query_params)
+    if not user:
+        return {
+            "prefs": prefs.defaults(), "theme": "dark", "theme_pref": "dark",
+            "is_private": request.cookies.get("bs_privacy") == "1",
+            "nav_items": [], "strip_items": [], "active_key": "", "initials": "",
+            "bell_alerts": [], "bell_unread": 0, "settings_sections": nav.SETTINGS_SECTIONS,
+            "settings_key": "", "debug_ui": _debug_ui(),
+        }
+    hid = user["household_id"]
+    pref = prefs.get(user["id"])
+    privacy = bool(pref["privacy"]) or request.cookies.get("bs_privacy") == "1"
+    badges = _badges(hid)
+    items = _request_alerts(request, hid)
+    read = set()
+    if items:
+        keys = [item["key"] for item in items]
+        marks = ",".join("?" for _ in keys)
+        try:
+            rows = db.query_all(
+                f"SELECT alert_key FROM alert_reads WHERE user_id = ? AND alert_key IN ({marks})",
+                (user["id"], *keys))
+            read = {row["alert_key"] for row in rows}
+        except Exception:
+            read = set()
+    for item in items:
+        item["read"] = item["key"] in read
+    return {
+        "prefs": pref,
+        "theme": pref["theme"] if pref["theme"] in {"dark", "light"} else "system",
+        "theme_pref": pref["theme"],
+        "is_private": privacy,
+        "nav_items": nav.nav_for(path, query, badges),
+        "strip_items": nav.strip_for(path, query),
+        "active_key": nav.active_key(path, query),
+        "initials": _initials(user.get("display_name")),
+        "bell_alerts": items[:8],
+        "bell_unread": sum(1 for item in items if not item["read"]),
+        "settings_sections": nav.SETTINGS_SECTIONS,
+        "settings_key": "",
+        "debug_ui": _debug_ui(),
+    }
+
+
+def _debug_ui() -> bool:
+    """The styleguide is a developer surface: never on the household's live server.
+
+    A production run shows it only when explicitly asked (BANANA_DEBUG_UI=1); the home
+    edition hides it even in a development run, because that server is the household's
+    own app. Tests and a desktop source checkout see it.
+    """
+    return debug_ui_allowed(
+        edition=config.EDITION,
+        production=config.is_production(),
+        under_pytest="pytest" in sys.modules,
+        override=os.environ.get("BANANA_DEBUG_UI") == "1",
+    )
+
+
+def debug_ui_allowed(*, edition: str, production: bool, under_pytest: bool, override: bool) -> bool:
+    """The rule as a pure function, so the live-server case is testable."""
+    if override:
+        return True
+    if production:
+        return False
+    if under_pytest:
+        return True
+    return edition != "home"
 
 
 def month_progress() -> dict[str, Any]:
@@ -436,7 +550,7 @@ def home(request: Request):
         next_bill=forecast.next_bill(user["household_id"]),
         held=held,
         portfolio_totals=portfolio.totals(held),
-        alert_counts=alerts.counts(evaluate_alerts(user["household_id"])),
+        alert_counts=alerts.counts(_request_alerts(request, user["household_id"])),
         pending_review=db.query_all(
             """SELECT t.id, t.merchant, t.amount_cents,
                       COALESCE(t.authorized_on, t.posted_on) AS effective_on,
@@ -1856,7 +1970,9 @@ def _lan_ip() -> str:
     return candidates[0] if candidates else ""
 
 
-SETTINGS_TABS = ("profile", "bank", "security", "phone", "updates", "manage", "about")
+SETTINGS_TABS = ("profile", "display", "notifications", "security", "household", "members",
+                 "preferences", "institutions", "categories", "merchants", "rules", "tags",
+                 "data", "bank", "phone", "updates", "manage", "about")
 
 
 @app.get("/settings", response_class=HTMLResponse)
@@ -1875,16 +1991,56 @@ def settings_page(request: Request, linked: int = 0, error: str = "", tab: str =
     if not request.query_params.get("tab") and (linked or error or request.query_params.get("reconnected")):
         # Coming back from Plaid: land on the section that has the answer.
         tab = "bank"
+    # The routed pages (/settings/<section>) and the old tabs render the same template;
+    # `section` is the new name, `tab` stays for the existing forms and fallbacks.
+    section = nav.SETTINGS_ALIASES.get(tab, tab)
+    if section not in SETTINGS_SECTION_KEYS:
+        section = "profile"
     lan = config.features()["desktop_lan"] and bool(settings_store.get(hid, "desktop_lan", False))
     port = request.url.port or 8093
     candidates = _lan_candidates() if config.features()["desktop_lan"] else []
     primary = candidates[0] if candidates else ""
     installable = (config.features()["updater"] and os.name == "nt"
                    and bool(getattr(sys, "frozen", False)))
+    extra: dict[str, Any] = {}
+    if section == "categories":
+        # A household that has never opened the ledger still gets the seed taxonomy here;
+        # the settings page is the one place that must describe the whole category set.
+        categories.ensure_taxonomy(hid)
+        extra["category_groups"] = categories.by_group(hid, include_archived=True)
+    elif section == "tags":
+        extra["tag_rows"] = db.query_all(
+            """SELECT t.id, t.name, COUNT(tt.transaction_id) AS n
+                 FROM tags t LEFT JOIN transaction_tags tt ON tt.tag_id = t.id
+                WHERE t.household_id = ? GROUP BY t.id ORDER BY n DESC, t.name""", (hid,))
+    elif section == "merchants":
+        extra["merchant_rows"] = db.query_all(
+            """SELECT merchant, COUNT(*) AS n, SUM(amount_cents) AS total_cents
+                 FROM transactions
+                WHERE household_id = ? AND deleted_at IS NULL AND TRIM(merchant) != ''
+                GROUP BY LOWER(merchant) ORDER BY n DESC LIMIT 40""", (hid,))
+        count_row = db.query_one(
+            """SELECT COUNT(DISTINCT LOWER(merchant)) AS n FROM transactions
+                WHERE household_id = ? AND deleted_at IS NULL AND TRIM(merchant) != ''""", (hid,))
+        extra["merchant_count"] = int(count_row["n"]) if count_row else 0
+    elif section == "rules":
+        extra["rule_list"] = rules.list_rules(hid)
+    elif section == "members":
+        extra["members"] = db.query_all(
+            "SELECT id, display_name, email, created_at FROM users WHERE household_id = ? ORDER BY id",
+            (hid,))
+    elif section == "notifications":
+        extra["alert_settings"] = {key: alerts.get_setting(hid, key) for key in alerts.DEFAULT_SETTINGS}
+    elif section == "data":
+        extra["export_month"] = budgets.month_key(db.local_today())
+        extra["database_bytes"] = db.db_size_bytes()
     return render(
         request,
         "settings.html",
+        **extra,
         tab=tab,
+        section=section,
+        settings_key=section,
         lan=lan,
         port=port,
         lan_url=f"http://{primary}:{port}" if primary else "",
@@ -1919,10 +2075,13 @@ def _wants_json(request: Request) -> bool:
 
 _SECTION_TABS = {
     "profile": "profile",
-    "household": "profile",
+    "household": "household",
     "password": "security",
     "hint": "security",
     "updates": "updates",
+    "display": "display",
+    "preferences": "preferences",
+    "notifications": "notifications",
 }
 
 
@@ -3764,19 +3923,33 @@ def alerts_dismiss(request: Request, csrf: str = Form(""), key: str = Form(""),
 
 @app.post("/alerts/settings")
 def alerts_settings(request: Request, csrf: str = Form(""), large_txn: str = Form(""),
-                    bill_days: str = Form(""), forecast_days: str = Form("")):
+                    bill_days: str = Form(""), forecast_days: str = Form(""),
+                    next: str = Form("")):
+    """Alert thresholds. Shared by /alerts and Settings → Notifications."""
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
     if not csrf_ok(request, csrf):
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": "Session expired. Try again."}, status_code=400)
         return redirect("/alerts?error=csrf")
     hid = user["household_id"]
     if large_txn:
-        alerts.set_setting(hid, "alert_large_txn_cents", money.parse_money(large_txn) or 50000)
+        try:
+            alerts.set_setting(hid, "alert_large_txn_cents",
+                               max(0, money.parse_money(large_txn) or 50000))
+        except (TypeError, ValueError):
+            if _wants_json(request):
+                return JSONResponse({"ok": False, "error": "That amount is not a number."},
+                                    status_code=400)
     if bill_days.isdigit():
         alerts.set_setting(hid, "alert_low_days", max(1, min(30, int(bill_days))))
     if forecast_days.isdigit():
         alerts.set_setting(hid, "alert_forecast_days", max(7, min(180, int(forecast_days))))
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "message": "Notification settings saved."})
+    if next.startswith("/settings"):
+        return redirect(f"{safe_next(next, '/settings/notifications')}?saved=notifications")
     return redirect("/alerts?saved=1")
 
 
@@ -3823,6 +3996,219 @@ def audit_page(request: Request, action: str = ""):
     return render(request, "audit.html", rows=rows, actions=actions, action=action,
                   total=db.query_one("SELECT COUNT(*) AS n FROM audit_log WHERE household_id = ?",
                                      (hid,))["n"])
+
+
+# ---------------------------------------------------------------- 2.0 shell routes
+# The frame's own surface: old URLs, the command palette, notification reads and the
+# per-user preferences the sidebar/theme/privacy write. Nothing here touches money.
+
+@app.get("/dashboard")
+def legacy_dashboard():
+    return redirect("/", status=302)
+
+
+@app.get("/recurring")
+def legacy_recurring():
+    return redirect("/bills", status=302)
+
+
+@app.get("/investments")
+def legacy_investments():
+    return redirect("/portfolio", status=302)
+
+
+@app.get("/forecasting")
+def legacy_forecasting():
+    return redirect("/retirement", status=302)
+
+
+@app.get("/cash-flow")
+def cash_flow_landing():
+    """Cash Flow's own page is P3; until then Reports hosts the same view."""
+    return redirect("/reports?from=cash-flow", status=302)
+
+
+@app.get("/budget/plan")
+def legacy_budget_plan():
+    return redirect("/budget", status=302)
+
+
+@app.get("/api/search")
+def api_search(request: Request, q: str = ""):
+    """Capped, read-only palette search. A GET so every keystroke can ask."""
+    user = current_user(request)
+    if user is None:
+        return JSONResponse({"error": "sign in"}, status_code=401)
+    try:
+        payload = search.search(user["household_id"], q, request.url.path,
+                                dict(request.query_params))
+    except Exception:  # a search hiccup must not break the palette mid-keystroke
+        logger.warning("palette search failed", exc_info=True)
+        return JSONResponse({"query": q, "groups": [], "count": 0})
+    return JSONResponse(payload)
+
+
+@app.post("/notifications/read")
+def notifications_read(request: Request, csrf: str = Form(""), key: str = Form(""),
+                       mark_all: str = Form("", alias="all"), next: str = Form("/alerts")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": "Session expired. Try again."}, status_code=400)
+        return redirect("/alerts?error=csrf")
+    hid = user["household_id"]
+    keys: list[str] = []
+    if mark_all:
+        keys = [a["key"] for a in alerts.evaluate(hid)]
+    elif key:
+        keys = [key]
+    now = db.utcnow()
+    for item_key in keys:
+        db.execute(
+            "INSERT INTO alert_reads(user_id, alert_key, read_at) VALUES (?,?,?)"
+            " ON CONFLICT(user_id, alert_key) DO UPDATE SET read_at = excluded.read_at",
+            (user["id"], item_key, now))
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "marked": len(keys)})
+    return redirect(safe_next(next, "/alerts"))
+
+
+def _prefs_reply(request: Request, payload: dict, next_url: str = "/"):
+    if _wants_json(request):
+        return JSONResponse(payload)
+    return redirect(safe_next(next_url, "/"))
+
+
+@app.post("/prefs/privacy")
+def prefs_privacy(request: Request, csrf: str = Form(""), value: str = Form(""),
+                  next: str = Form("/")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return _prefs_reply(request, {"ok": False, "error": "Session expired. Try again."})
+    hidden = str(value).strip().lower() in {"1", "true", "on", "yes"}
+    prefs.set(user["id"], privacy=1 if hidden else 0)
+    response = _prefs_reply(request, {"ok": True, "privacy": hidden}, next)
+    if hidden:
+        response.set_cookie("bs_privacy", "1", max_age=config.SESSION_DAYS * 86400,
+                            samesite="lax", path="/", secure=_cookie_secure(request))
+    else:
+        response.delete_cookie("bs_privacy", path="/")
+    return response
+
+
+@app.post("/prefs/theme")
+def prefs_theme(request: Request, csrf: str = Form(""), value: str = Form("dark"),
+                next: str = Form("/")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return _prefs_reply(request, {"ok": False, "error": "Session expired. Try again."})
+    theme = value.strip().lower()
+    if theme not in {"dark", "light", "system"}:
+        theme = "dark"
+    prefs.set(user["id"], theme=theme)
+    return _prefs_reply(request, {"ok": True, "theme": theme}, next)
+
+
+@app.post("/prefs/sidebar")
+def prefs_sidebar(request: Request, csrf: str = Form(""), value: str = Form("0"),
+                  next: str = Form("/")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return _prefs_reply(request, {"ok": False, "error": "Session expired. Try again."})
+    collapsed = str(value).strip().lower() in {"1", "true", "on", "yes"}
+    prefs.set(user["id"], sidebar_collapsed=1 if collapsed else 0)
+    return _prefs_reply(request, {"ok": True, "collapsed": collapsed}, next)
+
+
+@app.post("/prefs/display")
+def prefs_display(request: Request, csrf: str = Form(""), theme: str = Form("dark"),
+                  density: str = Form("comfortable"), privacy: str = Form("")):
+    """Settings → Display. Saved through the same data-save fetch contract."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return _save_error(request, "Session expired. Try again.", tab="display")
+    values = {
+        "theme": theme if theme in {"dark", "light", "system"} else "dark",
+        "density": density if density in {"comfortable", "compact"} else "comfortable",
+        "privacy": 1 if privacy else 0,
+    }
+    prefs.set(user["id"], **values)
+    if values["privacy"]:
+        _saved_response = _saved(request, "display", "Display saved.")
+        _saved_response.set_cookie("bs_privacy", "1", max_age=config.SESSION_DAYS * 86400,
+                                   samesite="lax", path="/", secure=_cookie_secure(request))
+        return _saved_response
+    _saved_response = _saved(request, "display", "Display saved.")
+    _saved_response.delete_cookie("bs_privacy", path="/")
+    return _saved_response
+
+
+@app.post("/prefs/preferences")
+def prefs_preferences(request: Request, csrf: str = Form(""), default_range: str = Form("this_month"),
+                      first_day_of_week: str = Form("0"), page_size: str = Form("50"),
+                      mark_new_review: str = Form(""), mark_uncategorized_review: str = Form(""),
+                      allow_pending_edits: str = Form(""), show_investment_txns: str = Form("")):
+    """Settings → Preferences. An absent checkbox is an unchecked box (off)."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return _save_error(request, "Session expired. Try again.", tab="preferences")
+    try:
+        first_day = 1 if int(first_day_of_week) == 1 else 0
+    except (TypeError, ValueError):
+        first_day = 0
+    try:
+        size = int(page_size)
+    except (TypeError, ValueError):
+        size = 50
+    if size not in {25, 50, 100, 200}:
+        size = 50
+    prefs.set(
+        user["id"],
+        default_range=default_range,
+        first_day_of_week=first_day,
+        page_size=size,
+        mark_new_review=1 if mark_new_review else 0,
+        mark_uncategorized_review=1 if mark_uncategorized_review else 0,
+        allow_pending_edits=1 if allow_pending_edits else 0,
+        show_investment_txns=1 if show_investment_txns else 0,
+    )
+    return _saved(request, "preferences", "Preferences saved.")
+
+
+@app.get("/settings/{section}", response_class=HTMLResponse)
+def settings_section(request: Request, section: str, linked: int = 0, error: str = "",
+                     reconnected: int = 0, saved: str = ""):
+    """Routed Settings pages. The old `?tab=` URLs render the same template."""
+    if section not in SETTINGS_SECTION_KEYS:
+        raise HTTPException(status_code=404)
+    if section != "institutions":
+        # A Plaid return only means something on the institutions page.
+        linked, error, reconnected = 0, "", 0
+    return settings_page(request, linked=linked, error=error, tab=section)
+
+
+@app.get("/styleguide", response_class=HTMLResponse)
+def styleguide(request: Request):
+    """The design system on one page. Debug builds only — never the live household."""
+    if not _debug_ui():
+        raise HTTPException(status_code=404)
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    return render(request, "styleguide.html")
+
 
 
 @app.exception_handler(404)

@@ -1,0 +1,60 @@
+{% from "_icons.html" import icon %}
+<section class="card set-card">
+  <h2>Notifications</h2>
+  <p class="set-lead">What earns a dot on the bell in the header. The bell lists the app's own alerts — over-budget groups, a bank that stopped syncing, a cash dip, bills due, large charges and goals behind pace.</p>
+  {% if saved == 'notifications' %}<div class="alert alert-ok">Notification settings saved.</div>{% endif %}
+
+  <form method="post" action="/alerts/settings" class="form-grid" data-save>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="next" value="/settings/notifications">
+
+    <div class="form-row">
+      <div class="form-row-main">
+        <span class="form-row-title">Large charge</span>
+        <span class="form-row-hint">A single expense above this amount in the last seven days.</span>
+      </div>
+      <div class="form-row-control">
+        <input class="input input-money" name="large_txn" inputmode="decimal"
+               value="{{ (alert_settings.alert_large_txn_cents or 0)|money_input }}"
+               aria-label="Large charge threshold">
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="form-row-main">
+        <span class="form-row-title">Bills due</span>
+        <span class="form-row-hint">Days of warning before a bill is due.</span>
+      </div>
+      <div class="form-row-control">
+        <input class="input input-narrow" name="bill_days" type="number" min="1" max="30"
+               value="{{ alert_settings.alert_low_days }}" aria-label="Days before a bill is due">
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="form-row-main">
+        <span class="form-row-title">Forecast horizon</span>
+        <span class="form-row-hint">How far ahead the cash-flow breach check looks.</span>
+      </div>
+      <div class="form-row-control">
+        <input class="input input-narrow" name="forecast_days" type="number" min="7" max="180"
+               value="{{ alert_settings.alert_forecast_days }}" aria-label="Forecast days">
+      </div>
+    </div>
+
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit" data-busy="Saving…">Save notifications</button>
+      <a class="btn btn-ghost" href="/alerts">Open all alerts</a>
+      <span class="save-status" data-save-status role="status"></span>
+    </div>
+  </form>
+</section>
+
+<section class="card set-card">
+  <h2>Deposit and expense alerts</h2>
+  <p class="set-lead">Threshold alerts — "tell me when a deposit over $X lands" — are wired to the notification service in the next build step.</p>
+  <div class="coming-card">
+    <p class="coming-kicker">Next build step</p>
+    <p class="coming-body">The three settings above already drive the bell. Per-deposit and per-expense thresholds join them with the dashboard work.</p>
+  </div>
+</section>

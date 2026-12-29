@@ -1,0 +1,36 @@
+{% from "_icons.html" import icon %}
+<section class="card set-card">
+  <div class="set-card-head">
+    <div>
+      <h2>Categories</h2>
+      <p class="set-lead">Groups come from the data-truth work; every category belongs to one. Open a category to rename it, set an emoji-style label, merge it or archive it.</p>
+    </div>
+    <a class="btn btn-ghost btn-sm" href="/categories">Manage categories</a>
+  </div>
+
+  {% if not category_groups %}
+  <div class="empty">
+    <span class="empty-ico">{{ icon('tag') }}</span>
+    <p class="empty-title">No categories yet</p>
+    <p class="empty-body">A new household gets the seed set on its first page. Add one from the category manager.</p>
+  </div>
+  {% endif %}
+
+  {% for group in category_groups %}
+  <div class="cat-group">
+    <div class="cat-group-head">
+      <span class="cat-group-name">{{ group.name }}</span>
+      <span class="count">{{ group['categories']|length }}</span>
+    </div>
+    <div class="cat-chips">
+      {% for cat in group['categories'] %}
+      <a class="cat-chip" href="/categories/{{ cat.id }}" title="{{ cat.txn_count }} transaction{{ '' if cat.txn_count == 1 else 's' }}">
+        <span class="cat-chip-name">{{ cat.name }}</span>
+        <span class="cat-chip-count">{{ cat.txn_count }}</span>
+        {% if cat.archived_at %}<span class="pill pill-muted">archived</span>{% endif %}
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+</section>

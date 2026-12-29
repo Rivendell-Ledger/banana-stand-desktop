@@ -1,0 +1,19 @@
+<section class="card">
+  <h2 class="card-title">The Banana Stand</h2>
+  <p class="sub">Version {{ version }} · {{ 'desktop build' if packaged else 'running from source' }}</p>
+  <ul class="history">
+    <li><a href="https://github.com/Rivendell-Ledger/banana-stand-desktop" target="_blank" rel="noopener">Source &amp; releases</a><span class="muted">github.com/Rivendell-Ledger</span></li>
+    <li><a href="https://github.com/Rivendell-Ledger/banana-stand-desktop/blob/main/LICENSE" target="_blank" rel="noopener">License</a><span class="muted">MIT</span></li>
+    <li><a href="/settings/audit">Audit log</a><span class="muted">every change, who and when</span></li>
+  </ul>
+  <p class="field-hint">Everything lives in SQLite on the machine that runs the app. No third party
+  holds the ledger{% if features.updater %}, and the only network call the app makes on its own is the
+  optional update check{% else %}. Prices and bank data are the only outside calls it makes{% endif %}.</p>
+</section>
+
+<section class="card">
+  <h2 class="card-title">This household</h2>
+  <p class="sub">{{ user.household_name }} · {{ user.display_name }} (signs in as {{ user.email }})</p>
+  <p class="field-hint">The household name is a label — it shows here and on the Profile tab and
+  changes nothing about how the ledger, budget or forecasts are calculated. Rename it under Profile.</p>
+</section>

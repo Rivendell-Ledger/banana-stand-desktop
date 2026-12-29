@@ -1,0 +1,25 @@
+{% from "_icons.html" import icon %}
+<nav class="set-nav" aria-label="Settings sections">
+  {% for group in settings_sections %}
+  <div class="set-nav-card">
+    <p class="set-nav-title">{{ group.group }}</p>
+    {% for item in group['items'] %}
+    <a class="set-nav-link{{ ' is-active' if settings_key == item.key else '' }}"
+       href="{{ item.href }}"{% if settings_key == item.key %} aria-current="page"{% endif %}>{{ item.label }}</a>
+    {% endfor %}
+  </div>
+  {% endfor %}
+  <div class="set-nav-card">
+    <p class="set-nav-title">This device</p>
+    {% if features.desktop_lan %}
+    <a class="set-nav-link{{ ' is-active' if settings_key == 'phone' else '' }}"
+       href="/settings/phone"{% if settings_key == 'phone' %} aria-current="page"{% endif %}>Phone Access</a>
+    {% endif %}
+    {% if features.updater %}
+    <a class="set-nav-link{{ ' is-active' if settings_key == 'updates' else '' }}"
+       href="/settings/updates"{% if settings_key == 'updates' %} aria-current="page"{% endif %}>Updates</a>
+    {% endif %}
+    <a class="set-nav-link{{ ' is-active' if settings_key == 'about' else '' }}"
+       href="/settings/about"{% if settings_key == 'about' %} aria-current="page"{% endif %}>About</a>
+  </div>
+</nav>
