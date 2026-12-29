@@ -326,14 +326,19 @@ def test_old_urls_redirect_in_the_browser(browser, gui_household):
     page = browser.page
     sign_in(page, gui_household, 1440, 900)
     wait_path(page, "/")
+    # P4b built Recurring and Forecasting: they render now, and /bills keeps the old screen.
     page.goto(gui_household["url"] + "/recurring")
+    assert wait_path(page, "/recurring") == "/recurring"
+    assert page.wait_for("document.querySelector('.recur-tabs') !== null")
+    page.goto(gui_household["url"] + "/bills")
     assert wait_path(page, "/bills") == "/bills"
     page.goto(gui_household["url"] + "/portfolio")
     assert wait_path(page, "/investments") == "/investments"
     page.goto(gui_household["url"] + "/performance")
     assert wait_path(page, "/investments?tab=performance") == "/investments?tab=performance"
     page.goto(gui_household["url"] + "/forecasting")
-    assert wait_path(page, "/retirement") == "/retirement"
+    assert wait_path(page, "/forecasting") == "/forecasting"
+    assert page.wait_for("document.querySelector('[data-fc-hero]') !== null")
     page.goto(gui_household["url"] + "/net-worth")
     assert wait_path(page, "/net-worth") == "/net-worth"
     page.goto(gui_household["url"] + "/cash-flow")
