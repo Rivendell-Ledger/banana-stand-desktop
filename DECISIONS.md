@@ -4,6 +4,37 @@ One line per judgment call. The desktop tree gained this file at Stand 2.0.1 P0 
 server tree's log is the long one (`/root/banana-stand/DECISIONS.md`); everything that touches
 shared code is recorded in both.
 
+## One tree, two editions (P0.5, Stand 2.0.1) — 2026-12-29
+
+- **The edition is config, not a fork.** `BANANA_EDITION=home|desktop` and
+  `config.features()` decide which optional surfaces exist. Templates branch on a
+  switch, never on the edition name; the money, the migrations, the security and the
+  ledger are the same code on both sides.
+- **A route the other edition does not have answers 404, not 500 and not a redirect.**
+  It stays registered (so a link can be tested) and `_feature()` makes it inert.
+- **The chat panel is not in the public repo.** `app/extensions.py` loads packages from
+  `app/ext/` (gitignored) named by `BANANA_EXTENSIONS`; the loader ships, the household's
+  panel is copied in by `make deploy-home`. A clean checkout and the Windows build render
+  every page without it.
+- **One migration chain, the server's numbering.** The desktop's earlier names are aliases
+  in `db.LEGACY_MIGRATIONS`, so a database that ran either numbering is recognised and
+  nothing is applied twice. "Column already exists" records the file instead of aborting
+  startup — the ALTERs here are additive.
+- **The key is never minted over existing bank rows.** `_fernet(create=True)` refuses when
+  `plaid_items` has rows; a key that cannot open the tokens is logged at startup, shown as a
+  banner and reported as `key_ok: false` on `/healthz`. Nothing rewrites a token.
+- **The daily backup carries the key.** `maintenance.backup_to()` also writes
+  `backups/secret/fernet.key` (dir 0700, file 0600); the recovery kit is available in both
+  editions because the home server needs a second copy of the key as much as a laptop does.
+- **The password floor is the edition's** (home 12, desktop 8), and **the sign-in landing is
+  the edition's** (wizard on desktop until setup completes, Home on the server).
+- **`/openapi.json` is off** in both editions (the desktop already had it off); it was the one
+  route of the old server tree not carried across.
+- **The deployment owns the units.** `scripts/deploy_home.sh` installs `deploy/*` into
+  `/etc/systemd/system`, exports the tag into `releases/<version>`, migrates a copy before the
+  live database, backs up db + key, moves `current`, restarts and smoke-checks; a failure puts
+  the previous release back. `ROLLBACK.sh` restores the pre-cutover units and is tested.
+
 ## Data truth (P0, Stand 2.0.1) — 2026-12-28
 
 The reconciliation with Monarch found three things the Stand got wrong about its own data —
