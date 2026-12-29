@@ -46,7 +46,7 @@
            value="{{ account.units_sats|btc }}">
     {% else %}
     <input class="input" id="balance" name="balance" inputmode="decimal" placeholder="New balance"
-           value="{{ '%.2f'|format(account.current_balance_cents / 100) }}">
+           value="{{ account.current_balance_cents|money_input }}">
     {% endif %}
     <button class="btn btn-ghost" type="submit">Update</button>
   </form>
@@ -90,7 +90,7 @@
     <div class="field">
       <label for="elimit">Credit limit</label>
       <input class="input" id="elimit" name="credit_limit" inputmode="decimal"
-             value="{{ '%.2f'|format(account.credit_limit_cents / 100) if account.credit_limit_cents else '' }}">
+             value="{{ account.credit_limit_cents|money_input if account.credit_limit_cents else '' }}">
     </div>
     <label class="check">
       <input type="checkbox" name="include_net" {% if account.include_in_net_worth %}checked{% endif %}>

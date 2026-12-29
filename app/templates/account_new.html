@@ -61,7 +61,7 @@
     </label>
 
     <label class="check">
-      <input type="checkbox" name="include_budget" {% if form.include_budget or not form %}checked{% endif %}>
+      <input type="checkbox" name="include_budget" {% if form.include_budget or (not form and type_groups.get(form.type or 'checking') == 'asset') %}checked{% endif %}>
       <span>Count in safe to spend</span>
     </label>
 
@@ -69,8 +69,9 @@
       <input type="checkbox" name="include_portfolio" {% if form.include_portfolio %}checked{% endif %}>
       <span>Add to Portfolio</span>
     </label>
-    <p class="field-hint">Uncheck money you can't actually spend — bitcoin held in an IRA, for example.
-      “Add to Portfolio” lists this account's balance as a position until real holdings are linked.</p>
+    <p class="field-hint">Only cash accounts (checking, savings, cash) count toward safe to spend;
+      a flagged card or loan subtracts what you owe. “Add to Portfolio” lists this account's balance
+      as a position until real holdings are linked.</p>
 
     <div class="form-actions">
       <button class="btn btn-primary" type="submit">Add account</button>

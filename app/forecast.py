@@ -3,16 +3,12 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-from . import db, recurring
+from . import db, recurring, spend
 
 
 def cash_on_hand(household_id: int) -> int:
-    row = db.query_one(
-        """SELECT COALESCE(SUM(current_balance_cents), 0) AS total FROM accounts
-           WHERE household_id = ? AND archived_at IS NULL AND include_in_budget = 1""",
-        (household_id,),
-    )
-    return int(row["total"] if row else 0)
+    """Liquid cash minus spendable debts — the same figure safe-to-spend starts from."""
+    return int(spend.cash_on_hand(household_id)["cash_cents"])
 
 
 def buffer_cents(household_id: int) -> int:
@@ -25,6 +21,10 @@ def events(household_id: int, start: date, end: date) -> list[dict]:
     for row in recurring.active(household_id):
         sign = 1 if row["kind"] == "income" else -1
         for due in recurring.occurrences(row, start, end):
+            # A bill already posted on its due date is money spent, not a future
+            # outflow; counting it again made the curve dip twice for one payment.
+            if row["kind"] == "bill" and recurring.occurrence_paid(household_id, row, due):
+                continue
             out.append({
                 "date": due.isoformat(),
                 "name": row["name"],

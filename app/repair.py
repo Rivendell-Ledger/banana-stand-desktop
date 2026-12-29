@@ -149,6 +149,40 @@ def repair_loan_payments(household_id: int, apply: bool = False) -> dict:
             "applied": bool(apply), "reason": None}
 
 
+# ---------------------------------------------------------------- split parents
+def split_parent_categories(household_id: int) -> list[dict]:
+    """Parents that kept a category while carrying split lines.
+
+    The rule is one or the other: the lines are the categorisation. A parent that
+    still holds a category double counts in any report that reads it.
+    """
+    return _rows(
+        """SELECT t.id, t.amount_cents FROM transactions t
+           WHERE t.household_id = ? AND t.category_id IS NOT NULL
+             AND EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id)
+           ORDER BY t.id""",
+        (household_id,),
+    )
+
+
+def repair_split_parent_categories(household_id: int, apply: bool = False) -> dict:
+    """Null a split parent's category; the lines become the only attribution."""
+    rows = split_parent_categories(household_id)
+    ids = [r["id"] for r in rows]
+    if apply and ids:
+        now = db.utcnow()
+        with db.session_scope() as conn:
+            for chunk in _chunks(ids):
+                marks = ",".join("?" for _ in chunk)
+                conn.execute(
+                    f"UPDATE transactions SET category_id = NULL, updated_at = ?"
+                    f" WHERE id IN ({marks})",
+                    tuple([now] + chunk),
+                )
+    return {"candidates": len(ids), "cleared": len(ids) if apply else 0,
+            "applied": bool(apply)}
+
+
 # ---------------------------------------------------------------- entry point
 def run_all(household_id: int, apply: bool = False) -> dict:
     """Run every repair for one household. Safe to repeat: each step is idempotent."""
@@ -156,6 +190,7 @@ def run_all(household_id: int, apply: bool = False) -> dict:
         "transfer_flags": repair_transfer_flags(household_id, apply),
         "transfer_pairs": repair_transfer_pairs(household_id, apply),
         "loan_payments": repair_loan_payments(household_id, apply),
+        "split_parents": repair_split_parent_categories(household_id, apply),
     }
 
 
@@ -164,12 +199,15 @@ def describe(result: dict) -> list[str]:
     flags = result["transfer_flags"]
     pairs = result["transfer_pairs"]
     loans = result["loan_payments"]
+    splits = result.get("split_parents") or {"candidates": 0, "cleared": 0}
     verb = "changed" if flags["applied"] else "to change"
     lines = [
         f"  transfer flags : {flags['cleared']} to clear, {flags['set']} to set"
         f"  ({money.format_money(flags['cents_now_spend'])} becomes spend) — {verb}",
         f"  transfer pairs : {pairs['pairs']} pair(s), {pairs['rows']} row(s);"
         f" unmatched {pairs['unmatched_before']} → {pairs['unmatched_after']}",
+        f"  split parents  : {splits['candidates']} candidate(s),"
+        f" {splits['cleared']} cleared",
     ]
     if loans["reason"]:
         lines.append(f"  loan payments  : none — {loans['reason']}")

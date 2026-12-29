@@ -5,7 +5,7 @@ import re
 from datetime import date, timedelta
 from typing import Any, Iterable
 
-from . import db
+from . import db, spend
 
 PER_PAGE = 50
 MAX_PER_PAGE = 200
@@ -226,6 +226,11 @@ def create(
     is_pending: bool = False,
 ) -> int:
     cats = ensure_system_categories(household_id)
+    # Manual money in defaults to the Income category, not "Uncategorized": an
+    # unreviewed deposit filed under an expense-kind bucket reads as a refund and
+    # would silently reduce the month's spend.
+    if not category_id:
+        category_id = cats["Income"] if int(amount_cents) > 0 else cats["Uncategorized"]
     now = db.utcnow()
     with db.session_scope() as conn:
         cur = conn.execute(
@@ -585,21 +590,31 @@ def bulk(household_id: int, ids: Iterable[int], action: str, value: str | None =
 
 
 def summary(household_id: int, filters: dict[str, Any] | None = None) -> dict:
+    """The boxes above the ledger, on the canonical money rules.
+
+    Out is the month's spend net of refunds and In is income-kind money only —
+    the same two numbers Reports and the Budget header print. Excluded and
+    pending rows stay in the list (badged) but out of the totals; transfers stay
+    out unless the Transfers filter is the one being viewed.
+    """
     f = filters or {}
     where, params = _where(household_id, f)
     counted = db.query_one(f"SELECT COUNT(*) AS n FROM transactions t WHERE {where}", tuple(params))
-    # Moving money between your own accounts is neither income nor spending. The Cash Flow
-    # card has always dropped transfers (`spend_series`), so the summary must too — otherwise
-    # one page shows two different nets. The count stays the number of rows listed below;
-    # an explicit kind=transfer filter still reports the transfers themselves.
-    money_where = where if f.get("kind") == "transfer" else where + " AND t.is_transfer = 0"
-    row = db.query_one(
-        f"""SELECT COALESCE(SUM(CASE WHEN t.amount_cents < 0 THEN t.amount_cents ELSE 0 END), 0) AS out_cents,
-                   COALESCE(SUM(CASE WHEN t.amount_cents > 0 THEN t.amount_cents ELSE 0 END), 0) AS in_cents
-            FROM transactions t WHERE {money_where}""",
-        tuple(params),
-    )
-    return {"count": counted["n"], "out": row["out_cents"], "in": row["in_cents"], "net": row["in_cents"] + row["out_cents"]}
+    if f.get("kind") == "transfer":
+        row = db.query_one(
+            f"""SELECT COALESCE(SUM(CASE WHEN t.amount_cents < 0 THEN t.amount_cents ELSE 0 END), 0) AS out_cents,
+                       COALESCE(SUM(CASE WHEN t.amount_cents > 0 THEN t.amount_cents ELSE 0 END), 0) AS in_cents
+                FROM transactions t WHERE {where}""",
+            tuple(params),
+        )
+        return {"count": counted["n"], "out": row["out_cents"], "in": row["in_cents"],
+                "net": row["in_cents"] + row["out_cents"]}
+    money_where = where + " AND t.excluded = 0 AND t.is_transfer = 0"
+    if f.get("pending") != "1":
+        money_where += " AND t.is_pending = 0"
+    money = spend.totals_from_rows(spend.rows(household_id, where=money_where, params=params))
+    return {"count": counted["n"], "out": -money["expense_cents"], "in": money["income_cents"],
+            "net": money["income_cents"] - money["expense_cents"]}
 
 
 SPEND_GROUPS = ("weeks", "months", "years")
@@ -644,18 +659,18 @@ def spend_series(household_id: int, filters: dict | None = None,
     """
     f = filters or {}
     where, params = _where(household_id, f)
-    rows = db.query_all(
-        f"SELECT t.posted_on, t.amount_cents FROM transactions t"
-        f" WHERE {where} AND t.is_transfer = 0 AND t.amount_cents < 0",
-        tuple(params))
+    money_where = where + " AND t.excluded = 0 AND t.is_transfer = 0"
+    if f.get("pending") != "1":
+        money_where += " AND t.is_pending = 0"
+    flow = spend.rows(household_id, where=money_where, params=params)
+    rows = [r for r in flow if r["kind"] != "income"]
 
     earned_rows: list[Any] = []
     if split_income:
         iwhere, iparams = _where(household_id, _income_scope(f))
-        earned_rows = db.query_all(
-            f"SELECT t.posted_on, t.amount_cents FROM transactions t"
-            f" WHERE {iwhere} AND t.is_transfer = 0 AND t.amount_cents > 0",
-            tuple(iparams))
+        iwhere += " AND t.excluded = 0 AND t.is_transfer = 0 AND t.is_pending = 0"
+        earned_rows = [r for r in spend.rows(household_id, where=iwhere, params=iparams)
+                       if r["kind"] == "income"]
     if not rows and not earned_rows:
         return None
 
@@ -672,10 +687,11 @@ def spend_series(household_id: int, filters: dict | None = None,
     inflow: dict[date, int] = {}
     for day, row in zip(days, rows):
         key = _spend_bucket(day, group)
-        totals[key] = totals.get(key, 0) + abs(row["amount_cents"])
+        # Net of refunds, exactly like the month total above the chart.
+        totals[key] = totals.get(key, 0) - int(row["amount_cents"])
     for day, row in zip(earned_days, earned_rows):
         key = _spend_bucket(day, group)
-        inflow[key] = inflow.get(key, 0) + row["amount_cents"]
+        inflow[key] = inflow.get(key, 0) + int(row["amount_cents"])
 
     marks = set(totals) | set(inflow)
     start, end = min(marks), max(marks)

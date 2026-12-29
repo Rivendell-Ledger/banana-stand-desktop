@@ -5,25 +5,45 @@ import calendar
 from datetime import date, timedelta
 from typing import Any
 
-from . import categories, db, money, networth, recurring
+from . import categories, db, money, networth, recurring, spend
 
 LIABILITY_TYPES = networth.LIABILITY_TYPES
 
 
 # ---------------------------------------------------------------- months
+_MONTH_RE = r"^(\d{4})-(\d{2})$"
+
+
+def is_month(value) -> bool:
+    """A real ``YYYY-MM`` key. A typo must fall back, never reach date()."""
+    import re
+
+    match = re.match(_MONTH_RE, str(value or ""))
+    if not match:
+        return False
+    year, month = int(match.group(1)), int(match.group(2))
+    return 2000 <= year <= 2100 and 1 <= month <= 12
+
+
 def month_key(value: date | str | None = None) -> str:
-    if isinstance(value, str) and len(value) == 7:
+    """Normalise to ``YYYY-MM``; anything invalid becomes the current local month."""
+    today = db.local_now().date()
+    if isinstance(value, str) and is_month(value):
         return value
-    return (value if isinstance(value, date) else date.today()).strftime("%Y-%m")
+    if isinstance(value, date):
+        return value.strftime("%Y-%m")
+    if isinstance(value, str) and value[:7] and is_month(value[:7]) and len(value) >= 10:
+        # A full ISO date is a legitimate way to name a month.
+        return value[:7]
+    return today.strftime("%Y-%m")
 
 
 def parse_month(value: str) -> tuple[int, int]:
-    try:
-        year, month = value.split("-")
+    if is_month(value):
+        year, month = str(value).split("-")
         return int(year), int(month)
-    except (ValueError, AttributeError):
-        today = date.today()
-        return today.year, today.month
+    today = db.local_now().date()
+    return today.year, today.month
 
 
 def shift_month(value: str, delta: int) -> str:
@@ -59,53 +79,29 @@ def month_grid(value: str) -> list[list[dict | None]]:
 def income_history(household_id: int, month: str, months: int = 3) -> tuple[int, int]:
     """Average actual income over the months before `month`.
 
-    Returns (average cents, months counted). Months with no activity at all are
-    skipped so a household with one month of history is not divided by three.
+    Returns (average cents, months counted). Only months that actually received
+    income-kind money are counted: a spend-only month would drag the average
+    down as if the household had earned nothing.
     """
     total = 0
     used = 0
     for back in range(1, months + 1):
         start, end = month_bounds(shift_month(month, -back))
-        row = db.query_one(
-            """SELECT COALESCE(SUM(CASE WHEN amount_cents > 0 THEN amount_cents ELSE 0 END), 0) AS income,
-                      COUNT(*) AS n
-               FROM transactions
-               WHERE household_id = ? AND posted_on BETWEEN ? AND ?
-                 AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0""",
-            (household_id, start, end),
-        )
-        if row and row["n"]:
-            total += int(row["income"])
+        income = spend.totals(household_id, start, end)["income_cents"]
+        if income:
+            total += int(income)
             used += 1
     return (round(total / used) if used else 0, used)
 
 
 # ---------------------------------------------------------------- spend
 def spent_map(household_id: int) -> dict[tuple[str, int], int]:
-    """Positive cents spent per (month, category), splits included."""
-    spent: dict[tuple[str, int], int] = {}
-    base = """SELECT substr(t.posted_on, 1, 7) AS m, %s AS category_id, SUM(%s) AS total
-              FROM %s
-              WHERE %s AND t.deleted_at IS NULL AND t.excluded = 0
-                AND t.is_transfer = 0 AND t.is_pending = 0 AND %s IS NOT NULL
-              GROUP BY m, %s"""
-    own = db.query_all(
-        base % ("t.category_id", "t.amount_cents", "transactions t",
-                "t.household_id = ?", "t.category_id", "t.category_id"),
-        (household_id,),
-    )
-    splits = db.query_all(
-        base % ("s.category_id", "s.amount_cents", "transaction_splits s JOIN transactions t ON t.id = s.transaction_id",
-                "t.household_id = ?", "s.category_id", "s.category_id"),
-        (household_id,),
-    )
-    for row in list(own) + list(splits):
-        if row["total"] is None:
-            continue
-        key = (row["m"], row["category_id"])
-        # Expenses are negative locally; present them as positive spend.
-        spent[key] = spent.get(key, 0) + max(0, -int(row["total"]))
-    return spent
+    """Cents spent per (month, category), net of refunds, splits included.
+
+    This is the canonical spend by category; a category that was net-credited
+    carries a negative value rather than being clamped to zero.
+    """
+    return spend.spent_by_month(household_id)
 
 
 def spent_in(spent: dict[tuple[str, int], int], month: str, category_id: int) -> int:
@@ -120,7 +116,7 @@ def _budget_rows(household_id: int) -> list[dict]:
 
 def grid(household_id: int, month: str, spent: dict | None = None) -> dict[str, Any]:
     month = month_key(month)
-    cats = categories.list_categories(household_id)
+    cats = categories.list_categories(household_id, include_archived=True)
     has_children = {c["parent_id"] for c in cats if c["parent_id"]}
     budgets = {(r["month"], r["category_id"]): r for r in _budget_rows(household_id)}
     spent = spent if spent is not None else spent_map(household_id)
@@ -130,15 +126,21 @@ def grid(household_id: int, month: str, spent: dict | None = None) -> dict[str, 
         if c["kind"] != "expense":
             continue
         # A category the household removed from the Budget tab stays in the ledger's
-        # filters and reports, but never takes a row here.
+        # filters and reports, but never takes a row here — its spend is reported
+        # under "Not in this table" so the header still adds up.
         if c.get("hide_from_budget"):
             continue
         row = budgets.get((month, c["id"]))
+        archived = bool(c.get("archived_at"))
+        # Archived categories keep a row when they still carry history or a plan;
+        # otherwise archiving a category would erase its spend from the tab.
+        if archived and row is None and not spent_in(spent, month, c["id"]):
+            continue
         # Budget leaves by default; show a parent only if it already carries a budget row.
         if c["id"] in has_children and row is None:
             continue
         # System buckets (Uncategorized) only appear once someone budgets them.
-        if c.get("is_system") and row is None:
+        if c.get("is_system") and row is None and not archived:
             continue
         budget_cents = row["budget_cents"] if row else 0
         rollover = bool(row["rollover"]) if row else False
@@ -148,6 +150,7 @@ def grid(household_id: int, month: str, spent: dict | None = None) -> dict[str, 
         rows.append({
             "id": c["id"],
             "name": c["name"],
+            "archived": archived,
             "parent_id": c["parent_id"],
             "budget_cents": budget_cents,
             "rollover": rollover,
@@ -159,11 +162,12 @@ def grid(household_id: int, month: str, spent: dict | None = None) -> dict[str, 
             "pct": min(999, round(used / available * 100)) if available > 0 else None,
         })
 
-    # Every expense category, parents included: a transaction filed straight on a parent
-    # is real spend, and skipping parents made the month total disagree with the ledger.
-    all_spent = sum(
-        spent_in(spent, month, c["id"]) for c in cats if c["kind"] == "expense"
-    )
+    # The header is the canonical month spend — the same number Home, Reports and
+    # the ledger show. The table cannot contain every cent of it (a hidden category
+    # or spend filed straight on a parent has no row), so the remainder is stated
+    # explicitly instead of silently disagreeing with the header.
+    start, end = month_bounds(month)
+    all_spent = int(spend.totals(household_id, start, end)["expense_cents"])
     budgeted = sum(r["budget_cents"] for r in rows)
     carry_total = sum(r["carry_cents"] for r in rows)
     spent_total = sum(r["spent_cents"] for r in rows)
@@ -186,6 +190,18 @@ def grid(household_id: int, month: str, spent: dict | None = None) -> dict[str, 
             auto_income = expected > 0
             if auto_income:
                 income_note = "From Bills & Income"
+    # Before the ledger starts there is no history to average and no honest
+    # expectation: show a dash rather than a number invented from today's schedule.
+    first = db.query_one(
+        "SELECT MIN(posted_on) AS d FROM transactions WHERE household_id = ? AND deleted_at IS NULL",
+        (household_id,),
+    )["d"]
+    before_history = bool(first) and month < first[:7]
+    left_to_budget = None
+    if expected and not before_history:
+        # Rollover money already carried in is part of what is available, so it
+        # comes off what is still free to assign.
+        left_to_budget = expected - budgeted - carry_total
     return {
         "month": month,
         "label": month_label(month),
@@ -196,12 +212,14 @@ def grid(household_id: int, month: str, spent: dict | None = None) -> dict[str, 
         "carry_cents": carry_total,
         "spent_cents": spent_total,
         "all_spent_cents": all_spent,
+        "other_cents": all_spent - spent_total,
         "remaining_cents": budgeted + carry_total - spent_total,
         "expected_income_cents": expected,
         "auto_income": auto_income,
         "income_note": income_note,
-        "left_to_budget_cents": (expected - budgeted) if expected else None,
+        "left_to_budget_cents": left_to_budget,
         "is_current": month == month_key(),
+        "before_history": before_history,
     }
 
 
@@ -229,6 +247,14 @@ def carry_in(household_id: int, month: str, category_id: int,
 # ---------------------------------------------------------------- writes
 def set_budget(household_id: int, month: str, category_id: int, cents: int,
                rollover: bool | None = None) -> None:
+    """Upsert one envelope. Refuses a category that belongs to another household."""
+    month = month_key(month)
+    owned = db.query_one(
+        "SELECT id FROM categories WHERE id = ? AND household_id = ?",
+        (int(category_id), household_id),
+    )
+    if owned is None:
+        raise ValueError("That category is not available.")
     now = db.utcnow()
     existing = db.query_one(
         "SELECT * FROM budgets WHERE household_id = ? AND month = ? AND category_id = ?",
@@ -237,8 +263,9 @@ def set_budget(household_id: int, month: str, category_id: int, cents: int,
     cents = max(0, int(cents))
     if existing:
         db.execute(
-            "UPDATE budgets SET budget_cents = ?, rollover = ?, updated_at = ? WHERE id = ?",
-            (cents, int(rollover) if rollover is not None else existing["rollover"], now, existing["id"]),
+            "UPDATE budgets SET budget_cents = ?, rollover = ?, updated_at = ? WHERE id = ? AND household_id = ?",
+            (cents, int(rollover) if rollover is not None else existing["rollover"], now,
+             existing["id"], household_id),
         )
     else:
         db.execute(
@@ -293,7 +320,7 @@ def _coverage(household_id: int, month: str, lookback: int) -> tuple[list[str], 
     first = db.query_one(
         "SELECT MIN(posted_on) AS d FROM transactions WHERE household_id = ? AND deleted_at IS NULL",
         (household_id,))["d"]
-    today = db.utcnow()[:10]
+    today = db.local_now().date().isoformat()
     whole, partial = [], []
     for i in range(1, lookback + 1):
         candidate = shift_month(month, -i)
@@ -342,29 +369,37 @@ def auto_budget(household_id: int, month: str, lookback: int = 3) -> int:
 # ---------------------------------------------------------------- safe to spend
 def safe_to_spend(household_id: int, month: str | None = None,
                   plan_grid: dict | None = None) -> dict:
+    """What is genuinely free to spend this month, as a signed number.
+
+    Cash is liquid money only (see :func:`app.spend.cash_on_hand`): a brokerage
+    or Bitcoin balance is not rent money. Bills count only where their category
+    budget does not already cover them and only while they are still unpaid.
+    The result is not clamped — a deficit is information, not zero.
+    """
     month = month_key(month)
-    cash = db.query_one(
-        """SELECT COALESCE(SUM(current_balance_cents), 0) AS total FROM accounts
-           WHERE household_id = ? AND archived_at IS NULL AND include_in_budget = 1""",
-        (household_id,),
-    )["total"]
+    cash = spend.cash_on_hand(household_id)
     household = db.query_one("SELECT buffer_cents FROM households WHERE id = ?", (household_id,))
     buffer = household["buffer_cents"] if household else 0
     g = plan_grid if plan_grid is not None else grid(household_id, month)
     spoken_for = sum(max(0, r["remaining_cents"]) for r in g["rows"])
-    from . import recurring
     bills_uncovered, bill_rows = recurring.month_uncovered(household_id, month, plan_grid=g)
-    available = cash - buffer - spoken_for - bills_uncovered
+    available = cash["cash_cents"] - buffer - spoken_for - bills_uncovered
+    start, end = month_bounds(month)
+    spent = int(spend.totals(household_id, start, end)["expense_cents"])
     return {
-        "cash_cents": cash,
+        "cash_cents": cash["cash_cents"],
+        "liquid_cents": cash["liquid_cents"],
+        "owed_cents": cash["owed_cents"],
         "buffer_cents": buffer,
         "budget_remaining_cents": spoken_for,
         "bills_uncovered_cents": bills_uncovered,
         "bill_rows": bill_rows,
-        "safe_cents": max(0, available),
+        "available_cents": available,
+        "safe_cents": available,
+        "is_deficit": available < 0,
         "month": month,
         "budgeted_cents": g["budgeted_cents"],
-        "spent_cents": g["spent_cents"],
+        "spent_cents": spent,
         "has_budgets": any(r["has_row"] for r in g["rows"]),
     }
 
@@ -407,7 +442,7 @@ def month_spend_curve(household_id: int, today: date | None = None) -> dict[str,
     Points share one x scale (day of month) and one dollar scale, so the two lines
     are directly comparable: the solid line simply stops at today.
     """
-    today = today or date.today()
+    today = today or db.local_now().date()
     this_month = month_key(today)
     last_month = shift_month(this_month, -1)
     last_year, last_mon = parse_month(last_month)
@@ -415,13 +450,15 @@ def month_spend_curve(household_id: int, today: date | None = None) -> dict[str,
     axis_days = max(last_days, calendar.monthrange(today.year, today.month)[1])
 
     def daily(start: str, end: str) -> dict[int, int]:
-        rows = db.query_all(
-            """SELECT posted_on, SUM(amount_cents) AS total FROM transactions
-               WHERE household_id = ? AND posted_on BETWEEN ? AND ? AND amount_cents < 0
-                 AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0
-               GROUP BY posted_on""",
-            (household_id, start, end))
-        return {int(row["posted_on"][8:10]): abs(int(row["total"])) for row in rows}
+        # Same canonical spend as every other screen: refunds reduce the day,
+        # pending rows are not money out yet.
+        out: dict[int, int] = {}
+        for row in spend.between(household_id, start, end):
+            if row["kind"] == "income":
+                continue
+            day = int(row["posted_on"][8:10])
+            out[day] = out.get(day, 0) - int(row["amount_cents"])
+        return out
 
     last_daily = daily(*month_bounds(last_month))
     this_daily = daily(month_bounds(this_month)[0], today.isoformat())

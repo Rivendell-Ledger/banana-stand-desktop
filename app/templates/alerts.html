@@ -56,7 +56,7 @@
     <div class="field">
       <label for="a-large">Large charge over</label>
       <input class="input" id="a-large" name="large_txn" inputmode="decimal"
-             value="{{ '%.2f'|format(settings.alert_large_txn_cents / 100) }}">
+             value="{{ settings.alert_large_txn_cents|money_input }}">
     </div>
     <div class="field">
       <label for="a-days">Bills due within (days)</label>

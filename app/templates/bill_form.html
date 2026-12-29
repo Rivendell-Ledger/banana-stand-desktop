@@ -26,7 +26,7 @@
     <div class="field">
       <label for="b-amount">Amount</label>
       <input class="input" id="b-amount" name="amount" inputmode="decimal" required
-             value="{{ '%.2f'|format(rec.amount_cents / 100) if rec else '' }}" placeholder="22.99">
+             value="{{ rec.amount_cents|money_input if rec else '' }}" placeholder="22.99">
     </div>
     <div class="field">
       <label for="b-kind">Type</label>

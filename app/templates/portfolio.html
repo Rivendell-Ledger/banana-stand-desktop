@@ -139,8 +139,8 @@
     </span>
     <span>{% if r.source == 'plaid' %}<span class="muted">{{ '%.6g'|format(r.quantity) }}</span>
       {% else %}<input class="input" name="qty_{{ r.id }}" value="{{ '%.6g'|format(r.quantity) }}" inputmode="decimal" aria-label="Shares of {{ r.symbol }}">{% endif %}</span>
-    <span>{% if r.source == 'plaid' %}<span class="muted">{{ '{:,.2f}'.format(r.price_cents / 100) }}</span>
-      {% else %}<input class="input" name="price_{{ r.id }}" value="{{ '{:,.2f}'.format(r.price_cents / 100) }}" inputmode="decimal" aria-label="Price of {{ r.symbol }}">{% endif %}</span>
+    <span>{% if r.source == 'plaid' %}<span class="muted">{{ r.price_cents|money_plain }}</span>
+      {% else %}<input class="input" name="price_{{ r.id }}" value="{{ r.price_cents|money_input }}" inputmode="decimal" aria-label="Price of {{ r.symbol }}">{% endif %}</span>
     <span class="hold-val">{{ r.value_cents|money }}</span>
     <span class="hold-gain {{ 'pos' if r.gain_cents >= 0 else 'neg' }}">
       {{ r.gain_cents|money(signed=True) }}

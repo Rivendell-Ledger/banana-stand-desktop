@@ -3,44 +3,85 @@ from __future__ import annotations
 
 import re
 
-_NUM = re.compile(r"^-?\d+(\.\d{1,2})?$")
+# Integer part with optional comma grouping, then at most two decimal places.
+_NUM = re.compile(r"^([\d,]+)(?:\.(\d{1,2}))?$")
+_MINUS = "\u2212"          # the minus sign the app itself prints
+
+
+def _group_ok(whole: str) -> bool:
+    """Comma grouping must be 1-3 digits, then groups of exactly three."""
+    if "," not in whole:
+        return True
+    groups = whole.split(",")
+    return (1 <= len(groups[0]) <= 3
+            and all(len(group) == 3 and group.isdigit() for group in groups[1:]))
 
 
 def parse_money(text: str | None) -> int | None:
     """Parse a human amount into cents. Returns None when unparseable.
 
-    Accepts: 1234, 1,234.56, $1,234.56, 1234.5, -12.30, (12.30), 12.30-
+    Accepts: 1234, 1,234.56, $1,234.56, 1234.5, -12.30, (12.30), 12.30-,
+    −$5.00 (the app's own minus sign), 1 234.56. Rejects more than two
+    decimals and malformed comma grouping. Pure integer arithmetic — no float
+    ever touches the value.
     """
     if text is None:
         return None
-    raw = text.strip()
+    raw = str(text).strip()
     if not raw:
         return None
     negative = False
     if raw.startswith("(") and raw.endswith(")"):
         negative = True
-        raw = raw[1:-1]
+        raw = raw[1:-1].strip()
+    raw = (raw.replace(_MINUS, "-").replace("$", "")
+              .replace("\u00a0", "").replace(" ", ""))
+    if raw.startswith("+"):
+        raw = raw[1:]
+    if raw.startswith("-"):
+        negative = True
+        raw = raw[1:]
     if raw.endswith("-"):
         negative = True
         raw = raw[:-1]
-    raw = raw.replace("$", "").replace(",", "").replace(" ", "")
-    if not _NUM.match(raw):
+    match = _NUM.match(raw)
+    if not match:
         return None
-    value = float(raw) if "." in raw else int(raw)
-    cents = int(round(value * 100))
+    whole, frac = match.group(1), match.group(2) or ""
+    if not _group_ok(whole):
+        return None
+    cents = int(whole.replace(",", "")) * 100 + int((frac + "00")[:2])
     return -cents if negative else cents
+
+
+def cents_to_decimal(cents: int | None) -> str:
+    """Plain decimal string for a CSV/JSON amount: ``-1234.56``, no symbol."""
+    if cents is None:
+        return ""
+    cents = int(cents)
+    sign = "-" if cents < 0 else ""
+    whole, frac = divmod(abs(cents), 100)
+    return f"{sign}{whole}.{frac:02d}"
+
+
+def money_input(cents: int | None) -> str:
+    """Format integer cents for an editable money input. Zero and None are blank."""
+    if cents is None or int(cents) == 0:
+        return ""
+    return cents_to_decimal(cents)
 
 
 def format_money(cents: int | None, signed: bool = False, dash: str = "—") -> str:
     if cents is None:
         return dash
+    cents = int(cents)
     sign = ""
     if cents < 0:
-        sign = "−"
+        sign = _MINUS
     elif signed and cents > 0:
         sign = "+"
-    whole = f"{abs(cents) / 100:,.2f}"
-    return f"{sign}${whole}"
+    whole, frac = divmod(abs(cents), 100)
+    return f"{sign}${whole:,}.{frac:02d}"
 
 
 def format_percent(value: float | None, places: int = 1) -> str:

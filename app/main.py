@@ -85,6 +85,7 @@ def _money_span(cents, **kwargs):
 
 templates.env.filters["money"] = _money_span
 templates.env.filters["money_plain"] = money.format_money  # for attributes/titles
+templates.env.filters["money_input"] = money.money_input   # editable fields, integer cents
 templates.env.filters["pct"] = money.format_percent
 
 
@@ -613,6 +614,7 @@ def _account_form_error(request, status: int, error: str, form: dict[str, str]):
         error=error,
         form=form,
         types=networth.ACCOUNT_TYPES,
+        type_groups=networth.TYPE_GROUPS,
     )
 
 
@@ -652,7 +654,8 @@ def account_new_page(request: Request):
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
-    return render(request, "account_new.html", types=networth.ACCOUNT_TYPES, form={})
+    return render(request, "account_new.html", types=networth.ACCOUNT_TYPES,
+                  type_groups=networth.TYPE_GROUPS, form={})
 
 
 @app.post("/accounts", response_class=HTMLResponse)
@@ -710,7 +713,7 @@ def account_create(
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (user["household_id"], institution.strip() or None, name.strip(), mask_digits or None,
              type, "USD", cents, limit_cents, 1 if include_net else 0,
-             1 if include_budget and networth.TYPE_GROUPS[type] == "asset" else 0,
+             1 if include_budget else 0,
              1 if include_portfolio and networth.TYPE_GROUPS[type] == "asset" else 0,
              1, today, now, now, units_sats),
         )
@@ -852,7 +855,7 @@ def account_edit(
         (name.strip(), institution.strip() or None,
          ("".join(ch for ch in mask if ch.isdigit())[-4:] or None), type, limit_cents,
          1 if include_net else 0,
-         1 if include_budget and networth.TYPE_GROUPS[type] == "asset" else 0,
+         1 if include_budget else 0,
          1 if include_portfolio and networth.TYPE_GROUPS[type] == "asset" else 0,
          cents, units_sats, tax, db.utcnow(), account_id),
     )
@@ -2775,16 +2778,17 @@ def budget_page(request: Request, month: str = ""):
         return redirect("/login")
     hid = user["household_id"]
     categories.ensure_taxonomy(hid)
-    target = budgets.month_key(month or budgets.month_key())
-    seeded = budgets.fill_from_previous(hid, target)
-    if seeded:
-        audit("budget.seeded", request, user, month=target, count=seeded)
+    target = budgets.month_key(month)
+    # A GET never writes: seeding last month's plan is an explicit action
+    # (POST /budget/copy) so a stale or hand-typed link cannot create rows.
     g = budgets.grid(hid, target)
+    safe = budgets.safe_to_spend(hid, g["month"], plan_grid=g)
     return render(
         request, "budget.html", g=g,
-        safe=budgets.safe_to_spend(hid, g["month"], plan_grid=g),
+        safe=safe,
         copied=request.query_params.get("copied"),
         auto=request.query_params.get("auto"),
+        error=request.query_params.get("error"),
         copy_previous=budgets.copy_previous_enabled(hid),
         hidden_cats=categories.hidden_from_budget(hid),
     )
@@ -2846,19 +2850,50 @@ async def budget_save(request: Request):
         return redirect("/budget?error=csrf")
     hid = user["household_id"]
     month = budgets.month_key(str(form.get("month") or ""))
+
+    # Parse the whole form before writing anything: a typo in one cell must not
+    # leave the other cells saved and this envelope silently deleted.
+    writes: list[tuple[int, int]] = []
+    bad = ""
     for key in form.keys():
         if not key.startswith("cat_"):
             continue
-        category_id = int(key.split("_", 1)[1])
-        cents = money.parse_money(str(form.get(key) or "0")) or 0
-        # Zero means "no budget for this category" — drop the row entirely. Rollover is
-        # no longer a per-category choice; the month itself is copied from last month.
+        try:
+            category_id = int(key.split("_", 1)[1])
+        except ValueError:
+            bad = key
+            break
+        raw = str(form.get(key) or "").strip()
+        cents = 0 if not raw else money.parse_money(raw)
+        if cents is None or cents < 0:
+            bad = key
+            break
+        writes.append((category_id, cents))
+
+    income_raw = str(form.get("expected_income") or "").strip()
+    income = 0 if not income_raw else money.parse_money(income_raw)
+    if income is None or income < 0:
+        bad = bad or "expected_income"
+
+    if bad:
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": "That amount is not a number.",
+                                 "field": bad}, status_code=400)
+        return redirect(f"/budget?month={month}&error=amount")
+
+    for category_id, cents in writes:
+        # Zero means "no budget for this category" — drop the row entirely.
         if cents == 0:
             db.execute("DELETE FROM budgets WHERE household_id = ? AND month = ? AND category_id = ?",
                        (hid, month, category_id))
             continue
-        budgets.set_budget(hid, month, category_id, cents)
-    income = money.parse_money(str(form.get("expected_income") or "0")) or 0
+        try:
+            budgets.set_budget(hid, month, category_id, cents)
+        except ValueError:
+            if _wants_json(request):
+                return JSONResponse({"ok": False, "error": "That category is not available."},
+                                    status_code=400)
+            return redirect(f"/budget?month={month}&error=category")
     budgets.set_income(hid, month, income)
     audit("budget.saved", request, user, month=month)
     if _wants_json(request):
@@ -3480,23 +3515,37 @@ def reports_export(request: Request, month: str = ""):
     if user is None:
         return redirect("/login")
     hid = user["household_id"]
-    month = month or budgets.month_key()
+    # A hand-typed month must fall back, never raise in month_bounds.
+    month = budgets.month_key(month)
     start, end = reports._month_bounds(month)
     rows = reports.export_rows(hid, start, end)
     import csv as _csv
     import io as _io
 
-    buf = _io.StringIO()
-    writer = _csv.writer(buf)
-    writer.writerow(["Date", "Merchant", "Amount", "Category", "Account", "Notes"])
     def _safe(value) -> str:
         """A cell that starts with = + - @ is a formula in a spreadsheet. Neutralise text cells."""
         text = "" if value is None else str(value)
         return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
 
+    income = sum(r["amount_cents"] for r in rows if r["kind"] == "income")
+    expense = -sum(r["amount_cents"] for r in rows if r["kind"] != "income")
+    net = income - expense
+
+    buf = _io.StringIO()
+    writer = _csv.writer(buf)
+    writer.writerow(["Date", "Merchant", "Amount", "Category", "Account", "Notes", "Type", "Split"])
     for row in rows:
-        writer.writerow([row["posted_on"], _safe(row["merchant"]), f"{row['amount_cents'] / 100:.2f}",
-                         _safe(row["category"]), _safe(row["account"]), _safe(row["notes"])])
+        writer.writerow([row["posted_on"], _safe(row["merchant"]),
+                         money.cents_to_decimal(row["amount_cents"]),
+                         _safe(row["category"]), _safe(row["account"]), _safe(row["notes"]),
+                         "Income" if row["kind"] == "income" else "Expense",
+                         "split" if row["is_split"] else ""])
+    # The file states its own totals, so a spreadsheet and the Reports page can be
+    # compared directly instead of guessed at. The last row is the report's Net.
+    writer.writerow([])
+    writer.writerow(["Income", "", money.cents_to_decimal(income), "", "", "", "", ""])
+    writer.writerow(["Expenses", "", money.cents_to_decimal(-expense), "", "", "", "", ""])
+    writer.writerow(["Totals", "", money.cents_to_decimal(net), "", "", "", "", ""])
     audit("report.exported", request, user, month=month, rows=len(rows))
     return StreamingResponse(
         iter([buf.getvalue()]),

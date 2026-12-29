@@ -85,7 +85,7 @@
       </div>
       <div class="field">
         <label for="t-{{ g.id }}">Target</label>
-        <input class="input" id="t-{{ g.id }}" name="target" value="{{ '%.2f'|format(g.target_cents / 100) }}">
+        <input class="input" id="t-{{ g.id }}" name="target" value="{{ g.target_cents|money_input }}">
       </div>
       <div class="field">
         <label for="d-{{ g.id }}">Target date</label>

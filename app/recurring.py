@@ -162,13 +162,16 @@ def effective_due(row: dict, today: date | None = None) -> str:
 
 
 def income_for_month(household_id: int, month: str) -> int:
-    """Expected income for a month from the Bills & Income schedule."""
+    """Expected income for a month from the Bills & Income schedule.
+
+    Confirmed rows only: a suggestion the household ignored is not income.
+    """
     year, mon = (int(x) for x in month.split("-"))
     first = date(year, mon, 1)
     last = date(year, mon, calendar.monthrange(year, mon)[1])
     total = 0
     for row in list_recurring(household_id):
-        if row["kind"] != "income" or row["status"] == "ended":
+        if row["kind"] != "income" or row["status"] != "confirmed":
             continue
         total += row["amount_cents"] * len(occurrences_between(row, first, last))
     return total
@@ -482,12 +485,41 @@ def delete(household_id: int, recurring_id: int) -> None:
 
 
 # ---------------------------------------------------------------- bills in a window
-def bills_between(household_id: int, start: date, end: date) -> list[dict]:
+PAID_WINDOW_DAYS = 3
+
+
+def occurrence_paid(household_id: int, bill: dict, due: date) -> bool:
+    """Whether a posted transaction already settled this bill occurrence.
+
+    Match on sign and exact amount inside a three-day window around the due date
+    (and the bill's own account when it names one). A recurring row is a
+    forecast, not a ledger fact, so without this the same rent is subtracted
+    once when it posts and again when its schedule says it is due.
+    """
+    amount = -abs(int(bill["amount_cents"]))
+    sql = ("""SELECT 1 AS hit FROM transactions t
+               WHERE t.household_id = ? AND t.deleted_at IS NULL AND t.is_pending = 0
+                 AND t.is_transfer = 0 AND t.excluded = 0 AND t.amount_cents = ?
+                 AND t.posted_on BETWEEN ? AND ?""")
+    args: list = [household_id, amount,
+                  (due - timedelta(days=PAID_WINDOW_DAYS)).isoformat(),
+                  (due + timedelta(days=PAID_WINDOW_DAYS)).isoformat()]
+    if bill.get("account_id"):
+        sql += " AND t.account_id = ?"
+        args.append(bill["account_id"])
+    return db.query_one(sql + " LIMIT 1", tuple(args)) is not None
+
+
+def bills_between(household_id: int, start: date, end: date,
+                  unpaid_only: bool = False) -> list[dict]:
+    """Confirmed bills due in [start, end]; `unpaid_only` drops settled occurrences."""
     out: list[dict] = []
     for row in active(household_id):
         if row["kind"] != "bill":
             continue
         for due in occurrences(row, start, end):
+            if unpaid_only and occurrence_paid(household_id, row, due):
+                continue
             out.append({
                 "id": row["id"],
                 "name": row["name"],
@@ -502,17 +534,22 @@ def bills_between(household_id: int, start: date, end: date) -> list[dict]:
 
 def month_uncovered(household_id: int, month: str,
                     plan_grid: dict | None = None) -> tuple[int, list[dict]]:
-    """Bills this month that their category budget does not already cover."""
+    """Bills still to come this month that their category budget does not cover.
+
+    Only occurrences on or after today count: a bill already posted is money
+    spent, and subtracting it again would double-count it in safe-to-spend.
+    """
     from . import budgets
 
     year, mon = (int(x) for x in month.split("-"))
     last = calendar.monthrange(year, mon)[1]
     start, end = date(year, mon, 1), date(year, mon, last)
+    today = db.local_now().date()
     g = plan_grid if plan_grid is not None else budgets.grid(household_id, month)
     remaining = {r["id"]: max(0, r["remaining_cents"]) for r in g["rows"]}
     uncovered = 0
     explained: list[dict] = []
-    for bill in bills_between(household_id, start, end):
+    for bill in bills_between(household_id, max(start, today), end, unpaid_only=True):
         left_in_category = remaining.get(bill["category_id"], 0)
         covered = min(left_in_category, bill["amount_cents"])
         if bill["category_id"] in remaining:

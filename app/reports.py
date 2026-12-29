@@ -5,7 +5,7 @@ import calendar
 from datetime import date
 from urllib.parse import urlencode
 
-from . import budgets, categories, db, money
+from . import budgets, categories, db, money, spend
 
 # The Display dropdown. "group" rolls each category up to its top-level parent.
 DIMENSIONS = {
@@ -14,6 +14,7 @@ DIMENSIONS = {
     "group": {"singular": "Group", "plural": "groups"},
 }
 VIZ_TYPES = ("pie", "sankey", "treemap")
+UNCATEGORIZED = "Uncategorized"
 
 
 def _month_bounds(month: str) -> tuple[str, str]:
@@ -22,107 +23,36 @@ def _month_bounds(month: str) -> tuple[str, str]:
 
 
 def _category_names(household_id: int) -> dict[int, dict]:
-    return {c["id"]: c for c in categories.list_categories(household_id)}
+    """Every category, archived included: history keeps its real label."""
+    return {c["id"]: c for c in categories.list_categories(household_id, include_archived=True)}
 
 
 def _flow_by_category(household_id: int, start: str, end: str,
-                      positive: bool = False) -> dict[int, dict]:
+                      positive: bool = False) -> dict:
     """Money in or out per category: ``{id: {total, count}}``.
 
-    ``positive`` selects income (money in); otherwise spending. A row is classified by
-    its category's own kind, never by the sign of its amount: a refund (a positive
-    amount in an expense category) is negative activity that nets against that
-    category's spend, and only income-kind categories feed the income total. Splits are
-    attributed to their line and count once for that line. Pending charges are
-    authorisations, not facts, so they stay out.
+    Delegates to :mod:`app.spend`, the one canonical definition: kind decides
+    the side, refunds net, splits attribute to their lines, pending and
+    transfers stay out. ``None`` keys are uncategorised spend.
     """
-    kind = "income" if positive else "expense"
-    out: dict[int, dict] = {}
-
-    def add(cat_id: int, total, count) -> None:
-        bucket = out.setdefault(cat_id, {"total": 0, "count": 0})
-        bucket["total"] += int(total or 0) if positive else -int(total or 0)
-        bucket["count"] += int(count or 0)
-
-    rows = db.query_all(
-        """SELECT t.category_id, SUM(t.amount_cents) AS total, COUNT(*) AS n
-           FROM transactions t JOIN categories c ON c.id = t.category_id
-           WHERE t.household_id = ? AND t.posted_on BETWEEN ? AND ?
-             AND t.deleted_at IS NULL AND t.is_transfer = 0 AND t.excluded = 0
-             AND t.is_pending = 0 AND c.kind = ?
-           GROUP BY t.category_id""",
-        (household_id, start, end, kind),
-    )
-    for row in rows:
-        add(row["category_id"], row["total"], row["n"])
-
-    split_rows = db.query_all(
-        """SELECT s.category_id, SUM(s.amount_cents) AS total,
-                  COUNT(DISTINCT s.transaction_id) AS n
-           FROM transaction_splits s JOIN transactions t ON t.id = s.transaction_id
-             JOIN categories c ON c.id = s.category_id
-           WHERE t.household_id = ? AND t.posted_on BETWEEN ? AND ?
-             AND t.deleted_at IS NULL AND t.is_transfer = 0 AND t.excluded = 0
-             AND t.is_pending = 0 AND c.kind = ?
-           GROUP BY s.category_id""",
-        (household_id, start, end, kind),
-    )
-    for row in split_rows:
-        add(row["category_id"], row["total"], row["n"])
-    return out
+    mode = "income" if positive else "expense"
+    return {
+        cat_id: {"total": bucket["cents"], "count": bucket["count"]}
+        for cat_id, bucket in spend.category_totals(household_id, start, end, mode).items()
+    }
 
 
 def _merchant_totals(household_id: int, start: str, end: str,
                      positive: bool = False) -> dict[str, dict]:
     """Money in or out per merchant, keyed on the case-folded name."""
-    kind_filter = ("c.kind = 'income'" if positive
-                   else "COALESCE(c.kind, 'expense') <> 'income'")
-    rows = db.query_all(
-        f"""SELECT lower(COALESCE(NULLIF(TRIM(t.merchant), ''), 'No merchant')) AS key,
-                  MAX(COALESCE(NULLIF(TRIM(t.merchant), ''), 'No merchant')) AS name,
-                  COUNT(*) AS n, SUM(t.amount_cents) AS total
-           FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
-           WHERE t.household_id = ? AND t.posted_on BETWEEN ? AND ?
-             AND t.deleted_at IS NULL AND t.is_transfer = 0 AND t.excluded = 0
-             AND t.is_pending = 0 AND {kind_filter}
-           GROUP BY lower(COALESCE(NULLIF(TRIM(t.merchant), ''), 'No merchant'))""",
-        (household_id, start, end),
-    )
-    return {
-        row["key"]: {"name": row["name"], "count": int(row["n"]),
-                     "total": int(row["total"]) if positive else -int(row["total"])}
-        for row in rows
-    }
+    mode = "income" if positive else "expense"
+    return spend.merchant_totals(household_id, start, end, mode)
 
 
 def _money_totals(household_id: int, start: str, end: str) -> tuple[int, int]:
-    """(income, expense) for a period, with the ledger's exclusion rules applied.
-
-    Income is only money filed under an income-kind category. Everything else that
-    leaves an account is spend, net of refunds. A split parent is counted through its
-    lines (never itself) so nothing is counted twice.
-    """
-    where = ("t.household_id = ? AND t.posted_on BETWEEN ? AND ? AND t.deleted_at IS NULL"
-             " AND t.is_transfer = 0 AND t.excluded = 0 AND t.is_pending = 0")
-    parents = db.query_one(
-        f"""SELECT COALESCE(SUM(CASE WHEN c.kind = 'income' THEN t.amount_cents ELSE 0 END), 0) AS income,
-                   COALESCE(SUM(CASE WHEN c.kind = 'income' THEN 0 ELSE t.amount_cents END), 0) AS expense
-            FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
-            WHERE {where}
-              AND NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id)""",
-        (household_id, start, end),
-    )
-    splits = db.query_one(
-        f"""SELECT COALESCE(SUM(CASE WHEN c.kind = 'income' THEN s.amount_cents ELSE 0 END), 0) AS income,
-                   COALESCE(SUM(CASE WHEN c.kind = 'income' THEN 0 ELSE s.amount_cents END), 0) AS expense
-            FROM transaction_splits s JOIN transactions t ON t.id = s.transaction_id
-              LEFT JOIN categories c ON c.id = s.category_id
-            WHERE {where}""",
-        (household_id, start, end),
-    )
-    income = int(parents["income"]) + int(splits["income"])
-    expense = -int(parents["expense"]) - int(splits["expense"])
-    return income, expense
+    """(income, expense) for a period, from the canonical definition."""
+    totals = spend.totals(household_id, start, end)
+    return int(totals["income_cents"]), int(totals["expense_cents"])
 
 
 def _root_categories(names: dict[int, dict]) -> dict[int, int]:
@@ -317,7 +247,7 @@ def _dimension_rows(household_id: int, month: str, dimension: str,
         before = _merchant_totals(household_id, prev_start, prev_end, positive)
         rows = [
             {"id": key, "name": value["name"], "count": value["count"],
-             "spent_cents": value["total"], "prev_cents": before.get(key, {}).get("total", 0)}
+             "spent_cents": value["cents"], "prev_cents": before.get(key, {}).get("cents", 0)}
             for key, value in now.items()
         ]
         rows = _with_deltas(rows, lambda r: r["prev_cents"], sum(r["spent_cents"] for r in rows))
@@ -325,18 +255,24 @@ def _dimension_rows(household_id: int, month: str, dimension: str,
 
     category_rows = []
     for cat_id, bucket in current.items():
-        cat = names.get(cat_id, {"name": "Unknown", "kind": "expense"})
+        if cat_id is None:
+            cat = {"name": UNCATEGORIZED, "kind": "expense"}
+        else:
+            # Archived categories keep their real name: history is not "Unknown".
+            cat = names.get(cat_id) or {"name": "Deleted category", "kind": "expense"}
         if not positive and cat.get("kind") == "income":
             continue
         category_rows.append({
             "id": cat_id,
             "name": cat["name"],
+            "archived": bool(cat.get("archived_at")),
             "count": bucket["count"],
             "spent_cents": bucket["total"],
             "prev_cents": previous.get(cat_id, {}).get("total", 0),
         })
 
-    if dimension == "category":
+    # The uncategorised bucket and a deleted category are not groups; keep them as-is.
+    if dimension == "category" or positive:
         rows = _with_deltas(category_rows, lambda r: r["prev_cents"],
                             sum(r["spent_cents"] for r in category_rows))
         return rows, sum(r["spent_cents"] for r in rows)
@@ -373,7 +309,9 @@ def month_summary(household_id: int, month: str, group: str = "category",
     prev = budgets.shift_month(month, -1)
     names = _category_names(household_id)
 
-    income, expense = _money_totals(household_id, start, end)
+    counted = spend.between(household_id, start, end)
+    money_totals = spend.totals_from_rows(counted)
+    income, expense = int(money_totals["income_cents"]), int(money_totals["expense_cents"])
 
     rows, total_spent = _dimension_rows(household_id, month, dimension, names, mode)
     # Every breakdown line links to the transactions behind it, same month and side.
@@ -394,19 +332,12 @@ def month_summary(household_id: int, month: str, group: str = "category",
         flow = None
     other_rows = [dict(r) for r in rows[PIE_SLICES:]]
 
-    flow_count = db.query_one(
-        f"""SELECT COUNT(*) AS n FROM transactions
-           WHERE household_id = ? AND posted_on BETWEEN ? AND ? AND amount_cents {"< 0" if not positive else "> 0"}
-             AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0 AND is_pending = 0""",
-        (household_id, start, end),
-    )["n"]
-    largest = db.query_one(
-        f"""SELECT merchant, amount_cents, posted_on FROM transactions
-           WHERE household_id = ? AND posted_on BETWEEN ? AND ? AND amount_cents {"< 0" if not positive else "> 0"}
-             AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0 AND is_pending = 0
-           ORDER BY amount_cents {"ASC" if not positive else "DESC"}, id ASC LIMIT 1""",
-        (household_id, start, end),
-    )
+    flow_rows = ([r for r in counted if r["kind"] != "income"] if not positive
+                 else [r for r in counted if r["kind"] == "income"])
+    flow_count = len(flow_rows)
+    signed = [r for r in flow_rows if (r["amount_cents"] > 0 if positive else r["amount_cents"] < 0)]
+    largest = min(signed, key=lambda r: r["amount_cents"]) if not positive and signed else (
+        max(signed, key=lambda r: r["amount_cents"]) if signed else None)
 
     top = [dict(r) for r in rows[:10]]
 
@@ -593,34 +524,12 @@ def trend(household_id: int, months: int = 12) -> list[dict]:
     keys = [budgets.shift_month(current, -i) for i in range(months - 1, -1, -1)]
     start = keys[0] + "-01"
     end = _month_bounds(keys[-1])[1]
-    where = ("t.household_id = ? AND t.posted_on BETWEEN ? AND ? AND t.deleted_at IS NULL"
-             " AND t.is_transfer = 0 AND t.excluded = 0 AND t.is_pending = 0")
-    # Income is money in an income-kind category; everything else is spend, net of
-    # refunds. A split parent is counted through its lines, never itself.
-    rows = db.query_all(
-        f"""SELECT m, SUM(income) AS income, SUM(expense) AS expense FROM (
-              SELECT substr(t.posted_on, 1, 7) AS m,
-                     CASE WHEN c.kind = 'income' THEN t.amount_cents ELSE 0 END AS income,
-                     CASE WHEN c.kind = 'income' THEN 0 ELSE t.amount_cents END AS expense
-              FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
-              WHERE {where}
-                AND NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id)
-              UNION ALL
-              SELECT substr(t.posted_on, 1, 7) AS m,
-                     CASE WHEN c.kind = 'income' THEN s.amount_cents ELSE 0 END AS income,
-                     CASE WHEN c.kind = 'income' THEN 0 ELSE s.amount_cents END AS expense
-              FROM transaction_splits s JOIN transactions t ON t.id = s.transaction_id
-                LEFT JOIN categories c ON c.id = s.category_id
-              WHERE {where}
-            ) GROUP BY m""",
-        (household_id, start, end, household_id, start, end),
-    )
-    by_month = {r["m"]: r for r in rows}
+    by_month = spend.monthly_totals(household_id, start, end)
     out = []
     for key in keys:
         row = by_month.get(key)
-        income = int(row["income"]) if row else 0
-        expense = -int(row["expense"]) if row else 0
+        income = int(row["income_cents"]) if row else 0
+        expense = int(row["expense_cents"]) if row else 0
         out.append({
             "month": key,
             "label": date.fromisoformat(key + "-01").strftime("%b"),
@@ -633,15 +542,34 @@ def trend(household_id: int, months: int = 12) -> list[dict]:
 
 
 def export_rows(household_id: int, start: str, end: str) -> list[dict]:
-    return [dict(r) for r in db.query_all(
-        """SELECT t.posted_on, t.merchant, t.amount_cents, c.name AS category, a.name AS account, t.notes
-           FROM transactions t
-           LEFT JOIN categories c ON c.id = t.category_id
-           LEFT JOIN accounts a ON a.id = t.account_id
-           WHERE t.household_id = ? AND t.posted_on BETWEEN ? AND ? AND t.deleted_at IS NULL
-           ORDER BY t.posted_on, t.id""",
-        (household_id, start, end),
-    )]
+    """The report's own row set, one row per split line, category names resolved.
+
+    The CSV is the report in a file: same exclusions, same kind split, same
+    refund netting. A split transaction exports as its lines (the parent has no
+    category to print), each marked so the file can still be joined to the
+    ledger.
+    """
+    names = _category_names(household_id)
+    out = []
+    for row in spend.between(household_id, start, end):
+        cat_id = row["category_id"]
+        if cat_id is None:
+            category = UNCATEGORIZED
+        else:
+            category = (names.get(cat_id) or {}).get("name") or "Deleted category"
+        out.append({
+            "posted_on": row["posted_on"],
+            "merchant": row["merchant"],
+            "amount_cents": int(row["amount_cents"]),
+            "category": category,
+            "account": row["account_name"],
+            "notes": row["note"],
+            "kind": row["kind"],
+            "is_split": bool(row["is_split"]),
+            "txn_id": row["txn_id"],
+        })
+    out.sort(key=lambda r: (r["posted_on"], r["txn_id"]))
+    return out
 
 
 def trend_scale(max_cents: int, ticks: int = 3) -> dict:

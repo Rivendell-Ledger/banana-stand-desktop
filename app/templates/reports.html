@@ -41,7 +41,7 @@
   <div class="total">
     <p class="label">Savings rate</p>
     <p class="total-figure">
-      {{ '%.0f%%'|format((r.net_cents / r.income_cents * 100) if r.income_cents else 0) }}
+      {% if r.income_cents %}{{ '%.0f%%'|format(r.net_cents / r.income_cents * 100) }}{% else %}—{% endif %}
     </p>
   </div>
 </section>
@@ -62,7 +62,7 @@
     </div>
     <div class="report-fact">
       <p class="label">Average transaction</p>
-      <p class="fact-value">{{ r.avg_cents|money }}</p>
+      <p class="fact-value">{% if r.flow_count %}{{ r.avg_cents|money }}{% else %}—{% endif %}</p>
       <p class="fact-note">across {{ r.flow_count }} {{ 'spending' if r.mode == 'expense' else 'income' }} transaction{{ '' if r.flow_count == 1 else 's' }}</p>
     </div>
     <div class="report-fact">

@@ -93,9 +93,10 @@ def evaluate(household_id: int, today: date | None = None,
             "href": "/forecast",
         })
 
-    # --- bills due soon
+    # --- bills due soon (a settled occurrence is not still due)
     horizon = int(get_setting(household_id, "alert_low_days") or 3)
-    for bill in recurring.bills_between(household_id, today, today + timedelta(days=horizon)):
+    for bill in recurring.bills_between(household_id, today, today + timedelta(days=horizon),
+                                       unpaid_only=True):
         days = (date.fromisoformat(bill["due_on"]) - today).days
         when = "today" if days == 0 else ("tomorrow" if days == 1 else f"in {days} days")
         alerts.append({
@@ -107,11 +108,11 @@ def evaluate(household_id: int, today: date | None = None,
             "href": "/bills",
         })
 
-    # --- unusually large transactions in the last 7 days
+    # --- unusually large transactions in the last 7 days (today and the six before)
     threshold = int(get_setting(household_id, "alert_large_txn_cents") or 50000)
     rows = db.query_all(
         """SELECT id, merchant, amount_cents, posted_on FROM transactions
-           WHERE household_id = ? AND posted_on >= ? AND amount_cents <= ?
+           WHERE household_id = ? AND posted_on > ? AND amount_cents <= ?
              AND deleted_at IS NULL AND is_pending = 0 AND is_transfer = 0 AND excluded = 0
            ORDER BY posted_on DESC LIMIT 5""",
         (household_id, (today - timedelta(days=7)).isoformat(), -threshold),

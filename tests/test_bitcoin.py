@@ -191,32 +191,30 @@ def test_switching_an_account_to_bitcoin_preserves_value(client):
     assert row["current_balance_cents"] == 60_000
 
 
-def test_bitcoin_can_be_kept_out_of_safe_to_spend(client):
+def test_bitcoin_is_never_spendable_cash(client):
+    """A Bitcoin balance is wealth, not rent money: safe-to-spend does not count it."""
     from app import budgets
 
     sign_up(client)
-    add_account(client, type="crypto", name="BTC", balance="0.5")  # $30,000, counted
-    assert budgets.safe_to_spend(1)["cash_cents"] == 3_000_000
-
-    # Bitcoin held inside an IRA is not spendable cash.
-    add_account(client, type="crypto", name="BTC IRA", balance="1.0", include_budget="")
-    assert budgets.safe_to_spend(1)["cash_cents"] == 3_000_000
-    row = db.query_one("SELECT include_in_budget FROM accounts WHERE name = 'BTC IRA'")
-    assert row["include_in_budget"] == 0
-
-
-def test_safe_to_spend_toggle_from_account_edit(client):
-    from app import budgets
-
-    sign_up(client)
-    account_id = add_account(client, type="crypto", name="BTC IRA", balance="1.0")
-    assert budgets.safe_to_spend(1)["cash_cents"] == 6_000_000
-
-    page = client.get(f"/accounts/{account_id}")
-    assert 'name="include_budget"' in page.text
-    r = client.post(f"/accounts/{account_id}/edit", data={
-        "csrf": csrf_of(page.text), "name": "BTC IRA", "institution": "", "mask": "",
-        "type": "crypto", "credit_limit": "", "include_net": "on", "include_budget": "",
-    }, follow_redirects=False)
-    assert r.status_code == 303
+    add_account(client, type="crypto", name="BTC", balance="0.5")  # $30,000
     assert budgets.safe_to_spend(1)["cash_cents"] == 0
+
+    # A real cash account still counts, and its toggle still removes it.
+    account_id = add_account(client, type="checking", name="Checking", balance="100.00")
+    assert budgets.safe_to_spend(1)["cash_cents"] == 10000
+    page = client.get(f"/accounts/{account_id}")
+    client.post(f"/accounts/{account_id}/edit", data={
+        "csrf": csrf_of(page.text), "name": "Checking", "institution": "", "mask": "",
+        "type": "checking", "credit_limit": "", "include_net": "on", "include_budget": "",
+    }, follow_redirects=False)
+    assert budgets.safe_to_spend(1)["cash_cents"] == 0
+
+
+def test_a_card_flagged_into_the_budget_subtracts_from_cash(client):
+    """A liability's owed balance is money spoken for, not cash on hand."""
+    from app import budgets
+
+    sign_up(client)
+    add_account(client, type="checking", name="Checking", balance="1000.00")
+    add_account(client, type="credit_card", name="Card", balance="200.00", include_budget="on")
+    assert budgets.safe_to_spend(1)["cash_cents"] == 80000

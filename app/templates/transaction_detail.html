@@ -41,7 +41,7 @@
     </div>
     <div class="field">
       <label for="d-amount">Amount</label>
-      <input class="input" id="d-amount" name="amount" value="{{ '%.2f'|format(txn.amount_cents / 100) }}" inputmode="decimal" {% if txn.splits %}disabled{% endif %}>
+      <input class="input" id="d-amount" name="amount" value="{{ txn.amount_cents|money_input }}" inputmode="decimal" {% if txn.splits %}disabled{% endif %}>
       {% if txn.splits %}
       <p class="field-hint">Split across {{ txn.splits|length }} lines — change the total on the split lines below.</p>
       {% else %}
@@ -113,7 +113,7 @@
         {% endfor %}
       </select>
       <input class="input" name="split_amount" inputmode="decimal" placeholder="−0.00" aria-label="Split amount"
-             {% if i == 0 %}value="{{ '%.2f'|format(txn.amount_cents / 100) }}"{% endif %}>
+             {% if i == 0 %}value="{{ txn.amount_cents|money_input }}"{% endif %}>
       <input class="input" name="split_note" placeholder="note" aria-label="Split note">
     </div>
     {% endfor %}

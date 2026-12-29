@@ -1075,6 +1075,24 @@ textarea.input { min-height: 88px; resize: vertical; }
 
 /* ---------------------------------------------------------------- budget */
 .safe-card .figure { font-size: clamp(34px, 11vw, 46px); }
+/* One safe-to-spend figure, stated in money and explained in one line. */
+.budget-safe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px var(--sp-3);
+  margin: var(--sp-3) 0;
+  padding: 10px var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--surface-2);
+}
+.budget-safe .label { font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+.budget-safe .figure { font-size: 22px; font-variant-numeric: tabular-nums; }
+.budget-safe .sub { color: var(--muted); font-size: 12px; }
+.budget-safe.is-deficit { border-color: color-mix(in srgb, var(--negative) 45%, var(--border)); }
+.budget-safe.is-deficit .figure { color: var(--negative); }
+.budget-row-other .budget-name { color: var(--muted); font-style: italic; }
 .budget-totals { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .budget-totals .money-input { margin-top: 4px; font-size: 15px; font-weight: 600; padding: 4px 8px; }
 .budget-table { border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); overflow: hidden; }

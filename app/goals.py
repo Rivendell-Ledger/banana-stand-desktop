@@ -112,17 +112,24 @@ def contribute(household_id: int, goal_id: int, cents: int, occurred_on: str | N
     goal = db.query_one("SELECT * FROM goals WHERE household_id = ? AND id = ?", (household_id, goal_id))
     if goal is None:
         raise ValueError("Goal not found.")
-    minutes = int(cents)
-    if minutes == 0:
-        raise ValueError("Enter an amount.")
-    day = occurred_on or date.today().isoformat()
+    amount = int(cents)
+    if amount <= 0:
+        raise ValueError("Enter an amount above zero.")
+    today = db.local_now().date()
+    day = occurred_on or today.isoformat()
+    try:
+        when = date.fromisoformat(day)
+    except ValueError as exc:
+        raise ValueError("Pick a valid date.") from exc
+    if when > today:
+        raise ValueError("A contribution cannot be dated in the future.")
     now = db.utcnow()
     db.execute(
         """INSERT INTO goal_contributions(household_id, goal_id, amount_cents, occurred_on, note, created_at)
            VALUES (?,?,?,?,?,?)""",
-        (household_id, goal_id, minutes, day, note, now),
+        (household_id, goal_id, amount, day, note, now),
     )
-    new_saved = max(0, int(goal["saved_cents"]) + minutes)
+    new_saved = max(0, int(goal["saved_cents"]) + amount)
     status = "achieved" if new_saved >= goal["target_cents"] else goal["status"]
     db.execute(
         "UPDATE goals SET saved_cents = ?, status = ?, achieved_at = ?, updated_at = ? WHERE id = ?",

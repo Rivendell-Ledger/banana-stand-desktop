@@ -222,11 +222,14 @@ def test_safe_to_spend(client):
     assert safe["safe_cents"] == 335000
 
 
-def test_safe_to_spend_never_negative(client):
+def test_safe_to_spend_reports_a_deficit(client):
+    """A shortfall is information, not zero: $100 cash against a $1,500 buffer."""
     hid, account = setup_household(client, balance="100.00", buffer="1500.00")
     cat_id = cat(hid, "groceries")
     budgets.set_budget(hid, M, cat_id, 50000)
-    assert budgets.safe_to_spend(hid, M)["safe_cents"] == 0
+    safe = budgets.safe_to_spend(hid, M)
+    assert safe["safe_cents"] == -190000
+    assert safe["is_deficit"] is True
 
 
 # ---------------------------------------------------------------- UI
@@ -235,7 +238,8 @@ def test_budget_page_and_save(client):
     groceries = cat(hid, "groceries")
     page = client.get("/budget")
     assert page.status_code == 200
-    assert "Safe to spend" not in page.text, "the envelope page no longer carries a safe-to-spend hero"
+    # The figure the account form's "count in safe to spend" promises is shown.
+    assert "Safe to spend" in page.text
     assert 'name="expected_income"' in page.text
     csrf = csrf_of(page.text)
 
@@ -273,10 +277,16 @@ def test_copy_last_month_is_on_by_default_and_seeds_a_new_month(client):
     assert budgets.copy_previous_enabled(hid) is True
 
     nxt = budgets.shift_month(M, 1)
+    # A page view never writes; seeding is the explicit Copy action.
     assert client.get(f"/budget?month={nxt}").status_code == 200
+    assert db.query_one("SELECT COUNT(*) AS n FROM budgets WHERE month = ?", (nxt,))["n"] == 0
+
+    page = client.get(f"/budget?month={nxt}")
+    client.post("/budget/copy", data={"csrf": csrf_of(page.text), "month": nxt},
+                follow_redirects=False)
     row = db.query_one("SELECT budget_cents FROM budgets WHERE category_id = ? AND month = ?",
                        (groceries, nxt))
-    assert row["budget_cents"] == 20000, "a fresh month starts from last month's plan"
+    assert row["budget_cents"] == 20000, "Copy last month seeds a fresh month's plan"
 
 
 def test_copy_last_month_can_be_switched_off(client):

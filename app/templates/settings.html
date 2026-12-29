@@ -46,7 +46,7 @@
     <div class="field">
       <label for="h-buffer">Buffer</label>
       <input class="input" id="h-buffer" name="buffer" inputmode="decimal"
-             value="{{ '%.2f'|format((household.buffer_cents if household else 0) / 100) }}">
+             value="{{ (household.buffer_cents if household else 0)|money_input }}">
       <p class="field-hint">Held back from safe-to-spend and the forecast. Your never-touch floor.</p>
     </div>
     <div class="form-actions">

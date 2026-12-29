@@ -36,7 +36,9 @@
 
 {% if copied %}<div class="alert alert-ok">Copied {{ copied }} budget{{ '' if copied == 1 else 's' }} from last month.</div>{% endif %}
 {% if auto %}<div class="alert alert-ok">Set {{ auto }} budget{{ '' if auto == 1 else 's' }} from the last three months of spending.</div>{% endif %}
-{% if request.query_params.get('error') %}<div class="alert alert-error" role="alert">Session expired. Try again.</div>{% endif %}
+{% if error == 'amount' %}<div class="alert alert-error" role="alert">One of those amounts is not a number. Nothing was saved — fix it and try again.</div>{% endif %}
+{% if error == 'category' %}<div class="alert alert-error" role="alert">That category is not available. Nothing else was saved.</div>{% endif %}
+{% if error == 'csrf' %}<div class="alert alert-error" role="alert">Session expired. Try again.</div>{% endif %}
 
 {% if not g.rows or not safe.has_budgets %}
 <section class="card empty-card">
@@ -67,7 +69,7 @@
       <button class="total-figure figure-edit" type="button" data-income-display
               aria-label="Expected income — click to edit">{{ g.expected_income_cents|money }}</button>
       <input class="figure-input" type="text" inputmode="decimal" name="expected_income"
-             value="{{ '%.2f'|format(g.expected_income_cents / 100) if g.expected_income_cents else '' }}"
+             value="{{ g.expected_income_cents|money_input }}"
              placeholder="0.00" aria-label="Expected income" data-income-input hidden>
       {% if g.auto_income %}<p class="field-hint">{{ g.income_note }}</p>{% endif %}
     </div>
@@ -86,6 +88,19 @@
     </div>
   </section>
 
+  {# One figure, corrected: liquid cash, less buffer, less unspent envelopes, less
+     bills not already covered — and a deficit is shown as a deficit. #}
+  <p class="budget-safe{% if safe.is_deficit %} is-deficit{% endif %}" data-budget-safe>
+    <span class="label">Safe to spend</span>
+    <strong class="figure">{{ safe.safe_cents|money(signed=True) }}</strong>
+    <span class="sub">
+      {% if safe.is_deficit %}short of this month's plan{% else %}
+      {{ safe.liquid_cents|money }} cash{% if safe.owed_cents and not safe.owed_cents == 0 %} − {{ safe.owed_cents|money }} owed{% endif %},
+      less {{ safe.buffer_cents|money }} buffer, {{ safe.budget_remaining_cents|money }} unspent, {{ safe.bills_uncovered_cents|money }} bills
+      {% endif %}
+    </span>
+  </p>
+
   <section class="budget-table">
     <div class="budget-head">
       <span>Category</span><span>Budget</span><span>Spent</span><span>Remaining</span><span></span>
@@ -94,12 +109,13 @@
     <div class="budget-row {% if r.remaining_cents < 0 %}is-over{% endif %}">
       <span class="budget-name">
         {{ r.name }}
+        {% if r.archived %}<span class="chip chip-muted">archived</span>{% endif %}
         {% if r.carry_cents %}<span class="chip chip-muted">carry {{ r.carry_cents|money }}</span>{% endif %}
       </span>
       <span class="budget-input">
         <label class="sr-only" for="cat-{{ r.id }}">Budget for {{ r.name }}</label>
         <input class="input" id="cat-{{ r.id }}" name="cat_{{ r.id }}" inputmode="decimal"
-               value="{{ '%.2f'|format(r.budget_cents / 100) if r.has_row else '' }}" placeholder="0.00"
+               value="{{ r.budget_cents|money_input if r.has_row else '' }}" placeholder="0.00"
                data-budget-money>
       </span>
       <span class="budget-spent">{{ r.spent_cents|money }}</span>
@@ -114,6 +130,17 @@
       </span>
     </div>
     {% endfor %}
+    {% if g.other_cents %}
+    {# Spend the table cannot hold: a hidden category, or money filed straight on a
+       parent. Stated, so the Spent column adds up to the header. #}
+    <div class="budget-row budget-row-other">
+      <span class="budget-name">Not in this table
+        <span class="chip chip-muted">hidden or unbudgeted</span></span>
+      <span></span>
+      <span class="budget-spent">{{ g.other_cents|money }}</span>
+      <span></span><span></span>
+    </div>
+    {% endif %}
   </section>
 
   <button class="sr-only" type="submit">Save budgets</button>
