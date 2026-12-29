@@ -456,12 +456,61 @@
   }
 
 
-  /* Progress bars write their own widths: the CSP forbids an inline style attribute. */
-  document.querySelectorAll(".prog-fill[data-pct], .prog-tick[data-pct]").forEach((el) => {
-    const pct = Math.max(0, Math.min(100, Number(el.dataset.pct) || 0));
-    if (el.classList.contains("prog-tick")) el.style.left = `calc(${pct}% - 1px)`;
-    else el.style.width = `${pct}%`;
+  /* ---------------------------------------------------------------- popovers
+     One manager for every `[data-pop-toggle="id"]` button and the `.pop` it opens.
+     Pages that own a popover (Budget settings, the report range menu, the filter
+     panels) only need the two attributes: focus, Escape, tap-outside and
+     one-open-at-a-time are handled here so each page cannot invent its own. */
+  const popovers = [];
+  function closePops(except) {
+    popovers.forEach((entry) => {
+      if (entry.panel === except) return;
+      entry.panel.hidden = true;
+      entry.button.setAttribute("aria-expanded", "false");
+    });
+  }
+  document.querySelectorAll("[data-pop-toggle]").forEach((button) => {
+    const panel = document.getElementById(button.dataset.popToggle);
+    if (!panel) return;
+    popovers.push({ button, panel });
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const open = panel.hidden;
+      closePops(panel);
+      panel.hidden = !open;
+      button.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) {
+        const first = panel.querySelector("input, select, a, button");
+        if (first) first.focus({ preventScroll: true });
+      }
+    });
+    panel.addEventListener("click", (event) => event.stopPropagation());
   });
+  if (popovers.length) {
+    document.addEventListener("click", () => closePops(null));
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      const open = popovers.find((entry) => !entry.panel.hidden);
+      if (!open) return;
+      closePops(null);
+      open.button.focus();
+    });
+  }
+
+  /* Progress bars write their own widths: the CSP forbids an inline style attribute.
+     The share bars on Cash Flow and Reports use the same hook, so one pass paints every
+     bar on the page and a page cannot forget its own. */
+  function paintBars(scope) {
+    scope.querySelectorAll(".prog-fill[data-pct], .prog-tick[data-pct],"
+      + " .cf-bar-fill[data-pct], .rpt-bar-fill[data-pct]").forEach((el) => {
+      const pct = Math.max(0, Math.min(100, Number(el.dataset.pct) || 0));
+      if (el.classList.contains("prog-tick")) el.style.left = `calc(${pct}% - 1px)`;
+      else el.style.width = `${pct}%`;
+    });
+  }
+  paintBars(document);
+  window.bsPaintBars = paintBars;
 
   /* The styleguide's demo button — the one place a toast is worth showing on purpose. */
   document.querySelectorAll("[data-demo-toast]").forEach((btn) =>
@@ -473,4 +522,8 @@
 
   /* Preferences forms that save in place (Settings → Display/Preferences). They use the
      same data-save contract as the rest of Settings, which app.js already handles. */
+
+  /* Every handler above is bound by now. Pages and tests use this flag instead of
+     guessing from a toast helper that was assigned earlier in the file. */
+  window.bsShellReady = true;
 })();

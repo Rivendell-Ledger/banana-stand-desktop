@@ -79,9 +79,9 @@ PAGE_REDIRECTS = {
 
 # Routes that exist in the nav but whose screen arrives in a later phase: the redirect
 # target plus the notice shown there. Never a dead link, never a silent 404.
-SOFT_LANDINGS = {
-    "cashflow": {"target": "/reports", "notice": "cash-flow"},
-}
+# Cash Flow graduated to its own page in P3, so nothing is soft-landed today; the map
+# stays because it is the shape a later phase uses rather than a second mechanism.
+SOFT_LANDINGS: dict[str, dict] = {}
 
 
 def all_items(include_settings: bool = True) -> list[dict]:

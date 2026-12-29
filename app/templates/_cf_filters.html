@@ -1,0 +1,59 @@
+{# The filter popover shared by Cash Flow and Reports.
+   GET only, so a filtered view is a URL someone can share. #}
+<div class="cf-filters">
+  <button class="btn btn-ghost btn-sm cf-filter-btn" type="button"
+          data-pop-toggle="cf-filter-pop" aria-expanded="false" aria-controls="cf-filter-pop">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4 6h16M7 12h10M10 18h4"/>
+    </svg>
+    Filters{% if filter_labels %}<span class="count">{{ filter_labels|length }}</span>{% endif %}
+  </button>
+  <div class="pop cf-filter-pop" id="cf-filter-pop" hidden>
+    <form method="get" action="{{ filter_action }}">
+      {% for key, value in keep.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+      <p class="pop-title">{{ filter_title|default('Filters') }}</p>
+      {% if filter_labels %}
+      <ul class="cf-filter-chips">
+        {% for label in filter_labels %}<li class="chip">{{ label }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+      <div class="cf-filter-grid">
+        <fieldset class="cf-filter-group">
+          <legend>Accounts</legend>
+          {% for a in filter_options.accounts %}
+          <label class="cf-check">
+            <input type="checkbox" name="account_id" value="{{ a.id }}"
+                   {{ 'checked' if a.id|string in (filters.account_id or '').split(',') }}>
+            <span>{{ a.name }}</span>
+          </label>
+          {% else %}<p class="muted">No accounts yet.</p>{% endfor %}
+        </fieldset>
+        <fieldset class="cf-filter-group">
+          <legend>Owners</legend>
+          {% for o in filter_options.owners %}
+          <label class="cf-check">
+            <input type="checkbox" name="owner" value="{{ o.id }}"
+                   {{ 'checked' if o.id|string in (filters.owner or '').split(',') }}>
+            <span>{{ o.name }}</span>
+          </label>
+          {% endfor %}
+        </fieldset>
+        <fieldset class="cf-filter-group">
+          <legend>Tags</legend>
+          {% for g in filter_options.tags %}
+          <label class="cf-check">
+            <input type="checkbox" name="tags" value="{{ g.name }}"
+                   {{ 'checked' if g.name in (filters.tags or '').split(',') }}>
+            <span>{{ g.name }} <span class="muted">{{ g.uses }}</span></span>
+          </label>
+          {% else %}<p class="muted">No tags yet.</p>{% endfor %}
+        </fieldset>
+      </div>
+      <div class="pop-foot">
+        <a class="btn btn-ghost btn-sm" href="{{ filter_clear }}">Clear all</a>
+        <button class="btn btn-primary btn-sm" type="submit">Apply</button>
+      </div>
+    </form>
+  </div>
+</div>

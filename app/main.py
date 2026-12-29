@@ -30,10 +30,11 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import (alerts, bitcoin, budgets, categories, config, csv_import, db, extensions, forecast,
-               goals, maintenance, market, money, nav, networth, performance, plaid, plaid_sync,
-               portfolio, prefs, quotes, recovery, recurring, reports, retirement, rules, search,
-               security, settings_store, txledger, txns, updates)
+from . import (alerts, bitcoin, budgets, cashflow, categories, config, csv_import, db,
+               extensions, forecast, goals, maintenance, market, money, nav, networth,
+               performance, plaid, plaid_sync, portfolio, prefs, quotes, recovery, recurring,
+               reports, retirement, rules, search, security, settings_store, txledger, txns,
+               uistate, updates)
 
 # ---------------------------------------------------------------- logging
 logger = logging.getLogger("banana")
@@ -99,7 +100,22 @@ def _money_span(cents, **kwargs):
 templates.env.filters["money"] = _money_span
 templates.env.filters["money_plain"] = money.format_money  # for attributes/titles
 templates.env.filters["money_input"] = money.money_input   # editable fields, integer cents
+# A compact money cell ($1.2k) that still wears the privacy hook — axis labels do not,
+# and a blurred chart beside a legible figure is the one leak privacy mode cannot have.
+templates.env.filters["money_compact"] = lambda cents: Markup(
+    f'<span class="mny">{escape(money.axis_label(int(cents or 0)))}</span>')
 templates.env.filters["pct"] = money.format_percent
+
+
+def _urlencode_qs(values) -> Markup:
+    """`&a=1&b=2` for the filter keys a page carries through its own links."""
+    if not values:
+        return Markup("")
+    clean = {key: value for key, value in dict(values).items() if value}
+    return Markup(("&" + escape(urlencode(clean))) if clean else "")
+
+
+templates.env.filters["urlencode_qs"] = _urlencode_qs
 
 
 def evaluate_alerts(household_id: int):
@@ -1292,6 +1308,10 @@ def transactions_page(request: Request, page: int = 0, added: int = 0):
         views=txledger.list_views(hid),
         members=txledger.member_rows(hid),
         duplicates=txledger.possible_duplicates(hid),
+        # The banner is dismissible until the duplicate list changes size: one row per
+        # user in `ui_state`, so it stays dismissed on every device and never hides a
+        # *new* problem.
+        dupes_dismissed=_as_int(uistate.get(user["id"], "tx.dupes_dismissed", "")),
         open_txn=open_txn,
         open_id=int(open_id) if open_id.isdigit() else None,
         prev_id=prev_id,
@@ -1309,6 +1329,26 @@ def transactions_page(request: Request, page: int = 0, added: int = 0):
         summary_open=request.query_params.get("summary") != "0",
         default_account=accounts[0]["id"] if accounts else None,
     )
+
+
+@app.post("/transactions/dupes/dismiss")
+def transactions_dupes_dismiss(request: Request, csrf: str = Form(""), count: str = Form(""),
+                               next: str = Form("/transactions")):
+    """Hide the duplicate-merchant banner until the list changes size.
+
+    A database row per user, not a browser flag: the same person on the phone should not
+    read the banner twice. Storing the *count* means a new duplicate brings it back.
+    """
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/transactions?error=csrf")
+    if str(count).isdigit():
+        uistate.set(user["id"], "tx.dupes_dismissed", int(count))
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "dismissed": count})
+    return redirect(safe_next(next, "/transactions"))
 
 
 @app.post("/transactions")
@@ -2558,6 +2598,14 @@ def settings_page(request: Request, linked: int = 0, error: str = "", tab: str =
     )
 
 
+def _as_int(value, default=None):
+    """An int from a form/DB string, or `default`. Never raises on a stray value."""
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+
+
 def _wants_json(request: Request) -> bool:
     """Settings forms post with fetch: reply with a status instead of a redirect."""
     return request.headers.get("x-requested-with") == "fetch"
@@ -3789,27 +3837,205 @@ def _mapping_from(form) -> dict:
 
 
 # ---------------------------------------------------------------- budgets
+BUDGET_VIEWS = ("month", "year", "decade")
+
+
+def _budget_view(value: str | None) -> str:
+    return value if value in BUDGET_VIEWS else "month"
+
+
+def _budget_context(request, user, month: str = "", view: str = "", year: str = "") -> dict:
+    """Everything the Budget page needs, in one place (the page and its JSON replies)."""
+    hid = user["household_id"]
+    today = db.local_now().date()
+    key = budgets.month_key(month)
+    chosen = _budget_view(view)
+    g = budgets.grid(hid, key, today=today)
+    collapsed = uistate.collapsed(user["id"])
+    hide_zero = uistate.hide_zero(user["id"])
+    g["groups"] = budgets.group_rows(g["rows"], collapsed=collapsed, hide_zero=hide_zero)
+    income = budgets.income_section(hid, key, g)
+    panel = budgets.panel_data(hid, g, income)
+    anchor_year = budgets.parse_month(key)[0]
+    year_value = budgets.parse_month(key)[0]
+    if str(year or "").strip()[:4].isdigit():
+        year_value = max(2000, min(2100, int(str(year)[:4])))
+    return {
+        "g": g,
+        "safe": panel["safe"],
+        "panel": panel,
+        "income": income,
+        "view": chosen,
+        "views": [{"key": k, "label": k.title(), "active": k == chosen}
+                  for k in BUDGET_VIEWS],
+        "year_grid": (budgets.year_grid(hid, year_value, today=today)
+                      if chosen == "year" else None),
+        "decade_grid": (budgets.decade_grid(hid, (year_value // 10) * 10, today=today)
+                        if chosen == "decade" else None),
+        "budget_year": year_value,
+        "anchor_year": anchor_year,
+        "collapsed": collapsed,
+        "hide_zero": hide_zero,
+        "unbudgeted": budgets.unbudgeted_rows(g),
+        "copied": request.query_params.get("copied"),
+        "auto": request.query_params.get("auto"),
+        "error": request.query_params.get("error"),
+        "undo_id": request.query_params.get("undo"),
+        "copy_previous": budgets.copy_previous_enabled(hid),
+        "hidden_cats": categories.hidden_from_budget(hid),
+        "today": today.isoformat(),
+    }
+
+
 @app.get("/budget", response_class=HTMLResponse)
-def budget_page(request: Request, month: str = ""):
+def budget_page(request: Request, month: str = "", view: str = "", year: str = ""):
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
     hid = user["household_id"]
     categories.ensure_taxonomy(hid)
-    target = budgets.month_key(month)
     # A GET never writes: seeding last month's plan is an explicit action
     # (POST /budget/copy) so a stale or hand-typed link cannot create rows.
-    g = budgets.grid(hid, target)
-    safe = budgets.safe_to_spend(hid, g["month"], plan_grid=g)
-    return render(
-        request, "budget.html", g=g,
-        safe=safe,
-        copied=request.query_params.get("copied"),
-        auto=request.query_params.get("auto"),
-        error=request.query_params.get("error"),
-        copy_previous=budgets.copy_previous_enabled(hid),
-        hidden_cats=categories.hidden_from_budget(hid),
-    )
+    ctx = _budget_context(request, user, month, view, year)
+    return render(request, "budget.html", **ctx)
+
+
+def _budget_json(user, ctx: dict, **extra) -> JSONResponse:
+    """The readouts the inline editor rewrites, without a reload."""
+    g, panel = ctx["g"], ctx["panel"]
+    payload = {
+        "ok": True,
+        "month": g["month"],
+        "budgeted_cents": g["budgeted_cents"],
+        "spent_cents": g["all_spent_cents"],
+        "expected_income_cents": g["expected_income_cents"],
+        "left_to_budget_cents": g["left_to_budget_cents"],
+        "carry_cents": g["carry_cents"],
+        "budgeted": money.format_money(g["budgeted_cents"]),
+        "spent": money.format_money(g["all_spent_cents"]),
+        "expected_income": money.format_money(g["expected_income_cents"]),
+        "left_to_budget": (money.format_money(g["left_to_budget_cents"])
+                           if g["left_to_budget_cents"] is not None else "—"),
+        "panel": {k: panel[k] for k in ("income", "expense", "left_to_budget_cents")},
+        "unbudgeted_count": len(budgets.unbudgeted_rows(g)),
+    }
+    payload.update(extra)
+    return JSONResponse(payload)
+
+
+@app.post("/budget/set")
+async def budget_set(request: Request):
+    """The inline planned cell: one category, one month, saved on blur or Enter.
+
+    `future=1` pushes the same plan into every future month (the "apply to all future
+    months" option in the editor). Either way the previous state is recorded in
+    `budget_applies`, so the undo toast restores it exactly.
+    """
+    form = await request.form()
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, str(form.get("csrf") or "")):
+        return JSONResponse({"ok": False, "error": "Session expired. Try again."}, status_code=400)
+    hid = user["household_id"]
+    month = budgets.month_key(str(form.get("month") or ""))
+    try:
+        category_id = int(str(form.get("category_id") or 0))
+    except ValueError:
+        category_id = 0
+    raw = str(form.get("cents") or "").strip()
+    cents = 0 if raw in ("", "0", "$0", "0.00") else money.parse_money(raw)
+    if cents is None or cents < 0:
+        return JSONResponse({"ok": False, "error": "That amount is not a number."}, status_code=400)
+    future = str(form.get("future") or "") in {"1", "on", "true"}
+    try:
+        result = budgets.apply_plan(hid, month, category_id, cents, future=future)
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    audit("budget.plan_set", request, user, month=month, category=category_id,
+          cents=cents, future=future)
+    ctx = _budget_context(request, user, month)
+    row = next((r for r in ctx["g"]["rows"] if r["id"] == category_id), None)
+    return _budget_json(user, ctx, apply_id=result["apply_id"], months=result["months"],
+                        category_id=category_id, future=future,
+                        row=({"budget_cents": row["budget_cents"],
+                              "remaining_cents": row["remaining_cents"],
+                              "pct": row["pct"]} if row else None))
+
+
+@app.post("/budget/undo/{apply_id}")
+def budget_undo(request: Request, apply_id: int, csrf: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": "Session expired."}, status_code=400)
+        return redirect("/budget?error=csrf")
+    restored = budgets.undo_apply(user["household_id"], apply_id)
+    audit("budget.plan_undone", request, user, apply=apply_id, months=restored)
+    if _wants_json(request):
+        ctx = _budget_context(request, user, request.query_params.get("month", ""))
+        return _budget_json(user, ctx, restored=restored)
+    return redirect(f"/budget?month={budgets.month_key(request.query_params.get('month', ''))}")
+
+
+@app.post("/budget/rollover")
+def budget_rollover(request: Request, csrf: str = Form(""), month: str = Form(""),
+                    category_id: int = Form(0), enabled: str = Form("")):
+    """Rollover, per category. The envelope's own flag — no second definition."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/budget?error=csrf")
+    target = budgets.month_key(month)
+    budgets.set_rollover(user["household_id"], target, category_id, bool(enabled))
+    audit("budget.rollover", request, user, month=target, category=category_id,
+          enabled=bool(enabled))
+    if _wants_json(request):
+        ctx = _budget_context(request, user, target)
+        return _budget_json(user, ctx, category_id=category_id, rollover=bool(enabled))
+    return redirect(f"/budget?month={target}")
+
+
+@app.post("/budget/collapse")
+async def budget_collapse(request: Request):
+    """Remember a collapsed group per user — in the database, never localStorage."""
+    form = await request.form()
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, str(form.get("csrf") or "")):
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": "Session expired."}, status_code=400)
+        return redirect("/budget?error=csrf")
+    group = str(form.get("group") or "").strip()[:60]
+    collapsed = str(form.get("collapsed") or "") in {"1", "on", "true"}
+    if group:
+        uistate.set_collapsed(user["id"], group, collapsed)
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "group": group, "collapsed": collapsed})
+    month = budgets.month_key(str(form.get("month") or request.query_params.get("month") or ""))
+    return redirect(f"/budget?month={month}")
+
+
+@app.post("/budget/settings")
+async def budget_settings(request: Request):
+    """The Settings popover: what the table shows. Saved per user, in the database."""
+    form = await request.form()
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, str(form.get("csrf") or "")):
+        return redirect("/budget?error=csrf")
+    month = budgets.month_key(str(form.get("month") or ""))
+    view = _budget_view(str(form.get("view") or ""))
+    uistate.set_hide_zero(user["id"], str(form.get("hide_zero") or "") in {"1", "on", "true"})
+    audit("budget.settings", request, user, month=month)
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "hide_zero": uistate.hide_zero(user["id"])})
+    return redirect(f"/budget?month={month}&view={view}")
 
 
 @app.post("/budget/hide")
@@ -3925,6 +4151,46 @@ async def budget_save(request: Request):
             "left_to_budget_cents": g["left_to_budget_cents"],
         })
     return redirect(f"/budget?month={month}")
+
+
+@app.get("/budget/export.csv")
+def budget_export(request: Request, month: str = "", view: str = ""):
+    """The budget as a file: every row's plan, actual and remaining, plus the totals."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    hid = user["household_id"]
+    g = budgets.grid(hid, budgets.month_key(month))
+    income = budgets.income_section(hid, g["month"], g)
+
+    def _safe(value) -> str:
+        text = "" if value is None else str(value)
+        return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["Month", g["month"]])
+    writer.writerow(["Category", "Group", "Planned", "Actual", "Remaining", "Rollover"])
+    writer.writerow(["Expected income", "Income", money.cents_to_decimal(income["planned_cents"]),
+                     money.cents_to_decimal(income["actual_cents"]),
+                     money.cents_to_decimal(income["remaining_cents"]), ""])
+    for row in g["rows"]:
+        writer.writerow([_safe(row["name"]), _safe(row["group"]),
+                         money.cents_to_decimal(row["budget_cents"]),
+                         money.cents_to_decimal(row["spent_cents"]),
+                         money.cents_to_decimal(row["remaining_cents"]),
+                         "yes" if row["rollover"] else ""])
+    writer.writerow([])
+    writer.writerow(["Total planned", money.cents_to_decimal(g["budgeted_cents"])])
+    writer.writerow(["Total actual", money.cents_to_decimal(g["all_spent_cents"])])
+    if g["left_to_budget_cents"] is not None:
+        writer.writerow(["Left to budget", money.cents_to_decimal(g["left_to_budget_cents"])])
+    audit("budget.exported", request, user, month=g["month"], rows=len(g["rows"]))
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="banana-stand-budget-{g["month"]}.csv"'},
+    )
 
 
 @app.post("/budget/copy")
@@ -4532,16 +4798,140 @@ async def retirement_save(request: Request):
 
 @app.get("/reports", response_class=HTMLResponse)
 def reports_page(request: Request, month: str = "", viz: str = "", group: str = "",
-                 flow: str = ""):
+                 flow: str = "", tab: str = "", range: str = "", from_: str = "",
+                 to: str = "", compare: str = "", sankey: str = ""):
+    """The report workspace: cash flow (Sankey), spending and income.
+
+    Every pre-P3 query string still lands on the same screen: `?month=` opens that month,
+    `?group=`/`?viz=` still choose the dimension and the view, and `?flow=income` still
+    selects the income side. `?from=cash-flow` (the P1 placeholder's URL) redirects to the
+    real Cash Flow page rather than rendering a second cash-flow view.
+    """
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if str(request.query_params.get("from") or "") == "cash-flow":
+        keep = {k: v for k, v in request.query_params.items()
+                if k in {"granularity", "year", "period", "account_id", "owner", "tags"}}
+        return redirect("/cash-flow" + (("?" + urlencode(keep)) if keep else ""), status=302)
+    hid = user["household_id"]
+    params = {key: str(value) for key, value in request.query_params.items()}
+    if "from" in params and "from_" not in params:
+        # FastAPI's `from_` alias: the raw query is what the resolver reads.
+        params["from"] = str(request.query_params.get("from") or "")
+    view = reports.view_rows(hid, params)
+    view["query"] = request.url.query
+    view["filter_options"] = cashflow.filter_options(hid)
+    view["dimensions"] = [{"key": k, "label": v, "active": k == view["dimension"]}
+                          for k, v in cashflow.DIMENSIONS]
+    return render(request, "reports.html", r=view, **view)
+
+
+@app.get("/reports/chart.svg")
+def reports_chart_svg(request: Request, month: str = "", range: str = "", from_: str = "",
+                      to: str = "", group: str = "", sankey: str = ""):
+    """The Sankey as a downloadable file — server-rendered, no client rasterising."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    params = dict(request.query_params)
+    data = reports.view_rows(user["household_id"], params)
+    svg = reports.sankey_svg(data["sankey"], title=f"Cash flow · {data['range']['label']}")
+    return Response(
+        content=svg.encode("utf-8"),
+        media_type="image/svg+xml",
+        headers={"Content-Disposition": 'attachment; filename="banana-stand-cash-flow.svg"',
+                 "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@app.get("/reports/view.csv")
+def reports_view_csv(request: Request):
+    """The current view as CSV: the rows on screen, then the report's own totals."""
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
     hid = user["household_id"]
-    summary = reports.month_summary(hid, month or budgets.month_key(), group=group, viz=viz, mode=flow)
-    trend = reports.trend(hid, 12)
-    scale = reports.trend_scale(max([t["expense_cents"] for t in trend] + [1]))
-    return render(request, "reports.html", r=summary, trend=trend,
-                  max_bar=scale["top_cents"], trend_scale=scale["ticks"])
+    data = reports.view_rows(hid, dict(request.query_params))
+    dimension = data["dimension"]
+    side = data["side"]
+
+    def _safe(value) -> str:
+        text = "" if value is None else str(value)
+        return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow([data["dimension_label"], f"{side.title()} ({data['range']['label']})",
+                     "Share %", f"{data['range']['prev_label']}", "Change"])
+    for row in data["rows"]["rows"]:
+        writer.writerow([_safe(row["name"]), money.cents_to_decimal(row["cents"]),
+                         f"{row['share_pct']:.1f}",
+                         money.cents_to_decimal(row["before_cents"]),
+                         money.cents_to_decimal(row["compare"]["delta_cents"])])
+    writer.writerow([])
+    writer.writerow(["Total income", money.cents_to_decimal(data["totals"]["income_cents"])])
+    writer.writerow(["Total expenses", money.cents_to_decimal(data["totals"]["expense_cents"])])
+    writer.writerow(["Net income", money.cents_to_decimal(data["totals"]["net_cents"])])
+    rate = data["totals"]["savings_rate"]
+    writer.writerow(["Savings rate", "" if rate is None else f"{rate:.1f}%"])
+    audit("report.view_exported", request, user, tab=data["tab"], dimension=dimension,
+          start=data["range"]["start"], end=data["range"]["end"])
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition":
+                 f'attachment; filename="banana-stand-{data["tab"]}-{data["range"]["start"]}.csv"'},
+    )
+
+
+@app.post("/reports/save")
+def reports_save(request: Request, csrf: str = Form(""), name: str = Form(""),
+                 query: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/reports?error=csrf")
+    try:
+        report_id = reports.save_report(user["household_id"], name, query, user["id"])
+    except ValueError:
+        return redirect("/reports?error=name")
+    audit("report.saved", request, user, report=report_id)
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "id": report_id, "name": name.strip()[:60]})
+    return redirect(f"/reports?{query}&saved={report_id}" if query else f"/reports?saved={report_id}")
+
+
+@app.post("/reports/{report_id}/rename")
+def reports_rename(request: Request, report_id: int, csrf: str = Form(""),
+                   name: str = Form(""), query: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/reports?error=csrf")
+    try:
+        reports.rename_report(user["household_id"], report_id, name)
+    except ValueError:
+        return redirect("/reports?error=name")
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "id": report_id, "name": name.strip()[:60]})
+    return redirect(f"/reports?{query}" if query else "/reports")
+
+
+@app.post("/reports/{report_id}/delete")
+def reports_delete(request: Request, report_id: int, csrf: str = Form(""), query: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/reports?error=csrf")
+    reports.delete_report(user["household_id"], report_id)
+    audit("report.deleted", request, user, report=report_id)
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "id": report_id})
+    return redirect(f"/reports?{query}" if query else "/reports")
 
 
 @app.get("/reports/export.csv")
@@ -4801,10 +5191,48 @@ def legacy_forecasting():
     return redirect("/retirement", status=302)
 
 
-@app.get("/cash-flow")
-def cash_flow_landing():
-    """Cash Flow's own page is P3; until then Reports hosts the same view."""
-    return redirect("/reports?from=cash-flow", status=302)
+@app.get("/cash-flow", response_class=HTMLResponse)
+def cash_flow_page(request: Request, granularity: str = "", year: str = "", period: str = "",
+                   dimension: str = "", side: str = "", share: str = ""):
+    """Cash Flow: the bar chart, the selected period's tiles and its two breakdowns.
+
+    `/cash-flow?...` accepts the filters the ledger understands (`account_id`, `owner`,
+    `tags`) plus its own view state, so a cash-flow view is a shareable URL.
+    """
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    hid = user["household_id"]
+    categories.ensure_taxonomy(hid)
+    filters = cashflow.filters_from(request.query_params)
+    data = cashflow.series(hid, granularity, year or None, period, filters)
+    dims = [{"key": k, "label": v, "active": k == cashflow.normalize_dimension(dimension)}
+            for k, v in cashflow.DIMENSIONS]
+    chosen_dim = cashflow.normalize_dimension(dimension)
+    breakdowns = cashflow.breakdown_pair(hid, data["start"], data["end"], chosen_dim, filters)
+    share_on = str(share or "") in {"1", "on", "true"}
+    for side_key in ("income", "expense"):
+        block = breakdowns[side_key]
+        block["rows"] = [dict(r, display_cents=(r["share_pct"] if share_on else r["cents"]))
+                         for r in block["rows"]]
+    # The breakdown links carry the current view forward. Built here rather than in the
+    # template because a Jinja macro cannot see a variable set inside the block that
+    # calls it — the links came out empty and every tab reset the view.
+    base_qs = ("/cash-flow?" + urlencode({"granularity": data["granularity"],
+                                          "year": data["year"], "period": data["period"],
+                                          **filters}))
+    return render(
+        request, "cash_flow.html",
+        cf=data, granularities=[{"key": k, "label": v,
+                                 "active": k == data["granularity"]}
+                                for k, v in cashflow.GRANULARITIES],
+        dims=dims, dimension=chosen_dim, breakdowns=breakdowns, share=share_on,
+        base_qs=base_qs,
+        filters=filters, filter_labels=cashflow.filter_labels(hid, filters),
+        filters_active=bool(filters), filter_options=cashflow.filter_options(hid),
+        side=cashflow.normalize_side(side),
+        saved=request.query_params.get("saved"),
+    )
 
 
 @app.get("/budget/plan")

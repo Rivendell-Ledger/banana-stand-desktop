@@ -425,7 +425,8 @@ def test_every_page_reconciles_when_a_charge_crosses_the_boundary(client):
     assert money_after(client.get("/").text, "This month") == 2000
     report_page = client.get(f"/reports?month={M}").text
     totals = report_page.split('class="totals report-totals"', 1)[1][:1200]
-    assert money_after(totals, "Expenses") == 2000
+    # P3 gave the tiles Monarch's labels ("Total expenses"); the numbers are unchanged.
+    assert money_after(totals, "Total expenses") == 2000
     assert money_after(client.get(f"/budget?month={M}").text, "data-budget-spent") == 2000
     ledger = client.get(f"/transactions?from={start}&to={end}").text
     assert money_after(ledger, "stat-out") == 2000

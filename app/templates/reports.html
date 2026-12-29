@@ -1,256 +1,495 @@
 {% extends "base.html" %}
 {% block title %}Reports · {{ app_name }}{% endblock %}
 
-{% macro metrics(row, up_is_good=False) -%}
-<span class="report-spent">{{ row.spent_cents|money }}</span>
-<span class="report-share">{{ '%.0f%%'|format(row.share_pct) }}</span>
-<span class="report-delta {{ 'pos' if (row.delta_cents > 0) == up_is_good else ('neg' if row.delta_cents < 0 else 'muted') }}">
-  {% if row.prev_cents %}
-    {{ row.delta_cents|money(signed=True) }}
-    {% if row.delta_pct is not none %}<span class="muted">{{ '%+.0f'|format(row.delta_pct) }}%</span>{% endif %}
-  {% else %}<span class="muted">new</span>{% endif %}
+{% macro delta_pill(cmp, label='vs previous') -%}
+{% if cmp and cmp.before_cents %}
+<span class="delta {{ cmp.tone }}" title="{{ label }}: {{ cmp.before_cents|money_plain }}">
+  {{ cmp.delta_cents|money(signed=True) }}{% if cmp.delta_pct is not none %}
+  <span class="muted">{{ '%+.0f'|format(cmp.delta_pct) }}%</span>{% endif %}
 </span>
+{% elif cmp %}<span class="delta flat">new</span>{% endif %}
+{%- endmacro %}
+
+{% macro legend_rows(rows, pie, side, compare, plural) -%}
+<ul class="report-list">
+  {% for row in pie %}
+  {% if row.other %}
+  <li class="report-row report-other">
+    <details id="other-details">
+      <summary class="report-line has-fill">
+        <span class="report-fill report-row-fill seg-{{ row.cls }}" data-pct="{{ '%.1f'|format(row.share_pct) }}" aria-hidden="true"></span>
+        <span class="report-name"><span class="dot seg-{{ row.cls }}"></span>
+          Other <span class="muted">{{ rows["rows"]|length - pie|length + 1 }}</span>
+          <span class="other-caret" aria-hidden="true">▸</span></span>
+        <span class="report-spent">{{ row.spent_cents|money }}</span>
+        <span class="report-share">{{ '%.1f%%'|format(row.share_pct) }}</span>
+        {% if compare %}<span class="report-delta">{{ delta_pill(row.compare) }}</span>{% endif %}
+      </summary>
+      <div class="other-body">
+        <ul class="other-list">
+          {% for o in rows["rows"][pie|length - 1:] %}
+          <li class="other-item">
+            <span class="report-name">{{ o.name }}</span>
+            <span class="report-spent">{{ o.cents|money }}</span>
+            <span class="report-share">{{ '%.1f%%'|format(o.share_pct) }}</span>
+            {% if o.href %}<a class="row-hit" href="{{ o.href }}" aria-label="{{ o.name }} — open these transactions"></a>{% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+    </details>
+  </li>
+  {% else %}
+  <li class="report-row has-fill">
+    <span class="report-fill report-row-fill seg-{{ row.cls }}" data-pct="{{ '%.1f'|format(row.share_pct) }}" aria-hidden="true"></span>
+    <span class="report-name"><span class="dot seg-{{ row.cls }}"></span>{{ row.name }}</span>
+    <span class="report-spent">{{ row.spent_cents|money }}</span>
+    <span class="report-share">{{ '%.1f%%'|format(row.share_pct) }}</span>
+    {% if compare %}<span class="report-delta">{{ delta_pill(row.compare) }}</span>{% endif %}
+    {% if row.href %}<a class="row-hit" href="{{ row.href }}" aria-label="{{ row.name }} — {{ row.spent_cents|money_plain }}; open these transactions"></a>{% endif %}
+  </li>
+  {% endif %}
+  {% endfor %}
+</ul>
 {%- endmacro %}
 
 {% block content %}
-<div class="page-head">
+{% set q = r.query %}
+
+<div class="page-head rpt-head">
   <div>
     <h1>Reports</h1>
-    <p class="sub">{{ r.label }} · {{ r.txn_count }} transaction{{ '' if r.txn_count == 1 else 's' }}</p>
+    <p class="sub">{{ r.range.label }} · {{ r.totals.count }} transaction{{ '' if r.totals.count == 1 else 's' }}</p>
   </div>
   <div class="head-actions">
-    <a class="btn btn-ghost" data-report-nav href="/reports?month={{ r.prev }}&group={{ r.dimension }}&viz={{ r.viz }}&flow={{ r.mode }}">← {{ r.prev }}</a>
-    <a class="btn btn-ghost" data-report-nav href="/reports?month={{ r.next }}&group={{ r.dimension }}&viz={{ r.viz }}&flow={{ r.mode }}">{{ r.next }} →</a>
-    <a class="btn btn-primary" href="/reports/export.csv?month={{ r.month }}">Export CSV</a>
+    <div class="rpt-range">
+      <button class="btn btn-ghost btn-sm" type="button" data-pop-toggle="rpt-range-pop"
+              aria-expanded="false" aria-controls="rpt-range-pop">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+          <rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>
+        </svg>
+        {{ r.range.label }}
+      </button>
+      <div class="pop" id="rpt-range-pop" hidden>
+        <p class="pop-title">Date range</p>
+        <ul class="pop-list">
+          {% for p in r.range.presets %}
+          <li><a class="{{ 'is-on' if p.active }}"
+                 href="/reports?tab={{ r.tab }}&group={{ r.dimension }}&viz={{ r.view }}&range={{ p.key }}{{ r.filters|urlencode_qs }}">{{ p.label }}</a></li>
+          {% endfor %}
+        </ul>
+        <form class="pop-form" method="get" action="/reports">
+          <input type="hidden" name="tab" value="{{ r.tab }}">
+          <input type="hidden" name="group" value="{{ r.dimension }}">
+          <input type="hidden" name="viz" value="{{ r.view }}">
+          <input type="hidden" name="range" value="custom">
+          <p class="pop-title">Custom range</p>
+          <label class="pop-field"><span>From</span>
+            <input class="input" type="date" name="from" value="{{ r.range.start }}"></label>
+          <label class="pop-field"><span>To</span>
+            <input class="input" type="date" name="to" value="{{ r.range.end }}"></label>
+          <button class="btn btn-primary btn-sm pop-wide" type="submit">Apply range</button>
+        </form>
+      </div>
+    </div>
+
+    {% with filter_action='/reports', filter_title='Report filters',
+            filter_clear='/reports?tab=' ~ r.tab ~ '&range=' ~ r.range.key ~ '&from=' ~ r.range.start ~ '&to=' ~ r.range.end,
+            keep={'tab': r.tab, 'group': r.dimension, 'viz': r.view, 'range': r.range.key,
+                  'from': r.range.start, 'to': r.range.end,
+                  'compare': '1' if r.compare else '', 'sankey': r.depth} %}
+      {% include "_cf_filters.html" %}
+    {% endwith %}
+
+    <div class="rpt-saved">
+      <button class="btn btn-ghost btn-sm" type="button" data-pop-toggle="rpt-saved-pop"
+              aria-expanded="false" aria-controls="rpt-saved-pop">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6 3.5h12a1 1 0 0 1 1 1V21l-7-4-7 4V4.5a1 1 0 0 1 1-1z"/>
+        </svg>
+        Reports{% if r.saved %}<span class="count">{{ r.saved|length }}</span>{% endif %}
+      </button>
+      <div class="pop rpt-saved-pop" id="rpt-saved-pop" hidden>
+        <p class="pop-title">Saved reports</p>
+        {% if r.saved %}
+        <ul class="rpt-saved-list">
+          {% for s in r.saved %}
+          <li>
+            <a class="rpt-saved-name" href="/reports?{{ s.query }}">{{ s.name }}</a>
+            <details class="rpt-saved-menu">
+              <summary class="icon-btn" aria-label="Rename or delete {{ s.name }}">⋯</summary>
+              <div class="rpt-saved-menu-body">
+                <form method="post" action="/reports/{{ s.id }}/rename" class="pop-form">
+                  <input type="hidden" name="csrf" value="{{ csrf }}">
+                  <input type="hidden" name="query" value="{{ q }}">
+                  <label class="pop-field"><span>Name</span>
+                    <input class="input" type="text" name="name" value="{{ s.name }}" maxlength="60"></label>
+                  <button class="btn btn-ghost btn-sm" type="submit">Rename</button>
+                </form>
+                <form method="post" action="/reports/{{ s.id }}/delete" class="pop-form">
+                  <input type="hidden" name="csrf" value="{{ csrf }}">
+                  <input type="hidden" name="query" value="{{ q }}">
+                  <button class="btn btn-ghost btn-sm" type="submit">Delete</button>
+                </form>
+              </div>
+            </details>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="pop-body">No saved reports yet. Set a tab, range, view and filters, then save it.</p>
+        {% endif %}
+        <form method="post" action="/reports/save" class="pop-form">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="query" value="{{ q }}">
+          <label class="pop-field"><span>Save this view as</span>
+            <input class="input" type="text" name="name" maxlength="60" placeholder="e.g. Dining, last 90 days"></label>
+          <button class="btn btn-primary btn-sm pop-wide" type="submit">Save report</button>
+        </form>
+      </div>
+    </div>
+
+    <a class="btn btn-primary btn-sm" href="/reports/view.csv?{{ q }}">Export CSV</a>
   </div>
 </div>
 
-{% if request.query_params.get('from') == 'cash-flow' %}
-<div class="alert alert-info" role="status">
-  <strong>Cash Flow is being rebuilt.</strong> Its own page arrives with the reports work; until then
-  this is the Stand's cash-flow view — income and expenses month by month, with the net line and the
-  breakdown. Nothing is missing, it is just wearing the Reports frame.
-</div>
+{% if r.saved and request.query_params.get('saved') %}
+<div class="alert alert-ok" role="status">Saved. It is in the Reports menu.</div>
+{% endif %}
+{% if request.query_params.get('error') == 'name' %}
+<div class="alert alert-error" role="alert">A saved report needs a name.</div>
 {% endif %}
 
-<section class="totals report-totals">
+<nav class="rpt-tabs" aria-label="Report">
+  {% for t in r.tabs %}
+  <a class="rpt-tab{{ ' is-active' if t.active }}" href="/reports?tab={{ t.key }}&group={{ r.dimension }}&viz={{ r.view }}&range={{ r.range.key }}&from={{ r.range.start }}&to={{ r.range.end }}{{ ('&compare=1' if r.compare else '') }}{{ r.filters|urlencode_qs }}"
+     {% if t.active %}aria-current="page"{% endif %}>{{ t.label }}</a>
+  {% endfor %}
+</nav>
+
+<section class="totals report-totals" aria-label="Period totals">
   <div class="total">
-    <p class="label">Income</p>
-    <p class="total-figure pos">{{ r.income_cents|money }}</p>
+    <p class="label">Total income</p>
+    <p class="total-figure pos">{{ r.totals.income_cents|money }}</p>
+    {{ delta_pill(r.tiles.income.compare, 'vs ' ~ r.range.prev_label) }}
   </div>
   <div class="total">
-    <p class="label">Expenses</p>
-    <p class="total-figure">{{ r.expense_cents|money }}</p>
+    <p class="label">Total expenses</p>
+    <p class="total-figure">{{ r.totals.expense_cents|money }}</p>
+    {{ delta_pill(r.tiles.expense.compare, 'vs ' ~ r.range.prev_label) }}
   </div>
   <div class="total">
-    <p class="label">Net</p>
-    <p class="total-figure {{ 'pos' if r.net_cents >= 0 else 'neg' }}">{{ r.net_cents|money(signed=True) }}</p>
+    <p class="label">Net income</p>
+    <p class="total-figure {{ 'pos' if r.totals.net_cents >= 0 else 'neg' }}">{{ r.totals.net_cents|money(signed=True) }}</p>
+    {{ delta_pill(r.tiles.net.compare, 'vs ' ~ r.range.prev_label) }}
   </div>
   <div class="total">
     <p class="label">Savings rate</p>
     <p class="total-figure">
-      {% if r.income_cents %}{{ '%.0f%%'|format(r.net_cents / r.income_cents * 100) }}{% else %}—{% endif %}
+      {% if r.totals.savings_rate is not none %}{{ '%.0f%%'|format(r.totals.savings_rate) }}{% else %}—{% endif %}
     </p>
+    {% if r.tiles.rate.before is not none and r.tiles.rate.now is not none %}
+    <span class="delta flat">{{ '%+.0f'|format(r.tiles.rate.now - r.tiles.rate.before) }} pts</span>
+    {% endif %}
   </div>
 </section>
 
-<div id="reports-live" class="report-live">
-<section class="card">
-  <h2 class="card-title">This month</h2>
-  <div class="report-facts">
-    <div class="report-fact">
-      <p class="label">Largest transaction</p>
-      {% if r.largest %}
-      <p class="fact-value">{{ r.largest.amount_cents|money }}</p>
-      <p class="fact-note">{{ r.largest.name }} · {{ r.largest.on_label }}</p>
-      {% else %}
-      <p class="fact-value">—</p>
-      <p class="fact-note">No spending yet</p>
+{% if r.tab == 'cashflow' %}
+<section class="card rpt-chart-card">
+  <div class="rpt-chart-head">
+    <div>
+      <h2 class="card-title">Cash flow</h2>
+      <p class="sub">Where the money came from and where it went, {{ r.range.label|lower }}.</p>
+    </div>
+    <div class="rpt-chart-controls">
+      <div class="seg" role="tablist" aria-label="Sankey depth">
+        <a class="seg-item{{ ' is-active' if r.depth == 'category' }}" role="tab"
+           aria-selected="{{ 'true' if r.depth == 'category' }}"
+           href="/reports?tab=cashflow&sankey=category&group={{ r.dimension }}&range={{ r.range.key }}&from={{ r.range.start }}&to={{ r.range.end }}{{ ('&compare=1' if r.compare else '') }}{{ r.filters|urlencode_qs }}">Category &amp; group</a>
+        <a class="seg-item{{ ' is-active' if r.depth == 'group' }}" role="tab"
+           aria-selected="{{ 'true' if r.depth == 'group' }}"
+           href="/reports?tab=cashflow&sankey=group&group={{ r.dimension }}&range={{ r.range.key }}&from={{ r.range.start }}&to={{ r.range.end }}{{ ('&compare=1' if r.compare else '') }}{{ r.filters|urlencode_qs }}">Groups only</a>
+      </div>
+      <div class="rpt-downloads">
+        <a class="btn btn-ghost btn-sm" href="/reports/chart.svg?{{ q }}"
+           download="banana-stand-cash-flow.svg" data-svg-download>Download SVG</a>
+        <button class="btn btn-ghost btn-sm" type="button" data-png-download>Download PNG</button>
+      </div>
+    </div>
+  </div>
+
+  {% if r.sankey and r.sankey.links %}
+  <div class="chart-scroll sankey-scroll" data-png-target>
+    <svg class="sankey rpt-sankey" viewBox="0 0 {{ r.sankey.width }} {{ r.sankey.height }}"
+         preserveAspectRatio="xMinYMin meet" role="img"
+         aria-labelledby="sankey-title sankey-desc">
+      <title id="sankey-title">Cash flow, {{ r.range.label }}</title>
+      <desc id="sankey-desc">Income sources on the left, then the period's income, then
+        spending by category group{% if r.depth == 'category' %} and category{% endif %}.
+        Every block and ribbon names its own amount; the income and expense totals are
+        printed in the line under the chart.</desc>
+      {% for l in r.sankey.links %}
+      <path class="sk-link{% if l.tone %} tone-{{ l.tone }}{% else %} seg-{{ l.cls }}{% endif %}" d="{{ l.d }}"
+            {% if l.href %}data-href="{{ l.href }}" tabindex="0" role="link"{% endif %}>
+        <title>{{ l.title }}</title>
+      </path>
+      {% endfor %}
+      {% for n in r.sankey.nodes %}
+      <rect class="sk-node{% if n.tone %} tone-{{ n.tone }}{% else %} seg-{{ n.cls }}{% endif %}"
+            x="{{ n.x }}" y="{{ n.y }}" width="{{ n.w }}" height="{{ n.h }}" rx="2"
+            {% if n.href %}data-href="{{ n.href }}" tabindex="0" role="link"{% endif %}>
+        <title>{{ n.label }} · {{ n.value|money_plain }} · {{ n.share_pct }}%</title>
+      </rect>
+      {% if n.show_label %}
+      <text class="sk-label" x="{{ n.label_x }}" y="{{ '%.1f'|format(n.y + n.h / 2 + 3.5) }}"
+            text-anchor="{{ n.anchor }}">{{ n.label }}</text>
       {% endif %}
-    </div>
-    <div class="report-fact">
-      <p class="label">Average transaction</p>
-      <p class="fact-value">{% if r.flow_count %}{{ r.avg_cents|money }}{% else %}—{% endif %}</p>
-      <p class="fact-note">across {{ r.flow_count }} {{ 'spending' if r.mode == 'expense' else 'income' }} transaction{{ '' if r.flow_count == 1 else 's' }}</p>
-    </div>
-    <div class="report-fact">
-      <p class="label">Transactions</p>
-      <p class="fact-value">{{ r.txn_count }}</p>
-      <p class="fact-note">this month, both directions</p>
-    </div>
+      {% endfor %}
+    </svg>
   </div>
+  <p class="field-hint">Click a ribbon or a block to open the transactions behind it.
+    {% if r.sankey.deficit_cents %}<strong>From savings</strong> appears because spending ran
+    {{ r.sankey.deficit_cents|money }} past income.{% endif %}
+    Income {{ r.sankey.income_cents|money }} in, {{ r.sankey.expense_cents|money }} out.</p>
+  {% else %}
+  <div class="empty">
+    <span class="empty-ico" aria-hidden="true">⤵</span>
+    <p class="empty-title">Nothing to chart for {{ r.range.label|lower }}</p>
+    <p class="empty-body">No income or spending lands in this range. Try a wider range.</p>
+  </div>
+  {% endif %}
 </section>
 
-<section class="card">
-  <div class="report-card-head">
-    <h2 class="card-title">Breakdown</h2>
-    <form class="report-controls" method="get" action="/reports" data-report-controls>
-      <input type="hidden" name="month" value="{{ r.month }}">
-      <div class="flow-toggle" role="group" aria-label="Breakdown direction">
-        <label class="flow-opt">
-          <input type="radio" name="flow" value="expense" {{ 'checked' if r.mode == 'expense' }}>
-          <span>Expenses</span>
-        </label>
-        <label class="flow-opt">
-          <input type="radio" name="flow" value="income" {{ 'checked' if r.mode == 'income' }}>
-          <span>Income</span>
-        </label>
-      </div>
-      <div class="report-selects">
+{% else %}
+<section class="card rpt-view-card{{ ' is-cmp' if r.compare }}">
+  <div class="rpt-view-head">
+    <div class="seg" role="tablist" aria-label="View">
+      {% for v in r.views %}
+      <a class="seg-item{{ ' is-active' if v.active }}" role="tab"
+         aria-selected="{{ 'true' if v.active }}"
+         href="/reports?tab={{ r.tab }}&viz={{ v.key }}&group={{ r.dimension }}&range={{ r.range.key }}&from={{ r.range.start }}&to={{ r.range.end }}{{ ('&compare=1' if r.compare else '') }}{{ r.filters|urlencode_qs }}">{{ v.label }}</a>
+      {% endfor %}
+    </div>
+    <form class="rpt-view-form" method="get" action="/reports" data-rpt-form>
+      <input type="hidden" name="tab" value="{{ r.tab }}">
+      <input type="hidden" name="viz" value="{{ r.view }}">
+      <input type="hidden" name="range" value="{{ r.range.key }}">
+      <input type="hidden" name="from" value="{{ r.range.start }}">
+      <input type="hidden" name="to" value="{{ r.range.end }}">
+      {% if r.compare %}<input type="hidden" name="compare" value="1">{% endif %}
+      {% for key, value in r.filters.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
       <label class="report-control">
-        <span>Chart</span>
+        <span>Group by</span>
         <span class="select-wrap">
-          <select class="input" name="viz" aria-label="Chart type">
-            <option value="pie" {{ 'selected' if r.viz == 'pie' }}>Pie</option>
-            <option value="sankey" {{ 'selected' if r.viz == 'sankey' }}>Sankey</option>
-            <option value="treemap" {{ 'selected' if r.viz == 'treemap' }}>Tree map</option>
+          <select class="input" name="group" aria-label="Group by" data-rpt-select>
+            {% for d in dimensions %}<option value="{{ d.key }}" {{ 'selected' if d.active }}>{{ d.label }}</option>{% endfor %}
           </select>
           <svg class="select-caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg>
         </span>
       </label>
-      <label class="report-control">
-        <span>Display</span>
-        <span class="select-wrap">
-          <select class="input" name="group" aria-label="Break down by">
-            <option value="category" {{ 'selected' if r.dimension == 'category' }}>Category</option>
-            <option value="merchant" {{ 'selected' if r.dimension == 'merchant' }}>Merchant</option>
-            <option value="group" {{ 'selected' if r.dimension == 'group' }}>Group</option>
-          </select>
-          <svg class="select-caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg>
-        </span>
+      <label class="rpt-compare">
+        <input type="checkbox" name="compare" value="1" {{ 'checked' if r.compare }} data-rpt-compare>
+        <span>Compare to previous period</span>
       </label>
-      </div>
-      <noscript><button class="btn btn-ghost" type="submit">Apply</button></noscript>
+      <noscript><button class="btn btn-ghost btn-sm" type="submit">Apply</button></noscript>
     </form>
   </div>
 
-  {% if r.rows %}
-  <div class="breakdown viz-{{ r.viz }}">
+  <div class="rpt-downloads rpt-downloads-inline">
+    <a class="btn btn-ghost btn-sm" href="/reports/view.csv?{{ q }}">Download this view (CSV)</a>
+  </div>
+
+  {% if r.rows.rows %}
+  {% if r.view == 'donut' %}
+  <div class="breakdown viz-pie">
     <div class="breakdown-visual">
-      {% if r.viz == 'pie' %}
       <div class="donut-wrap">
-        <svg class="donut" viewBox="0 0 42 42" role="img" aria-label="Share of {{ r.flow_title|lower }} by {{ r.dim_singular|lower }}">
+        <svg class="donut" viewBox="0 0 42 42" role="img"
+             aria-label="Share of {{ r.tab }} by {{ r.dimension|lower }}">
           <circle class="donut-track" cx="21" cy="21" r="15.915"></circle>
           {% for s in r.pie %}
           <circle class="donut-seg seg-{{ s.cls }}{% if s.other %} is-other{% endif %}" cx="21" cy="21" r="15.915"
                   stroke-dasharray="{{ s.dash }} {{ s.rest }}" stroke-dashoffset="{{ s.offset }}"
-                  {% if s.other %}data-other-wedge="1"{% endif %}><title>{{ s.name }} · {{ s.spent_cents|money_plain }} · {{ '%.0f'|format(s.share_pct) }}%</title></circle>
+                  {% if s.other %}data-other-wedge="1"{% endif %}><title>{{ s.name }} · {{ s.spent_cents|money_plain }} · {{ '%.1f'|format(s.share_pct) }}%</title></circle>
           {% endfor %}
         </svg>
         <div class="donut-center">
-          <strong>{{ r.pie_total_cents|money }}</strong>
-          <span>{{ r.flow_noun }}</span>
+          <strong>{{ r.rows.total_cents|money }}</strong>
+          <span>{{ r.tab }}</span>
         </div>
       </div>
-      {% elif r.viz == 'sankey' and r.sankey %}
-      <div class="chart-scroll sankey-scroll">
-        <svg class="sankey" viewBox="0 0 {{ r.sankey.width }} {{ r.sankey.height }}"
-             preserveAspectRatio="xMinYMin meet"
-             role="img" aria-label="{{ r.flow_title }} flow by {{ r.dim_singular|lower }}">
-          {% for l in r.sankey.links %}
-          <path class="sk-link {% if l.tone %}tone-{{ l.tone }}{% else %}seg-{{ l.cls }}{% endif %}" d="{{ l.d }}"><title>{{ l.title }}</title></path>
-          {% endfor %}
-          {% for n in r.sankey.nodes %}
-          <rect class="sk-node {% if n.tone %}tone-{{ n.tone }}{% else %}seg-{{ n.cls }}{% endif %}"
-                x="{{ n.x }}" y="{{ n.y }}" width="{{ n.w }}" height="{{ n.h }}" rx="2"><title>{{ n.title }}</title></rect>
-          {% if n.h >= 14 %}
-          <text class="sk-label sk-label-{{ n.side }}"
-                x="{{ n.x - 6 if n.side == 'left' else n.x + n.w + 6 }}"
-                y="{{ '%.1f'|format(n.y + n.h / 2 + 3.5) }}">{{ n.label }}</text>
-          {% endif %}
-          {% endfor %}
-        </svg>
-      </div>
-      <p class="field-hint">Drag or swipe the chart sideways to follow the flow.</p>
-      {% else %}
-      <div class="treemap" role="img" aria-label="Spending by {{ r.dim_singular|lower }}">
-        {% for s in r.pie %}
-        <div class="tm-cell seg-{{ s.cls }}{% if s.share_pct < 3 %} tm-xs{% elif s.share_pct < 8 %} tm-sm{% endif %}"
-             data-x="{{ s.x }}" data-y="{{ s.y }}" data-w="{{ s.w }}" data-h="{{ s.h }}">
-          <span class="tm-name">{{ s.name }}</span>
-          <span class="tm-share">{{ '%.0f'|format(s.share_pct) }}%</span>
-        </div>
-        {% endfor %}
-      </div>
-      {% endif %}
     </div>
-
     <div class="breakdown-body">
       <div class="report-head" aria-hidden="true">
-        <span>{{ r.dim_singular }}</span><span>Spent</span><span>Share</span><span>vs last month</span>
+        <span>{{ r.dimension_label }}</span><span>Amount</span><span>Share</span>
+        {% if r.compare %}<span>vs previous</span>{% else %}<span></span>{% endif %}
       </div>
-      <ul class="report-list">
-        {% for row in r.pie %}
-        {% if row.other and r.other_rows %}
-        <li class="report-row report-other">
-          <details id="other-details">
-            <summary class="report-line has-fill">
-              <span class="report-fill report-row-fill seg-{{ row.cls }}" data-pct="{{ '%.1f'|format(row.share_pct) }}" aria-hidden="true"></span>
-              <span class="report-name">
-                <span class="dot seg-{{ row.cls }}"></span>
-                Other <span class="muted">{{ r.other_rows|length }}</span>
-                <span class="other-caret" aria-hidden="true">▸</span>
-              </span>
-              {{ metrics(row, r.mode == 'income') }}
-            </summary>
-            <div class="other-body">
-              <div class="other-head" aria-hidden="true">
-                <span>{{ r.dim_singular }}</span><span>Spent</span><span>Share</span>
-              </div>
-              <ul class="other-list">
-                {% for o in r.other_rows %}
-                <li class="other-item">
-                  <span class="report-name">{{ o.name }}</span>
-                  <span class="report-spent">{{ o.spent_cents|money }}</span>
-                  <span class="report-share">{{ '%.1f%%'|format(o.share_pct) }}</span>
-                  <a class="row-hit" href="{{ o.href }}" aria-label="{{ o.name }} — {{ o.spent_cents|money_plain }} this month; open these transactions"></a>
-                </li>
-                {% endfor %}
-              </ul>
-            </div>
-          </details>
-        </li>
-        {% else %}
-        <li class="report-row has-fill">
-          <span class="report-fill report-row-fill seg-{{ row.cls }}" data-pct="{{ '%.1f'|format(row.share_pct) }}" aria-hidden="true"></span>
-          <span class="report-name"><span class="dot seg-{{ row.cls }}"></span>{{ row.name }}</span>
-          {{ metrics(row, r.mode == 'income') }}
-          <a class="row-hit" href="{{ row.href }}" aria-label="{{ row.name }} — {{ row.spent_cents|money_plain }} this month; open these transactions"></a>
-        </li>
-        {% endif %}
-        {% endfor %}
-      </ul>
-      <p class="field-hint">Bars show each line's share of this month's {{ r.flow_title|lower }}. “vs last month” is the change from {{ r.prev }} — {{ 'red' if r.mode == 'expense' else 'green' }} means more.{% if r.other_rows %} Tap <strong>Other</strong> to see what it holds.{% endif %}</p>
+      {{ legend_rows(r.rows, r.pie, r.side, r.compare, r.dimension_plural) }}
     </div>
   </div>
+
+  {% elif r.view == 'bars' %}
+  <ul class="rpt-bars">
+    {% for row in r.rows.rows %}
+    <li class="rpt-bar-row">
+      <a class="rpt-bar-link" href="{{ row.href or '#' }}">
+        <span class="rpt-bar-name"><span aria-hidden="true">{{ row.emoji }}</span> {{ row.name }}</span>
+        <span class="rpt-bar-amt num">{{ row.cents|money }}</span>
+        <span class="rpt-bar-share num">{{ '%.1f%%'|format(row.share_pct) }}</span>
+        {% if r.compare %}
+        <span class="rpt-bar-cmp">{{ delta_pill(row.compare) }}</span>
+        {% endif %}
+        <span class="rpt-bar-track"><span class="rpt-bar-fill seg-{{ row.cls }}" data-pct="{{ row.share_pct }}"></span></span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+
+  {% elif r.view == 'line' and r.series %}
+  <div class="rpt-line-wrap">
+    <svg class="rpt-line" viewBox="0 0 {{ r.series.width }} {{ r.series.height }}"
+         preserveAspectRatio="xMinYMin meet" role="img"
+         aria-label="{{ r.tab }} over time by {{ r.dimension|lower }}">
+      <title>{{ r.tab }} over time</title>
+      {% for s in r.series.series %}
+      <polyline class="rpt-line-path seg-{{ s.cls }}" points="{{ s.points }}" fill="none"></polyline>
+      {% endfor %}
+      {% for l in r.series.labels %}
+      <text class="rpt-line-label" x="{{ l.x }}" y="{{ r.series.height - 6 }}">{{ l.text }}</text>
+      {% endfor %}
+    </svg>
+    <ul class="rpt-line-legend">
+      {% for s in r.series.series %}
+      <li><span class="dot seg-{{ s.cls }}"></span>{{ s.name }}
+        <span class="muted">{{ s.total_cents|money }}</span></li>
+      {% endfor %}
+    </ul>
+  </div>
+
+  {% elif r.view == 'treemap' %}
+  <div class="treemap" role="img" aria-label="{{ r.tab }} by {{ r.dimension|lower }}">
+    {% for s in r.pie %}
+    <div class="tm-cell seg-{{ s.cls }}{% if s.share_pct < 3 %} tm-xs{% elif s.share_pct < 8 %} tm-sm{% endif %}"
+         data-x="{{ s.x }}" data-y="{{ s.y }}" data-w="{{ s.w }}" data-h="{{ s.h }}">
+      <span class="tm-name">{{ s.name }}</span>
+      <span class="tm-share">{{ '%.0f'|format(s.share_pct) }}%</span>
+    </div>
+    {% endfor %}
+  </div>
+
   {% else %}
-  <p class="sub">No spending recorded for {{ r.label }}.</p>
+  <div class="rpt-table-wrap">
+    <table class="tbl rpt-table">
+      <caption class="sr-only">{{ r.tab }} by {{ r.dimension|lower }}</caption>
+      <thead>
+        <tr>
+          <th scope="col">{{ r.dimension_label }}</th>
+          <th scope="col" class="num">Amount</th>
+          <th scope="col" class="num">Share</th>
+          <th scope="col" class="num">{{ r.range.prev_label }}</th>
+          <th scope="col" class="num">Change</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in r.rows.rows %}
+        <tr>
+          <th scope="row">
+            <span aria-hidden="true">{{ row.emoji }}</span>
+            {% if row.href %}<a href="{{ row.href }}">{{ row.name }}</a>{% else %}{{ row.name }}{% endif %}
+            {% if row.group and row.group != '—' %}<span class="muted">{{ row.group }}</span>{% endif %}
+          </th>
+          <td class="num">{{ row.cents|money }}</td>
+          <td class="num">{{ '%.1f%%'|format(row.share_pct) }}</td>
+          <td class="num">{{ row.before_cents|money }}</td>
+          <td class="num">{{ delta_pill(row.compare) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr>
+          <th scope="row">Total {{ r.tab }}</th>
+          <td class="num">{{ r.rows.total_cents|money }}</td>
+          <td class="num">100.0%</td>
+          <td class="num">{{ r.rows.before_total_cents|money if r.rows.before_total_cents is not none else '—' }}</td>
+          <td class="num">{% if r.rows.compare_total %}{{ delta_pill(r.rows.compare_total) }}{% endif %}</td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+  {% endif %}
+
+  <p class="field-hint">
+    Bars and shares are each line's part of the {{ r.tab }} total, {{ r.rows.total_cents|money }}.
+    {% if r.overlapping %}A transaction can carry more than one tag, so tagged rows can add up
+    to more than the total.{% endif %}
+    {% if r.compare %}“vs previous” is {{ r.range.prev_label }}.{% endif %}
+  </p>
+  {% else %}
+  <div class="empty">
+    <span class="empty-ico" aria-hidden="true">∅</span>
+    <p class="empty-title">No {{ r.tab }} in {{ r.range.label|lower }}</p>
+    <p class="empty-body">Try another range, or clear the filters.</p>
+  </div>
   {% endif %}
 </section>
+{% endif %}
 
-</div>
+<section class="card rpt-facts">
+  <h2 class="card-title">Period facts</h2>
+  <div class="report-facts">
+    <div class="report-fact">
+      <p class="label">Largest transaction</p>
+      {% if r.facts.largest %}
+      <p class="fact-value">{{ r.facts.largest.amount_cents|money }}</p>
+      <p class="fact-note">{{ r.facts.largest.name }} · {{ r.facts.largest.on_label }}</p>
+      {% else %}
+      <p class="fact-value">—</p>
+      <p class="fact-note">Nothing in this range</p>
+      {% endif %}
+    </div>
+    <div class="report-fact">
+      <p class="label">Average transaction</p>
+      <p class="fact-value">{% if r.facts.count %}{{ r.facts.avg_cents|money }}{% else %}—{% endif %}</p>
+      <p class="fact-note">across {{ r.facts.count }} {{ 'income' if r.side == 'income' else 'spending' }}
+        transaction{{ '' if r.facts.count == 1 else 's' }}</p>
+    </div>
+    <div class="report-fact">
+      <p class="label">Transactions</p>
+      <p class="fact-value">{{ r.facts.txn_count }}</p>
+      <p class="fact-note">in this range, both directions</p>
+    </div>
+  </div>
+</section>
 
 <section class="card">
   <h2 class="card-title">Last 12 months</h2>
   <div class="trend-wrap">
     <div class="trend-yaxis" aria-hidden="true">
-      {% for g in trend_scale|reverse %}<span>{{ g.label }}</span>{% endfor %}
+      {% for g in r.trend_scale|reverse %}<span>{{ g.label }}</span>{% endfor %}
     </div>
     <div class="trend-main">
       <div class="trend">
-        {% for g in trend_scale %}<span class="trend-gridline" data-pct="{{ g.pct }}" aria-hidden="true"></span>{% endfor %}
-        {% for t in trend %}
-        <div class="trend-col" tabindex="0" title="{{ t.full_label }}: {{ t.expense_cents|money_plain }} out, {{ t.income_cents|money_plain }} in"
-             data-label="{{ t.full_label }}" data-value="{{ t.expense_cents|money_plain }} out · {{ t.income_cents|money_plain }} in">
-          <span class="trend-bar" data-pct="{{ '%.1f'|format(t.expense_cents / max_bar * 100) }}"></span>
+        {% for g in r.trend_scale %}<span class="trend-gridline" data-pct="{{ g.pct }}" aria-hidden="true"></span>{% endfor %}
+        {% for t in r.trend %}
+        <div class="trend-col" tabindex="0"
+             title="{{ t.full_label }}: {{ t.expense_cents|money_plain }} out, {{ t.income_cents|money_plain }} in"
+             data-label="{{ t.full_label }}"
+             data-value="{{ t.expense_cents|money_plain }} out · {{ t.income_cents|money_plain }} in">
+          <span class="trend-bar" data-pct="{{ '%.1f'|format(t.expense_cents / r.max_bar * 100) }}"></span>
         </div>
         {% endfor %}
       </div>
       <div class="trend-labels" aria-hidden="true">
-        {% for t in trend %}<span>{{ t.label }}</span>{% endfor %}
+        {% for t in r.trend %}<span>{{ t.label }}</span>{% endfor %}
       </div>
     </div>
   </div>
   <p class="field-hint">Bars are spending. Tap or hover a month for income and net.</p>
 </section>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/reports.js?v={{ asset_v }}" defer></script>
 {% endblock %}

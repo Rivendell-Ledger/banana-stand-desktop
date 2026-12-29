@@ -123,23 +123,31 @@ def test_desktop_shell_and_every_nav_item(browser, gui_household, shots):
 def test_sidebar_collapse_persists_across_a_reload(browser, gui_household, shots):
     page = browser.page
     sign_in(page, gui_household, 1440, 900)
+    # shell.js binds the toggle at the end; clicking before it runs is a test race, not a bug.
+    page.wait_for("window.bsShellReady === true")
+    if page.eval("document.body.classList.contains('is-nav-collapsed')"):
+        # Whatever an earlier run left in user_prefs, this test starts from expanded.
+        click(page, "[data-sidebar-toggle]")
+        page.wait_for("!document.body.classList.contains('is-nav-collapsed')")
+        page.goto(gui_household["url"] + "/")
+        page.wait_for("window.bsShellReady === true")
     assert not page.eval("document.body.classList.contains('is-nav-collapsed')")
-    # shell.js binds the toggle; clicking before it runs is a test race, not a bug.
-    page.wait_for("typeof window.bsToast === 'function'")
     click(page, "[data-sidebar-toggle]")
-    assert page.eval("document.body.classList.contains('is-nav-collapsed')")
+    # The class lands after the POST; waiting is the difference between a race and a bug.
+    assert page.wait_for("document.body.classList.contains('is-nav-collapsed')")
     time.sleep(0.2)
     shot(page, shots, "14-sidebar-collapsed-1440-dark")
     page.goto(gui_household["url"] + "/")
-    assert page.eval("document.body.classList.contains('is-nav-collapsed')")
+    assert page.wait_for("document.body.classList.contains('is-nav-collapsed')")
     row = db_row(gui_household["db"], "SELECT sidebar_collapsed FROM user_prefs WHERE user_id = ?",
                  (gui_household["user_id"],))
     assert row and row["sidebar_collapsed"] == 1
     # And back, so the rest of the run sees labels.
-    page.wait_for("typeof window.bsToast === 'function'")
+    page.wait_for("window.bsShellReady === true")
     click(page, "[data-sidebar-toggle]")
+    assert page.wait_for("!document.body.classList.contains('is-nav-collapsed')")
     page.goto(gui_household["url"] + "/")
-    assert not page.eval("document.body.classList.contains('is-nav-collapsed')")
+    assert page.wait_for("!document.body.classList.contains('is-nav-collapsed')")
 
 
 def test_theme_toggle_persists_and_applies(browser, gui_household, shots):
@@ -319,8 +327,8 @@ def test_old_urls_redirect_in_the_browser(browser, gui_household):
     page.goto(gui_household["url"] + "/net-worth")
     assert wait_path(page, "/net-worth") == "/net-worth"
     page.goto(gui_household["url"] + "/cash-flow")
-    assert wait_path(page, "/reports?from=cash-flow") == "/reports?from=cash-flow"
-    assert "Cash Flow is being rebuilt" in page.eval("document.body.innerText")
+    assert wait_path(page, "/cash-flow") == "/cash-flow"
+    assert "Cash Flow is being rebuilt" not in page.eval("document.body.innerText")
 
 
 def test_1024_keeps_the_sidebar(browser, gui_household, shots):
@@ -378,8 +386,7 @@ def test_mobile_tab_strip_hamburger_and_swipe(browser, gui_household, shots):
             break
         time.sleep(0.1)
     assert moved != start, "the swipe did not turn the page"
-    assert moved == "/reports", moved          # Transactions → Cash Flow lands on Reports
-    assert "from=cash-flow" in page.eval("location.search")
+    assert moved == "/cash-flow", moved        # Transactions → Cash Flow is its own page
     shot(page, shots, "08-cashflow-landing-390-dark")
 
 

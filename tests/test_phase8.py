@@ -337,7 +337,9 @@ def test_other_rolls_up_the_tail_and_keeps_its_constituents(client):
     assert sum(r["share_pct"] for r in summary["other_rows"]) == pytest.approx(other["share_pct"])
     assert [r["name"] for r in summary["other_rows"]] == ["Tail 8", "Tail 9"]
 
-    page = client.get(f"/reports?month={M}").text
+    # The Other roll-up lives in the Spending tab's legend now (P3 moved the breakdown
+    # behind tabs). Same eight-plus-Other slices, same drill-down.
+    page = client.get(f"/reports?month={M}&tab=spending").text
     assert 'id="other-details"' in page
     assert "Tail 8" in page and "Share" in page
 
@@ -1114,27 +1116,27 @@ def test_display_dimension_switches_rows_and_top(client):
 
 
 def test_reports_controls_render_each_view(client):
+    """P3 rebuilt the page around tabs and a view switcher; each view still renders."""
     hid, account = setup_household(client)
     add_txn(hid, account, 500000, f"{M}-01", "Payroll", cat(hid, "paycheck"))
     add_txn(hid, account, -4200, f"{M}-03", "Kroger", cat(hid, "groceries"))
 
-    page = client.get(f"/reports?month={M}").text
-    assert "data-report-controls" in page
-    assert 'name="viz"' in page and 'name="group"' in page
-    assert 'value="sankey"' in page and 'value="treemap"' in page
-    assert 'class="donut"' in page, "pie is the default view"
+    page = client.get(f"/reports?month={M}&tab=spending").text
+    assert 'name="group"' in page and 'name="viz"' in page
+    assert "viz=donut" in page and "viz=table" in page, "the view switcher is real"
+    assert 'class="donut"' in page, "the donut is the default view"
     assert "Top categories" not in page, "the separate Top card is gone"
     assert "report-row-fill" in page, "legend rows carry their share bar"
 
-    flow = client.get(f"/reports?month={M}&viz=sankey&group=merchant").text
+    flow = client.get(f"/reports?month={M}&tab=cashflow").text
     assert "sk-node" in flow and "sk-link" in flow
-    assert 'class="sankey"' in flow
+    assert "sankey" in flow
     assert ">Income<" in flow and ">Unspent<" in flow, "the flow starts at income and ends at uses"
-    assert "viz=sankey" in flow and "group=merchant" in flow, "month arrows keep the chosen view"
+    assert "group=" in flow, "the view switch keeps the chosen dimension"
     assert 'class="donut"' not in flow
     assert "Top merchants" not in flow
 
-    tree = client.get(f"/reports?month={M}&viz=treemap&group=group").text
+    tree = client.get(f"/reports?month={M}&tab=spending&viz=treemap&group=group").text
     assert "tm-cell" in tree
 
 
@@ -1188,11 +1190,12 @@ def test_breakdown_switches_to_income(client):
     labels = [node["label"] for node in flow["nodes"]]
     assert "Income" in labels and "Unspent" not in labels
 
+    # The old direction toggle is the Income tab now; `flow=income` still selects it.
     page = client.get(f"/reports?month={M}&flow=income&group=merchant&viz=pie").text
-    assert 'value="income" checked' in page
-    assert "Share of income" in page
+    assert 'class="rpt-tab is-active"' in page
+    assert ">Income</a>" in page
     assert "Payroll" in page
-    assert "flow=income" in page
+    assert "tab=income" in page
 
 
 def test_portfolio_offers_an_add_holding_dropdown(client):

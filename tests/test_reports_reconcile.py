@@ -167,9 +167,10 @@ def test_every_surface_prints_the_same_totals(client, dimension):
     # ...and the rendered pages agree with the functions.
     html = client.get(f"/reports?month={M}&group={dimension}").text
     totals = html.split('class="totals report-totals"', 1)[1][:1200]
-    assert money_after(totals, "Income") == want["income"]
-    assert money_after(totals, "Expenses") == want["expense"]
-    assert money_after(totals, "Net") == want["net"]
+    # The P3 tiles carry Monarch's labels; the three numbers are the same three.
+    assert money_after(totals, "Total income") == want["income"]
+    assert money_after(totals, "Total expenses") == want["expense"]
+    assert money_after(totals, "Net income") == want["net"]
 
     bhtml = client.get(f"/budget?month={M}").text
     assert money_after(bhtml, "data-budget-spent") == want["expense"]
@@ -459,3 +460,91 @@ def test_large_transaction_alert_window_is_seven_days(client):
     found = [a["title"] for a in alerts.evaluate(hid, TODAY) if a["kind"] == "large_txn"]
     assert any("Inside" in t for t in found)
     assert not any("Outside" in t for t in found)
+
+
+# ------------------------------------------------------------------ P3: every page
+def test_every_p3_surface_prints_the_same_totals(client):
+    """Dashboard, ledger, Budget, Cash Flow, Reports and the Sankey — one month, one number.
+
+    The seeded month is the same nasty one every other test in this file uses: a refund, a
+    split, a transfer pair, a pending charge, an excluded row, an archived category, a
+    budget-hidden category, spend on a parent and an uncategorised charge. If any P3 page
+    grows its own idea of income or spend, this is where it shows.
+    """
+    from app import cashflow
+
+    hid, account, ids = seed_month(client)
+    want = expected_numbers()
+    start, end = budgets.month_bounds(M)
+
+    # --- the functions first
+    totals = spend.totals(hid, start, end)
+    assert (totals["income_cents"], totals["expense_cents"]) == (want["income"], want["expense"])
+    grid = budgets.grid(hid, M)
+    assert grid["all_spent_cents"] == want["expense"]
+    assert grid["actual_income_cents"] == want["income"]
+    assert sum(r["spent_cents"] for r in grid["rows"]) + grid["other_cents"] == want["expense"], \
+        "the budget's rows plus what it cannot hold are the header"
+
+    series = cashflow.series(hid, "monthly", int(M[:4]), M)
+    assert series["totals"]["income_cents"] == want["income"]
+    assert series["totals"]["expense_cents"] == want["expense"]
+    assert series["totals"]["net_cents"] == want["net"]
+
+    view = reports.view_rows(hid, {"month": M, "tab": "cashflow"})
+    assert view["totals"]["income_cents"] == want["income"]
+    assert view["totals"]["expense_cents"] == want["expense"]
+    flow = view["sankey"]
+    assert flow["income_cents"] == want["income"]
+    assert flow["expense_cents"] == want["expense"]
+    assert flow["left_cents"] == flow["right_cents"], "the Sankey balances"
+    assert flow["left_cents"] == max(want["income"], want["expense"])
+
+    ledger = txns.summary(hid, {"from": start, "to": end})
+    assert ledger["in"] == want["income"] and ledger["out"] == -want["expense"]
+
+    # --- then the pages as rendered
+    cf_html = client.get(f"/cash-flow?granularity=monthly&year={M[:4]}&period={M}").text
+    tiles = cf_html.split("cf-tiles", 1)[1][:1600]
+    assert money_after(tiles, "Income") == want["income"]
+    assert money_after(tiles, "Expenses") == want["expense"]
+    assert money_after(tiles, "Total savings") == want["net"]
+
+    r_html = client.get(f"/reports?month={M}").text
+    r_tiles = r_html.split('class="totals report-totals"', 1)[1][:1200]
+    assert money_after(r_tiles, "Total income") == want["income"]
+    assert money_after(r_tiles, "Total expenses") == want["expense"]
+    assert money_after(r_tiles, "Net income") == want["net"]
+
+    b_html = client.get(f"/budget?month={M}").text
+    assert money_after(b_html, "data-budget-spent") == want["expense"]
+    assert money_after(b_html, "data-budget-actual-income") == want["income"], \
+        "the Income section prints the same income as the Reports tiles"
+
+    home = client.get("/").text
+    assert money_after(home, "This month") == want["expense"]
+
+    # The ledger's summary panel is a separate surface with the same money.
+    from app import txledger
+    panel = txledger.panel(hid, {"from": start, "to": end})
+    assert panel["income_cents"] == want["income"]
+    assert panel["spend_cents"] == want["expense"]
+
+
+def test_p3_pages_reconcile_on_a_boundary_dated_month(client):
+    """A charge authorised in the previous month belongs to that month on every page."""
+    from app import cashflow
+
+    hid, account, ids = seed_month(client)
+    db.execute("UPDATE transactions SET authorized_on = ? WHERE merchant = 'Grocer'",
+               (f"{PREV}-28",))
+    start, end = budgets.month_bounds(M)
+    totals = spend.totals(hid, start, end)
+    assert cashflow.series(hid, "monthly", int(M[:4]), M)["totals"]["expense_cents"] == \
+        totals["expense_cents"]
+    view = reports.view_rows(hid, {"month": M})
+    assert view["totals"]["expense_cents"] == totals["expense_cents"]
+    assert budgets.grid(hid, M)["all_spent_cents"] == totals["expense_cents"]
+    html = client.get(f"/reports?month={M}").text
+    tiles = html.split('class="totals report-totals"', 1)[1][:1200]
+    assert money_after(tiles, "Total expenses") == totals["expense_cents"]

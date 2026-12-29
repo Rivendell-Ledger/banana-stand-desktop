@@ -207,15 +207,36 @@ class Page:
         return False
 
     def goto(self, url: str, timeout: float = 15.0) -> None:
+        """Navigate and wait for the NEW document.
+
+        `Page.navigate` returns before the old document is replaced, and the old one is
+        already `complete` — so polling readyState alone can hand the caller the previous
+        page. That raced a shell.js handler that had not bound yet and read as a UI bug.
+        """
+        mark = len(self.events)
         self.call("Page.navigate", url=url)
         end = time.time() + timeout
+        navigated = False
         while time.time() < end:
+            # The eval is also what drains the socket: events only land in `self.events`
+            # while a call is waiting for its reply.
             try:
-                if self.eval("document.readyState") == "complete":
-                    return
+                state = self.eval("document.readyState")
             except CDPError:
-                pass
-            time.sleep(0.08)
+                state = ""
+            if not navigated:
+                # A real top-level navigation has to be seen before readyState means
+                # anything: the old document is already "complete".
+                for event in self.events[mark:]:
+                    if event.get("method") != "Page.frameNavigated":
+                        continue
+                    frame = (event.get("params") or {}).get("frame") or {}
+                    if not frame.get("parentId"):
+                        navigated = True
+                        break
+            if navigated and state == "complete":
+                return
+            time.sleep(0.05)
         raise CDPError(f"navigation to {url} did not finish")
 
     def screenshot(self, path: str | Path) -> Path:

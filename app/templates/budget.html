@@ -1,36 +1,176 @@
 {% extends "base.html" %}
 {% block title %}Budget · {{ g.label }}{% endblock %}
 
+{# One row of the budget table. Shared by the planned rows and the unbudgeted reveal so
+   a category looks the same whichever way it arrives on the page. #}
+{% macro budget_row(r) -%}
+<div class="bud-row{% if r.remaining_cents < 0 %} is-over{% endif %}" data-row="{{ r.id }}">
+  <div class="bud-cat">
+    <span class="bud-emoji" aria-hidden="true">{{ r.emoji }}</span>
+    <a class="bud-name" href="{{ r.href }}" title="Open {{ r.name }} in the ledger">{{ r.name }}</a>
+    {% if r.archived %}<span class="chip chip-muted">archived</span>{% endif %}
+    {% if r.carry_cents %}<span class="chip chip-muted" title="Rolled over from earlier months">carry {{ r.carry_cents|money }}</span>{% endif %}
+  </div>
+  <div class="bud-progress">
+    <span class="prog{% if r.remaining_cents < 0 %} is-over{% endif %}" role="img"
+          aria-label="{{ r.name }}: {{ r.pct if r.pct is not none else 0 }}% of plan used">
+      <span class="prog-fill{% if r.pct is not none and r.pct > 100 %} over{% elif r.pct is not none and r.pct >= 85 %} warn{% endif %}"
+            data-pct="{{ r.pct if r.pct is not none else 0 }}"></span>
+      {% if g.pace_pct is not none %}
+      <span class="prog-tick" data-pct="{{ g.pace_pct }}"
+            title="Where this plan should be by day {{ g.day_of_month }} ({{ g.pace_pct }}% of the month)"></span>
+      {% endif %}
+    </span>
+  </div>
+  <div class="bud-planned">
+    {# The no-JS path: /budget/save still reads cat_<id> for every row, so the form keeps
+       working with scripting off. JS keeps this in step with the inline editor. #}
+    <input type="hidden" name="cat_{{ r.id }}" value="{{ r.budget_cents|money_input }}"
+           data-plan-hidden="{{ r.id }}">
+    <button class="bud-amt bud-edit" type="button"
+            data-plan-edit data-category="{{ r.id }}" data-month="{{ g.month }}"
+            data-cents="{{ r.budget_cents }}" data-name="{{ r.name }}"
+            aria-label="Planned for {{ r.name }}: {{ r.budget_cents|money_plain }}. Click to edit.">
+      {% if r.has_row %}{{ r.budget_cents|money }}{% else %}<span class="bud-unset">Set</span>{% endif %}
+    </button>
+    <form method="post" action="/budget/rollover" class="bud-roll-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="month" value="{{ g.month }}">
+      <input type="hidden" name="category_id" value="{{ r.id }}">
+      <input type="hidden" name="enabled" value="{{ '' if r.rollover else '1' }}">
+      <button class="icon-btn bud-roll{{ ' is-on' if r.rollover }}" type="submit"
+              aria-pressed="{{ 'true' if r.rollover else 'false' }}"
+              title="Roll this month's leftover into next month{{ ' (on)' if r.rollover else ' (off)' }}"
+              aria-label="Roll over unspent {{ r.name }}">↻</button>
+    </form>
+  </div>
+  <div class="bud-actual">
+    <a href="{{ r.href }}" class="bud-actual-link" title="Open these transactions">{{ r.spent_cents|money }}</a>
+  </div>
+  <div class="bud-remaining">
+    {% if r.has_row or r.spent_cents %}
+    <span class="pill {{ 'pill-neg' if r.remaining_cents < 0 else 'pill-pos' }}">{{ r.remaining_cents|money(signed=True) }}</span>
+    {% else %}<span class="muted">—</span>{% endif %}
+  </div>
+  <div class="bud-tail">
+    <button class="icon-btn bud-hide" type="submit" form="budget-main-form" formaction="/budget/hide"
+            formnovalidate name="category_id" value="{{ r.id }}"
+            aria-label="Remove {{ r.name }} from the budget" title="Remove from budget">×</button>
+  </div>
+</div>
+{%- endmacro %}
+
 {% block content %}
 {% include "_plan_nav.html" %}
 
-<div class="page-head">
+<div class="page-head bud-head">
   <div>
-    <p class="eyebrow">Plan</p>
-    <h1>{{ g.label }}</h1>
-    <p class="sub">
-      <a href="/budget?month={{ g.prev }}">← Previous</a>
-      {% if not g.is_current %} · <a href="/budget">This month</a>{% endif %}
-      · <a href="/budget?month={{ g.next }}">Next →</a>
-    </p>
+    <h1>Budget</h1>
+    <p class="sub">Plan versus actual · {{ g.label }}</p>
   </div>
   <div class="head-actions">
-    <form method="post" action="/budget/copy-previous">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="month" value="{{ g.month }}">
-      <input type="hidden" name="enabled" value="{{ '' if copy_previous else '1' }}">
-      <button class="btn btn-ghost toggle-pill{{ ' is-on' if copy_previous }}" type="submit"
-              aria-pressed="{{ 'true' if copy_previous else 'false' }}"
-              title="A new month starts from last month's plan">
-        Copy last month
-        <span class="toggle-state">{{ 'On' if copy_previous else 'Off' }}</span>
+    <div class="bud-monthnav">
+      <a class="icon-btn" href="/budget?month={{ g.prev }}&view={{ view }}&year={{ budget_year }}"
+         aria-label="Previous month" title="Previous month">‹</a>
+      <a class="btn btn-ghost btn-sm bud-today{{ ' is-current' if g.is_current }}"
+         href="/budget?view={{ view }}">Today</a>
+      <a class="icon-btn" href="/budget?month={{ g.next }}&view={{ view }}&year={{ budget_year }}"
+         aria-label="Next month" title="Next month">›</a>
+    </div>
+    <div class="seg" role="tablist" aria-label="Budget period">
+      {% for v in views %}
+        {% if v.key == 'decade' %}
+        <a class="seg-item{{ ' is-active' if v.active }}" role="tab" data-view="{{ v.key }}"
+           aria-selected="{{ 'true' if v.active else 'false' }}"
+           href="/budget?view={{ v.key }}&year={{ budget_year }}">{{ v.label }}</a>
+        {% else %}
+        <a class="seg-item{{ ' is-active' if v.active }}" role="tab" data-view="{{ v.key }}"
+           aria-selected="{{ 'true' if v.active else 'false' }}"
+           href="/budget?view={{ v.key }}&month={{ g.month }}&year={{ budget_year }}">{{ v.label }}</a>
+        {% endif %}
+      {% endfor %}
+    </div>
+    <div class="bud-settings">
+      <button class="btn btn-ghost btn-sm" type="button" data-pop-toggle="bud-settings-pop"
+              aria-expanded="false" aria-controls="bud-settings-pop">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>
+        </svg>
+        Settings
       </button>
-    </form>
-    <form method="post" action="/budget/auto">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="month" value="{{ g.month }}">
-      <button class="btn btn-ghost" type="submit">Auto-budget</button>
-    </form>
+      <div class="pop" id="bud-settings-pop" hidden>
+        <p class="pop-title">Budget settings</p>
+        <form method="post" action="/budget/settings" class="pop-form">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="month" value="{{ g.month }}">
+          <input type="hidden" name="view" value="{{ view }}">
+          <label class="form-row">
+            <span class="form-row-main">
+              <span class="form-row-title">Hide zero rows</span>
+              <span class="form-row-hint">Categories with no plan and no spend.</span>
+            </span>
+            <span class="form-row-control">
+              <span class="switch">
+                <input type="checkbox" name="hide_zero" value="1" {{ 'checked' if hide_zero }}
+                       data-auto-submit>
+                <span class="switch-track"></span>
+              </span>
+            </span>
+          </label>
+          <noscript><button class="btn btn-ghost btn-sm" type="submit">Save</button></noscript>
+        </form>
+        <form method="post" action="/budget/copy-previous" class="pop-form">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="month" value="{{ g.month }}">
+          <input type="hidden" name="enabled" value="{{ '' if copy_previous else '1' }}">
+          <label class="form-row">
+            <span class="form-row-main">
+              <span class="form-row-title">Copy last month</span>
+              <span class="form-row-hint">A new month starts from the previous plan.</span>
+            </span>
+            <span class="form-row-control">
+              <button class="btn btn-ghost btn-sm toggle-pill{{ ' is-on' if copy_previous }}"
+                      type="submit" aria-pressed="{{ 'true' if copy_previous else 'false' }}">
+                <span class="toggle-state">{{ 'On' if copy_previous else 'Off' }}</span>
+              </button>
+            </span>
+          </label>
+        </form>
+        <div class="form-row">
+          <span class="form-row-main">
+            <span class="form-row-title">Budgeting mode</span>
+            <span class="form-row-hint">By category. Every plan is one envelope per
+              category, so planned and actual are exact integers — the flexible-group
+              mode is not enabled because it would need a second definition of the plan.</span>
+          </span>
+        </div>
+        <div class="form-row">
+          <span class="form-row-main">
+            <span class="form-row-title">Rollover</span>
+            <span class="form-row-hint">Per category, with the ↻ beside each plan.</span>
+          </span>
+        </div>
+        <div class="form-row">
+          <span class="form-row-main">
+            <span class="form-row-title">Auto-budget</span>
+            <span class="form-row-hint">Set every envelope from the last three whole months.</span>
+          </span>
+          <span class="form-row-control">
+            <form method="post" action="/budget/auto">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="month" value="{{ g.month }}">
+              <button class="btn btn-ghost btn-sm" type="submit">Run</button>
+            </form>
+          </span>
+        </div>
+        <form method="post" action="/budget/copy" class="pop-form">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="month" value="{{ g.month }}">
+          <button class="btn btn-ghost btn-sm pop-wide" type="submit">Copy last month's plan now</button>
+        </form>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -40,129 +180,435 @@
 {% if error == 'category' %}<div class="alert alert-error" role="alert">That category is not available. Nothing else was saved.</div>{% endif %}
 {% if error == 'csrf' %}<div class="alert alert-error" role="alert">Session expired. Try again.</div>{% endif %}
 
-{% if not g.rows or not safe.has_budgets %}
-<section class="card empty-card">
-  <h2>No budgets yet for {{ g.label }}</h2>
-  <p class="sub">Start from last month's plan, or let the last three months of spending set the envelope.</p>
-  <div class="form-actions">
-    <form method="post" action="/budget/auto">
+{% if view == 'month' %}
+<div class="bud-layout">
+  <div class="bud-main">
+    {% if not g.rows %}
+    <section class="card empty-card">
+      <h2>No budgets yet for {{ g.label }}</h2>
+      <p class="sub">Start from last month's plan, or let the last three months of spending set the envelope.</p>
+      <div class="form-actions">
+        <form method="post" action="/budget/auto">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="month" value="{{ g.month }}">
+          <button class="btn btn-primary" type="submit">Auto-budget from history</button>
+        </form>
+        <form method="post" action="/budget/copy">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="month" value="{{ g.month }}">
+          <button class="btn btn-ghost" type="submit">Copy last month</button>
+        </form>
+      </div>
+    </section>
+    {% endif %}
+
+    <form method="post" action="/budget/save" class="budget-form" id="budget-main-form" data-budget-form>
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="month" value="{{ g.month }}">
-      <button class="btn btn-primary" type="submit">Auto-budget from history</button>
+
+      <section class="card bud-table" aria-label="Budget for {{ g.label }}">
+        <div class="bud-thead" aria-hidden="true">
+          <span>Category</span><span>Progress</span><span class="bud-num">Planned</span>
+          <span class="bud-num">Actual</span><span class="bud-num">Remaining</span><span></span>
+        </div>
+
+        {# ---- Income: the month's plan against what actually came in. #}
+        <div class="bud-group bud-group-income bud-inc-row" data-group-row>
+          <span class="bud-group-name">
+            <span class="bud-caret" aria-hidden="true">▾</span>Income
+          </span>
+          <span class="bud-progress">
+            <span class="prog" role="img" aria-label="Income: {{ income.pct if income.pct is not none else 0 }}% of plan received">
+              <span class="prog-fill income" data-pct="{{ income.pct if income.pct is not none else 0 }}"></span>
+              {% if g.pace_pct is not none %}<span class="prog-tick" data-pct="{{ g.pace_pct }}"></span>{% endif %}
+            </span>
+          </span>
+          <span class="bud-num bud-grp-plan">
+            <button class="bud-amt bud-edit" type="button" data-plan-edit data-kind="income"
+                    data-category="0" data-month="{{ g.month }}"
+                    data-cents="{{ g.expected_income_cents }}"
+                    aria-label="Expected income {{ g.expected_income_cents|money_plain }}. Click to edit.">
+              {{ g.expected_income_cents|money }}
+            </button>
+            <input type="hidden" name="expected_income" value="{{ g.expected_income_cents|money_input }}"
+                   data-income-hidden>
+          </span>
+          <span class="bud-num bud-actual bud-grp-actual">{{ income.actual_cents|money }}</span>
+          <span class="bud-num bud-grp-rem">
+            <span class="pill {{ 'pill-neg' if income.remaining_cents < 0 else 'pill-pos' }}">
+              {{ income.remaining_cents|money(signed=True) }}
+            </span>
+          </span>
+          <span></span>
+        </div>
+        {% for line in income.lines %}
+        <div class="bud-row bud-row-income">
+          <div class="bud-cat">
+            <span class="bud-emoji" aria-hidden="true">{{ line.emoji }}</span>
+            <a class="bud-name" href="{{ line.href }}">{{ line.name }}</a>
+          </div>
+          <div class="bud-progress"><span class="prog"><span class="prog-fill income" data-pct="{{ line.pct }}"></span></span></div>
+          <div class="bud-planned"><span class="muted bud-num">—</span></div>
+          <div class="bud-actual"><span class="bud-num">{{ line.spent_cents|money }}</span></div>
+          <div class="bud-remaining"><span class="muted">{{ line.count }} txn{{ '' if line.count == 1 else 's' }}</span></div>
+          <div class="bud-tail"></div>
+        </div>
+        {% endfor %}
+        {% if income.auto %}<p class="bud-note">Planned income is {{ income.note|lower }} — click it to set this month's own figure.</p>{% endif %}
+
+        <div class="bud-total bud-total-income">
+          <span class="bud-total-label">Total income</span>
+          <span></span>
+          <span class="bud-num total-figure bud-tot-plan" data-budget-income>{{ g.expected_income_cents|money }}</span>
+          <span class="bud-num bud-tot-actual" data-budget-actual-income>{{ income.actual_cents|money }}</span>
+          <span class="bud-num bud-tot-rem">
+            <span class="pill {{ 'pill-neg' if income.remaining_cents < 0 else 'pill-pos' }}">{{ income.remaining_cents|money(signed=True) }}</span>
+          </span>
+          <span></span>
+        </div>
+
+        {# ---- Expenses, by the P0 category group. #}
+        <div class="bud-band" aria-hidden="true">
+          <span>Expenses</span><span>Progress</span><span class="bud-num">Planned</span>
+          <span class="bud-num">Actual</span><span class="bud-num">Remaining</span><span></span>
+        </div>
+
+        {% for group in g.groups %}
+        {% if group.has_content %}
+        <div class="bud-group{{ ' is-collapsed' if group.collapsed }}" data-group="{{ group.name }}">
+          <button class="bud-group-row" type="button" data-group-toggle
+                  data-group-name="{{ group.name }}" data-month="{{ g.month }}"
+                  aria-expanded="{{ 'false' if group.collapsed else 'true' }}">
+            <span class="bud-group-name">
+              <span class="bud-caret" aria-hidden="true">▾</span>{{ group.name }}
+              {% if group.over and group.planned_cents %}<span class="pill pill-neg">over</span>{% endif %}
+            </span>
+            <span class="bud-progress">
+              <span class="prog{% if group.over %} is-over{% endif %}" role="img"
+                    aria-label="{{ group.name }}: {{ group.pct if group.pct is not none else 0 }}% of plan used">
+                <span class="prog-fill{% if group.pct is not none and group.pct > 100 %} over{% endif %}"
+                      data-pct="{{ group.pct if group.pct is not none else 0 }}"></span>
+                {% if g.pace_pct is not none %}<span class="prog-tick" data-pct="{{ g.pace_pct }}"></span>{% endif %}
+              </span>
+            </span>
+            <span class="bud-num bud-grp-plan">{{ group.planned_cents|money }}</span>
+            <span class="bud-num bud-grp-actual">{{ group.actual_cents|money }}</span>
+            <span class="bud-num bud-grp-rem">
+              {% if group.remaining_cents < 0 and group.planned_cents %}
+              <span class="pill pill-neg">{{ group.remaining_cents|money(signed=True) }}</span>
+              {% elif group.planned_cents %}
+              <span class="pill pill-pos">{{ group.remaining_cents|money(signed=True) }}</span>
+              {% else %}
+              <span class="chip chip-muted">{{ group.actual_cents|money }} unbudgeted</span>
+              {% endif %}
+            </span>
+            <span></span>
+          </button>
+          <div class="bud-group-body">
+            {% for r in group.planned_rows %}{{ budget_row(r) }}{% endfor %}
+            {% if group.unplanned_rows %}
+            <details class="bud-unbudgeted">
+              <summary class="bud-unbudgeted-summary">
+                Show {{ group.unplanned_rows|length }} unbudgeted
+              </summary>
+              {% for r in group.unplanned_rows %}{{ budget_row(r) }}{% endfor %}
+            </details>
+            {% endif %}
+          </div>
+        </div>
+        {% else %}
+        {# Nothing planned and nothing spent: one line, so the section list stays complete
+           without ten blank blocks. The reveal still lets a plan be started here. #}
+        <details class="bud-unbudgeted bud-group-empty" data-group="{{ group.name }}">
+          <summary class="bud-unbudgeted-summary bud-empty-summary">
+            <span class="bud-empty-name">{{ group.name }}</span>
+            <span class="muted">{{ group.rows|length }} categor{{ 'y' if group.rows|length == 1 else 'ies' }} · no plan yet</span>
+          </summary>
+          <div class="bud-group-body">
+            {% for r in group.rows %}{{ budget_row(r) }}{% endfor %}
+          </div>
+        </details>
+        {% endif %}
+        {% endfor %}
+
+        {% if g.other_cents %}
+        {# Spend the table cannot hold: a hidden category, or money filed straight on a
+           parent. Stated, so the Actual column adds up to the header. #}
+        <div class="bud-row bud-row-other">
+          <div class="bud-cat">
+            <span class="bud-emoji" aria-hidden="true">🧩</span>
+            <span class="bud-name">Not in this table</span>
+            <span class="chip chip-muted">hidden or filed on a parent</span>
+          </div>
+          <div></div><div></div>
+          <div class="bud-actual"><span class="bud-num">{{ g.other_cents|money }}</span></div>
+          <div></div><div></div>
+        </div>
+        {% endif %}
+
+        <div class="bud-total bud-total-expense">
+          <span class="bud-total-label">Total expenses</span>
+          <span></span>
+          <span class="bud-num total-figure bud-tot-plan" data-budget-budgeted>{{ g.budgeted_cents|money }}</span>
+          {# The month's canonical spend — the same number Home, Reports and the ledger
+             print. The rows plus "Not in this table" add up to it. #}
+          <span class="bud-num bud-tot-actual" data-budget-spent>{{ g.all_spent_cents|money }}</span>
+          <span class="bud-num bud-tot-rem">
+            <span class="pill {{ 'pill-neg' if g.remaining_cents < 0 else 'pill-pos' }}">
+              {{ g.remaining_cents|money(signed=True) }}
+            </span>
+          </span>
+          <span></span>
+        </div>
+      </section>
+
+      <button class="sr-only" type="submit">Save budgets</button>
     </form>
-    <form method="post" action="/budget/copy">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="month" value="{{ g.month }}">
-      <button class="btn btn-ghost" type="submit">Copy last month</button>
-    </form>
+
+    {% if hidden_cats %}
+    <details class="card budget-hidden">
+      <summary class="card-title">Hidden from budget ({{ hidden_cats|length }})</summary>
+      <p class="sub">These categories still exist in the ledger — they just don't take a budget line. Restore one to put it back on this page.</p>
+      <ul class="hidden-list">
+        {% for c in hidden_cats %}
+        <li>
+          <span>{{ c.name }}</span>
+          <form method="post" action="/budget/unhide">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="month" value="{{ g.month }}">
+            <input type="hidden" name="category_id" value="{{ c.id }}">
+            <button class="btn btn-ghost btn-sm" type="submit">Restore</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
   </div>
+
+  {# ---- the sticky right panel #}
+  <aside class="bud-panel" aria-label="Budget summary">
+    <div class="bud-hero{{ ' is-over' if panel.left_to_budget_cents is not none and panel.left_to_budget_cents < 0 }}">
+      <p class="bud-hero-label">Left to budget</p>
+      <p class="bud-hero-figure" data-budget-left>
+        {{ panel.left_to_budget_cents|money if panel.left_to_budget_cents is not none else '—' }}
+      </p>
+      <button class="bud-hero-info" type="button" data-pop-toggle="bud-left-pop"
+              aria-expanded="false" aria-controls="bud-left-pop"
+              aria-label="How left to budget is calculated">How this is calculated</button>
+      <div class="pop bud-left-pop" id="bud-left-pop" hidden>
+        <p class="pop-title">Left to budget</p>
+        <p class="pop-body">Planned income {{ panel.expected_income_cents|money }} − planned
+          expenses {{ panel.budgeted_cents|money }}{% if panel.carry_cents %} −
+          {{ panel.carry_cents|money }} already carried in from rollover{% endif %} =
+          <strong>{{ panel.left_to_budget_cents|money if panel.left_to_budget_cents is not none else '—' }}</strong>.</p>
+        <p class="pop-body">Actual spending does not change this figure — it is what is still
+          unassigned in the plan, not what is left in the bank.</p>
+      </div>
+    </div>
+
+    <div class="bud-safe-card{{ ' is-deficit' if safe.is_deficit }}">
+      <button class="bud-safe-pill" type="button" data-budget-safe data-pop-toggle="bud-safe-pop"
+              aria-expanded="false" aria-controls="bud-safe-pop">
+        <span class="bud-safe-label">Safe to spend today</span>
+        <strong class="bud-safe-figure">{{ safe.safe_cents|money(signed=True) }}</strong>
+      </button>
+      <div class="pop bud-safe-pop" id="bud-safe-pop" hidden>
+        <p class="pop-title">Safe to spend today</p>
+        <p class="pop-body">Liquid cash {{ safe.liquid_cents|money }}{% if safe.owed_cents %}
+          − {{ safe.owed_cents|money }} owed on flagged cards{% endif %}
+          − {{ safe.buffer_cents|money }} buffer
+          − {{ safe.budget_remaining_cents|money }} still unspent in this month's envelopes
+          − {{ safe.bills_uncovered_cents|money }} bills not yet covered by those envelopes
+          = <strong>{{ safe.safe_cents|money(signed=True) }}</strong>.</p>
+        <p class="pop-body">Only checking, savings and cash count as liquid. A brokerage,
+          retirement account or Bitcoin balance is not rent money, and a deficit is shown
+          as a deficit rather than clamped to zero.</p>
+      </div>
+    </div>
+
+    <div class="seg bud-panel-tabs" role="tablist" aria-label="Budget panel">
+      <button class="seg-item is-active" role="tab" aria-selected="true" data-panel-tab="summary">Summary</button>
+      <button class="seg-item" role="tab" aria-selected="false" data-panel-tab="income">Income</button>
+      <button class="seg-item" role="tab" aria-selected="false" data-panel-tab="expenses">Expenses</button>
+    </div>
+
+    <div class="bud-panel-body" data-panel-pane="summary">
+      <div class="bud-panel-block">
+        <p class="bud-panel-row">
+          <span>Income</span>
+          <span class="muted">{{ panel.income.planned_cents|money }} planned</span>
+        </p>
+        <span class="prog"><span class="prog-fill lesson" data-pct="{{ panel.income.pct }}"></span></span>
+        <p class="bud-panel-foot">
+          <span><strong>{{ panel.income.actual_cents|money }}</strong> earned</span>
+          <span class="muted"><strong>{{ panel.income.remaining_cents|money }}</strong> remaining</span>
+        </p>
+      </div>
+      <div class="bud-panel-block">
+        <p class="bud-panel-row">
+          <span>Expenses</span>
+          <span class="muted">{{ panel.expense.planned_cents|money }} planned</span>
+        </p>
+        <span class="prog"><span class="prog-fill{% if panel.expense.pct > 100 %} over{% endif %}" data-pct="{{ panel.expense.pct }}"></span></span>
+        <p class="bud-panel-foot">
+          <span><strong>{{ panel.expense.actual_cents|money }}</strong> spent</span>
+          <span class="muted"><strong>{{ panel.expense.remaining_cents|money }}</strong> remaining</span>
+        </p>
+      </div>
+      <p class="bud-panel-note">
+        Actual spending is the ledger's own figure for {{ g.label }};
+        {% if panel.other_cents %}{{ panel.other_cents|money }} of it sits outside the table
+        (hidden or filed on a parent).{% else %}every expense category is in the table.{% endif %}
+      </p>
+    </div>
+
+    <div class="bud-panel-body" data-panel-pane="income" hidden>
+      {% for group in panel.income_lines %}
+      <div class="bud-panel-block">
+        <p class="bud-panel-row"><span>{{ group.name }}</span>
+          <span class="muted">{{ group.spent_cents|money }}</span></p>
+        <span class="prog"><span class="prog-fill income" data-pct="{{ group.pct }}"></span></span>
+      </div>
+      {% else %}
+      <p class="bud-panel-note">No income received in {{ g.label }} yet.</p>
+      {% endfor %}
+      <p class="bud-panel-note">Planned {{ panel.income.planned_cents|money }} ·
+        earned {{ panel.income.actual_cents|money }}</p>
+    </div>
+
+    <div class="bud-panel-body" data-panel-pane="expenses" hidden>
+      {% for group in panel.groups %}
+      <div class="bud-panel-block">
+        <p class="bud-panel-row"><span>{{ group.name }}</span>
+          <span class="muted">{{ group.planned_cents|money }}</span></p>
+        <span class="prog"><span class="prog-fill{% if group.pct is not none and group.pct > 100 %} over{% endif %}"
+              data-pct="{{ group.pct if group.pct is not none else 0 }}"></span></span>
+        <p class="bud-panel-foot"><span><strong>{{ group.actual_cents|money }}</strong> spent</span></p>
+      </div>
+      {% else %}
+      <p class="bud-panel-note">No expense envelopes in {{ g.label }}.</p>
+      {% endfor %}
+    </div>
+
+    <a class="bud-panel-dl" href="/budget/export.csv?month={{ g.month }}">Download CSV</a>
+  </aside>
+</div>
+
+{% elif view == 'year' %}
+{% set y = year_grid %}
+<section class="card bud-year">
+  <div class="bud-year-head">
+    <h2>{{ y.label }} in months</h2>
+    <div class="bud-monthnav">
+      <a class="icon-btn" href="/budget?view=year&year={{ y.prev_year }}" aria-label="Previous year">‹</a>
+      <a class="btn btn-ghost btn-sm" href="/budget?view=year&year={{ y.next_year }}">Next year</a>
+    </div>
+  </div>
+  <p class="sub">Actual spending per category, month by month. Income and expenses are the
+    ledger's own figures; a month before the plan started simply has no plan.</p>
+  <div class="tbl-wrap bud-year-wrap">
+    <table class="tbl bud-year-tbl">
+      <thead>
+        <tr>
+          <th scope="col">Category</th>
+          {% for c in y.columns %}
+          <th scope="col" class="num{{ ' is-current' if c.is_current }}" title="{{ c.full }}">{{ c.label }}</th>
+          {% endfor %}
+          <th scope="col" class="num">Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr class="bud-year-total">
+          <th scope="row">Income</th>
+          {% for c in y.columns %}<td class="num">{{ c.income_cents|money_compact }}</td>{% endfor %}
+          <td class="num">{{ y.income_cents|money }}</td>
+        </tr>
+        {% for group in y.groups %}
+        <tr class="bud-year-group"><th scope="row" colspan="{{ y.columns|length + 2 }}">{{ group.name }}</th></tr>
+        {% for r in group.rows %}
+        <tr>
+          <th scope="row" class="bud-year-cat"><span aria-hidden="true">{{ r.emoji }}</span> {{ r.name }}</th>
+          {% for cell in r.cells %}
+          <td class="num{{ ' is-zero' if not cell.cents }}" title="{{ cell.cents|money_plain }}">{{ cell.cents|money_compact }}</td>
+          {% endfor %}
+          <td class="num"><strong>{{ r.total_cents|money }}</strong></td>
+        </tr>
+        {% endfor %}
+        {% endfor %}
+        <tr class="bud-year-total">
+          <th scope="row">Total expenses</th>
+          {% for c in y.columns %}<td class="num">{{ c.expense_cents|money_compact }}</td>{% endfor %}
+          <td class="num">{{ y.expense_cents|money }}</td>
+        </tr>
+        <tr class="bud-year-total">
+          <th scope="row">Net</th>
+          {% for c in y.columns %}
+          <td class="num {{ 'pos' if c.income_cents - c.expense_cents >= 0 else 'neg' }}">{{ (c.income_cents - c.expense_cents)|money_compact }}</td>
+          {% endfor %}
+          <td class="num {{ 'pos' if y.net_cents >= 0 else 'neg' }}">{{ y.net_cents|money(signed=True) }}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  {% if y.months_with_data|length == 0 %}
+  <p class="subsection">No transactions in {{ y.label }} yet — this is not an empty budget, it is a year the ledger has no rows for.</p>
+  {% elif y.months_with_data|length < 12 %}
+  <p class="subsection">{{ y.months_with_data|length }} of 12 months have activity so far.</p>
+  {% endif %}
+</section>
+
+{% else %}
+{% set d = decade_grid %}
+<section class="card bud-year">
+  <div class="bud-year-head">
+    <h2>{{ d.label }} in years</h2>
+    <div class="bud-monthnav">
+      <a class="icon-btn" href="/budget?view=decade&year={{ d.prev_start }}" aria-label="Earlier decade">‹</a>
+      <a class="btn btn-ghost btn-sm" href="/budget?view=decade&year={{ d.next_start }}">Later decade</a>
+    </div>
+  </div>
+  <p class="sub">A decade at a glance. A year with no rows is a dash, not a zero — the
+    ledger cannot say a year it has never seen was quiet.</p>
+  <div class="tbl-wrap bud-year-wrap">
+    <table class="tbl bud-year-tbl">
+      <thead>
+        <tr><th scope="col">Year</th>
+        {% for c in d.columns %}<th scope="col" class="num{{ ' is-current' if c.is_current }}">{{ c.label }}</th>{% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Income</th>
+          {% for c in d.columns %}<td class="num">{% if c.has_data %}{{ c.income_cents|money_compact }}{% else %}<span class="muted">—</span>{% endif %}</td>{% endfor %}
+        </tr>
+        <tr>
+          <th scope="row">Expenses</th>
+          {% for c in d.columns %}<td class="num">{% if c.has_data %}{{ c.expense_cents|money_compact }}{% else %}<span class="muted">—</span>{% endif %}</td>{% endfor %}
+        </tr>
+        <tr>
+          <th scope="row">Net</th>
+          {% for c in d.columns %}
+          <td class="num {{ 'pos' if c.net_cents >= 0 else 'neg' }}">
+            {% if c.has_data %}{{ c.net_cents|money_compact }}{% else %}<span class="muted">—</span>{% endif %}
+          </td>
+          {% endfor %}
+        </tr>
+        <tr>
+          <th scope="row">Savings rate</th>
+          {% for c in d.columns %}
+          <td class="num">{% if c.savings_rate is not none %}{{ '%.0f%%'|format(c.savings_rate) }}{% else %}<span class="muted">—</span>{% endif %}</td>
+          {% endfor %}
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="subsection">{{ d.years_with_data }} of 10 years have activity.
+    Totals: {{ d.income_cents|money }} in, {{ d.expense_cents|money }} out.</p>
 </section>
 {% endif %}
+{% endblock %}
 
-<form method="post" action="/budget/save" class="budget-form" data-budget-form>
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <input type="hidden" name="month" value="{{ g.month }}">
-
-  <section class="totals budget-totals">
-    <div class="total">
-      <p class="label">Expected income</p>
-      <button class="total-figure figure-edit" type="button" data-income-display
-              aria-label="Expected income — click to edit">{{ g.expected_income_cents|money }}</button>
-      <input class="figure-input" type="text" inputmode="decimal" name="expected_income"
-             value="{{ g.expected_income_cents|money_input }}"
-             placeholder="0.00" aria-label="Expected income" data-income-input hidden>
-      {% if g.auto_income %}<p class="field-hint">{{ g.income_note }}</p>{% endif %}
-    </div>
-    <div class="total">
-      <p class="label">Budgeted</p>
-      <p class="total-figure" data-budget-budgeted>{{ g.budgeted_cents|money }}</p>
-      {% if g.carry_cents %}<p class="field-hint">+{{ g.carry_cents|money }} rolled in</p>{% endif %}
-    </div>
-    <div class="total">
-      <p class="label">Spent</p>
-      <p class="total-figure" data-budget-spent>{{ g.all_spent_cents|money }}</p>
-    </div>
-    <div class="total">
-      <p class="label">Left to budget</p>
-      <p class="total-figure" data-budget-left>{{ g.left_to_budget_cents|money if g.left_to_budget_cents is not none else '—' }}</p>
-    </div>
-  </section>
-
-  {# One figure, corrected: liquid cash, less buffer, less unspent envelopes, less
-     bills not already covered — and a deficit is shown as a deficit. #}
-  <p class="budget-safe{% if safe.is_deficit %} is-deficit{% endif %}" data-budget-safe>
-    <span class="label">Safe to spend</span>
-    <strong class="figure">{{ safe.safe_cents|money(signed=True) }}</strong>
-    <span class="sub">
-      {% if safe.is_deficit %}short of this month's plan{% else %}
-      {{ safe.liquid_cents|money }} cash{% if safe.owed_cents and not safe.owed_cents == 0 %} − {{ safe.owed_cents|money }} owed{% endif %},
-      less {{ safe.buffer_cents|money }} buffer, {{ safe.budget_remaining_cents|money }} unspent, {{ safe.bills_uncovered_cents|money }} bills
-      {% endif %}
-    </span>
-  </p>
-
-  <section class="budget-table">
-    <div class="budget-head">
-      <span>Category</span><span>Budget</span><span>Spent</span><span>Remaining</span><span></span>
-    </div>
-    {% for r in g.rows %}
-    <div class="budget-row {% if r.remaining_cents < 0 %}is-over{% endif %}">
-      <span class="budget-name">
-        {{ r.name }}
-        {% if r.archived %}<span class="chip chip-muted">archived</span>{% endif %}
-        {% if r.carry_cents %}<span class="chip chip-muted">carry {{ r.carry_cents|money }}</span>{% endif %}
-      </span>
-      <span class="budget-input">
-        <label class="sr-only" for="cat-{{ r.id }}">Budget for {{ r.name }}</label>
-        <input class="input" id="cat-{{ r.id }}" name="cat_{{ r.id }}" inputmode="decimal"
-               value="{{ r.budget_cents|money_input if r.has_row else '' }}" placeholder="0.00"
-               data-budget-money>
-      </span>
-      <span class="budget-spent">{{ r.spent_cents|money }}</span>
-      <span class="budget-left">
-        {{ r.remaining_cents|money }}
-        <span class="mini-bar"><span class="mini-fill" data-pct="{{ r.pct if r.pct is not none else 0 }}"></span></span>
-      </span>
-      <span class="budget-hide">
-        <button class="icon-btn" type="submit" formaction="/budget/hide" formnovalidate
-                name="category_id" value="{{ r.id }}"
-                aria-label="Remove {{ r.name }} from the budget" title="Remove from budget">×</button>
-      </span>
-    </div>
-    {% endfor %}
-    {% if g.other_cents %}
-    {# Spend the table cannot hold: a hidden category, or money filed straight on a
-       parent. Stated, so the Spent column adds up to the header. #}
-    <div class="budget-row budget-row-other">
-      <span class="budget-name">Not in this table
-        <span class="chip chip-muted">hidden or unbudgeted</span></span>
-      <span></span>
-      <span class="budget-spent">{{ g.other_cents|money }}</span>
-      <span></span><span></span>
-    </div>
-    {% endif %}
-  </section>
-
-  <button class="sr-only" type="submit">Save budgets</button>
-</form>
-
-{% if hidden_cats %}
-<details class="card budget-hidden">
-  <summary class="card-title">Hidden from budget ({{ hidden_cats|length }})</summary>
-  <p class="sub">These categories still exist in the ledger — they just don't take a budget line. Restore one to put it back on this page.</p>
-  <ul class="hidden-list">
-    {% for c in hidden_cats %}
-    <li>
-      <span>{{ c.name }}</span>
-      <form method="post" action="/budget/unhide">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <input type="hidden" name="month" value="{{ g.month }}">
-        <input type="hidden" name="category_id" value="{{ c.id }}">
-        <button class="btn btn-ghost btn-sm" type="submit">Restore</button>
-      </form>
-    </li>
-    {% endfor %}
-  </ul>
-</details>
-{% endif %}
+{% block scripts %}
+<script src="/static/js/budget.js?v={{ asset_v }}" defer></script>
 {% endblock %}

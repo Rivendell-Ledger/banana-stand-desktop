@@ -113,16 +113,21 @@ def test_old_urls_redirect_to_their_new_home(client):
         response = client.get(old, follow_redirects=False)
         assert response.status_code == 302, old
         assert response.headers["location"] == new, old
+    # P3 built the screen, so /cash-flow is no longer a redirect: it renders its own page.
+    # The old placeholder URL still resolves — to the real page, not to a copy of Reports.
     response = client.get("/cash-flow", follow_redirects=False)
-    assert response.status_code == 302
-    assert response.headers["location"] == "/reports?from=cash-flow"
+    assert response.status_code == 200
+    page = client.get("/reports?from=cash-flow", follow_redirects=False)
+    assert page.status_code == 302
+    assert page.headers["location"] == "/cash-flow"
 
 
-def test_cash_flow_landing_is_reports_with_an_honest_notice(client):
+def test_cash_flow_page_renders_its_own_view(client):
     make_household(client)
     page = client.get("/cash-flow")
     assert page.status_code == 200
-    assert "Cash Flow is being rebuilt" in page.text
+    assert "cf-chart" in page.text
+    assert "Cash Flow is being rebuilt" not in page.text
     assert active_in(page.text, "/cash-flow")
     assert not active_in(page.text, "/reports")
 

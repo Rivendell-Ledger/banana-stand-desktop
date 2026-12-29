@@ -943,6 +943,9 @@
 
   form.addEventListener("keydown", async (event) => {
     if (event.key !== "Enter" || event.target.tagName !== "INPUT") return;
+    // The P3 inline planned cell owns its own Enter (and its own endpoint); this form-wide
+    // save would post every other cell's stale value over the one just typed.
+    if (event.target.closest(".bud-editor")) return;
     event.preventDefault();
     const target = event.target;
     if (target === incomeInput && cents(target.value) === cents(target.defaultValue)) {

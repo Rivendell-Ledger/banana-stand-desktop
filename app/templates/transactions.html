@@ -50,10 +50,17 @@
   {% endif %}
   {% if request.query_params.get('error') %}<div class="alert alert-error" role="alert">That entry needs an account, a merchant, and an amount.</div>{% endif %}
 
-  {% if duplicates %}
-  <div class="alert alert-info tx-dupe-banner" role="status">
+  {% if duplicates and dupes_dismissed != duplicates|length %}
+  <div class="alert alert-info tx-dupe-banner" role="status" data-dupe-banner>
     <span>{{ duplicates|length }} possible duplicate merchant{{ '' if duplicates|length == 1 else 's' }} — merging them keeps the reports clean.</span>
     <a class="btn btn-ghost btn-sm" href="/settings/merchants">Review</a>
+    <form method="post" action="/transactions/dupes/dismiss" class="tx-dupe-dismiss">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="count" value="{{ duplicates|length }}">
+      <input type="hidden" name="next" value="/transactions?{{ qs }}">
+      <button class="icon-btn" type="submit" aria-label="Dismiss the duplicate-merchant banner"
+              title="Dismiss until the list changes">×</button>
+    </form>
   </div>
   {% endif %}
 
@@ -230,7 +237,11 @@
          href="/transactions?view={{ v.id }}" title="{{ v.query }}">{{ v.name }}</a>
       {% endfor %}
       <details class="tx-menu-wrap" data-view-menu>
-        <summary class="tx-view-chip">＋ Save view</summary>
+        <summary class="tx-view-chip">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          Save view
+        </summary>
         <div class="tx-menu">
           <form method="post" action="/transactions/views" class="tx-save-view">
             <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -635,14 +646,15 @@
         {% endif %}
       </div>
 
-      <div class="tx-field">
-        <span class="tx-field-k">Date</span>
-        <button class="tx-value" type="button" data-edit="posted_on" data-value="{{ t.posted_on }}">{{ t.effective_on|datefmt }}{% if t.authorized_on and t.authorized_on != t.posted_on %} <span class="muted">· posted {{ t.posted_on|datefmt }}</span>{% endif %}</button>
-      </div>
-
-      <div class="tx-field">
-        <span class="tx-field-k">Account</span>
-        <a class="tx-value" href="/accounts/{{ t.account_id }}">{{ t.account_name }}</a>
+      <div class="tx-pair">
+        <div class="tx-field">
+          <span class="tx-field-k">Date</span>
+          <button class="tx-value" type="button" data-edit="posted_on" data-value="{{ t.posted_on }}">{{ t.effective_on|datefmt }}{% if t.authorized_on and t.authorized_on != t.posted_on %} <span class="muted">· posted {{ t.posted_on|datefmt }}</span>{% endif %}</button>
+        </div>
+        <div class="tx-field">
+          <span class="tx-field-k">Account</span>
+          <a class="tx-value" href="/accounts/{{ t.account_id }}">{{ t.account_name }}</a>
+        </div>
       </div>
 
       <div class="tx-field">
@@ -659,6 +671,7 @@
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <input type="hidden" name="field" value="category_id">
           <label class="sr-only" for="d-category">Category</label>
+          <span class="select-wrap">
           <select class="input" id="d-category" name="value" data-field-select>
             <option value="" {% if not t.category_id or t.category_name == 'Uncategorized' %}selected{% endif %}>Uncategorized</option>
             {% for group in category_groups %}
@@ -669,6 +682,8 @@
             </optgroup>
             {% endfor %}
           </select>
+          <svg class="select-caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg>
+          </span>
           <span class="hint" data-field-status></span>
         </form>
         <p class="field-hint">Filing a category asks once: apply it to every similar charge, or make a rule.</p>
@@ -692,19 +707,41 @@
         {% endif %}
       </div>
 
-      <div class="tx-field">
-        <span class="tx-field-k">Owner</span>
-        <form method="post" action="/transactions/{{ t.id }}/owner" class="tx-inline" data-field-form>
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <input type="hidden" name="next" value="/transactions?{{ qs }}&open={{ t.id }}">
-          <label class="sr-only" for="d-owner">Owner</label>
-          <select class="input" id="d-owner" name="value" data-field-select>
-            <option value="0" {% if not t.owner_person %}selected{% endif %}>Shared</option>
-            {% for m in members %}
-            <option value="{{ loop.index }}" {% if t.owner_person == loop.index %}selected{% endif %}>{{ m.display_name }}</option>
-            {% endfor %}
-          </select>
-        </form>
+      <div class="tx-pair">
+        <div class="tx-field">
+          <span class="tx-field-k">Owner</span>
+          <form method="post" action="/transactions/{{ t.id }}/owner" class="tx-inline" data-field-form>
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="next" value="/transactions?{{ qs }}&open={{ t.id }}">
+            <label class="sr-only" for="d-owner">Owner</label>
+            <span class="select-wrap">
+              <select class="input" id="d-owner" name="value" data-field-select>
+                <option value="0" {% if not t.owner_person %}selected{% endif %}>Shared</option>
+                {% for m in members %}
+                <option value="{{ loop.index }}" {% if t.owner_person == loop.index %}selected{% endif %}>{{ m.display_name }}</option>
+                {% endfor %}
+              </select>
+              <svg class="select-caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg>
+            </span>
+          </form>
+        </div>
+        <div class="tx-field">
+          <span class="tx-field-k">Needs review by</span>
+          <form method="post" action="/transactions/{{ t.id }}/needs-review" class="tx-inline" data-field-form>
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="next" value="/transactions?{{ qs }}&open={{ t.id }}">
+            <label class="sr-only" for="d-reviewer">Needs review by</label>
+            <span class="select-wrap">
+              <select class="input" id="d-reviewer" name="value" data-field-select>
+                <option value="0" {% if not t.needs_review_by %}selected{% endif %}>Anyone</option>
+                {% for m in members %}
+                <option value="{{ loop.index }}" {% if t.needs_review_by == loop.index %}selected{% endif %}>{{ m.display_name }}</option>
+                {% endfor %}
+              </select>
+              <svg class="select-caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg>
+            </span>
+          </form>
+        </div>
       </div>
 
       <div class="tx-field">
@@ -736,21 +773,6 @@
           <label class="sr-only" for="d-tag-name">New tag</label>
           <input class="input" id="d-tag-name" name="name" placeholder="Add a tag" autocomplete="off">
           <button class="btn btn-ghost btn-sm" type="submit">Add</button>
-        </form>
-      </div>
-
-      <div class="tx-field">
-        <span class="tx-field-k">Needs review by</span>
-        <form method="post" action="/transactions/{{ t.id }}/needs-review" class="tx-inline" data-field-form>
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <input type="hidden" name="next" value="/transactions?{{ qs }}&open={{ t.id }}">
-          <label class="sr-only" for="d-reviewer">Needs review by</label>
-          <select class="input" id="d-reviewer" name="value" data-field-select>
-            <option value="0" {% if not t.needs_review_by %}selected{% endif %}>Anyone</option>
-            {% for m in members %}
-            <option value="{{ loop.index }}" {% if t.needs_review_by == loop.index %}selected{% endif %}>{{ m.display_name }}</option>
-            {% endfor %}
-          </select>
         </form>
       </div>
 

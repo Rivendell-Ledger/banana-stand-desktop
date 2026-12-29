@@ -1,0 +1,234 @@
+{% extends "base.html" %}
+{% block title %}Cash Flow · {{ app_name }}{% endblock %}
+
+{% macro breakdown_block(block, title, side_key, base_qs) -%}
+<section class="card cf-breakdown" data-side="{{ side_key }}">
+  <div class="cf-breakdown-head">
+    <h2 class="card-title">{{ title }}</h2>
+    <div class="cf-breakdown-controls">
+      <div class="seg" role="tablist" aria-label="{{ title }} grouped by">
+        {% for d in dims %}
+        <a class="seg-item{{ ' is-active' if d.active }}" role="tab"
+           aria-selected="{{ 'true' if d.active }}"
+           href="{{ base_qs }}&dimension={{ d.key }}&side={{ side_key }}">{{ d.label }}</a>
+        {% endfor %}
+      </div>
+      <a class="btn btn-ghost btn-sm cf-share{{ ' is-on' if share }}"
+         href="{{ base_qs }}&dimension={{ dimension }}&side={{ side_key }}&share={{ '0' if share else '1' }}"
+         aria-pressed="{{ 'true' if share else 'false' }}"
+         title="Show each row as a share of the total">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+          <circle cx="7" cy="12" r="3.2"/><path d="M13 12h8M17 8v8"/>
+        </svg>
+        Share
+      </a>
+    </div>
+  </div>
+  <div class="cf-rows" role="table" aria-label="{{ title }} by {{ dimension }}">
+    <div class="cf-row-head" role="row">
+      <span role="columnheader">{{ dimension|capitalize }}</span>
+      <span role="columnheader" class="num">{{ 'Share' if share else 'Amount' }}</span>
+      <span role="columnheader" class="num">%</span>
+      <span role="columnheader" class="cf-row-barcol"><span class="sr-only">Share bar</span></span>
+    </div>
+    {% for row in block.rows %}
+    <a class="cf-row" role="row" href="{{ row.href or '#' }}"
+       {% if not row.href %}aria-disabled="true" tabindex="-1"{% endif %}
+       aria-label="{{ row.name }}: {{ row.cents|money_plain }}, {{ row.share_pct }}% of {{ title|lower }}">
+      <span class="cf-row-name" role="cell">
+        <span class="cf-emoji" aria-hidden="true">{{ row.emoji }}</span>
+        <span class="cf-name">{{ row.name }}</span>
+        {% if row.group and row.group not in ('—',) %}<span class="cf-row-group">{{ row.group }}</span>{% endif %}
+      </span>
+      <span class="cf-row-amt num" role="cell">
+        {% if share %}{{ '%.1f%%'|format(row.share_pct) }}{% else %}{{ row.cents|money }}{% endif %}
+      </span>
+      <span class="cf-row-pct num" role="cell">{% if share %}—{% else %}{{ '%.1f%%'|format(row.share_pct) }}{% endif %}</span>
+      <span class="cf-row-barcol" role="cell">
+        <span class="cf-bar"><span class="cf-bar-fill seg-{{ row.cls }}" data-pct="{{ row.share_pct }}"></span></span>
+      </span>
+    </a>
+    {% else %}
+    <p class="cf-empty">
+      {% if side_key == 'income' %}No income in this period.{% else %}No spending in this period.{% endif %}
+    </p>
+    {% endfor %}
+    {% if block.rows %}
+    <div class="cf-row cf-row-total" role="row">
+      <span class="cf-row-name" role="cell">Total {{ title|lower }}</span>
+      <span class="cf-row-amt num" role="cell">{{ block.total_cents|money }}</span>
+      <span class="cf-row-pct num" role="cell">{% if block.total_cents %}100.0%{% else %}—{% endif %}</span>
+      <span class="cf-row-barcol" role="cell"></span>
+    </div>
+    {% endif %}
+  </div>
+  {% if dimension == 'tag' %}
+  <p class="field-hint">A transaction can carry more than one tag, so a tagged row counts
+    in each of its tags and these rows can add up to more than the total.</p>
+  {% endif %}
+</section>
+{%- endmacro %}
+
+{% block content %}
+{% set chart = cf.chart %}
+
+<div class="page-head cf-head">
+  <div>
+    <h1>Cash Flow</h1>
+    <p class="sub">Money in, money out, and what the current month is on pace to finish at.</p>
+  </div>
+  <div class="head-actions">
+    {% with filter_action='/cash-flow', filter_clear='/cash-flow?granularity=' ~ cf.granularity ~ '&year=' ~ cf.year ~ '&period=' ~ cf.period,
+            filter_title='Cash Flow filters',
+            keep={'granularity': cf.granularity, 'year': cf.year, 'period': cf.period,
+                  'dimension': dimension, 'side': side, 'share': '1' if share else ''} %}
+      {% include "_cf_filters.html" %}
+    {% endwith %}
+    <div class="seg" role="tablist" aria-label="Granularity">
+      {% for g in granularities %}
+      <a class="seg-item{{ ' is-active' if g.active }}" role="tab"
+         aria-selected="{{ 'true' if g.active }}"
+         href="/cash-flow?granularity={{ g.key }}&year={{ cf.year }}{{ filters|urlencode_qs }}">{{ g.label }}</a>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<section class="card cf-chart-card">
+  <div class="cf-chart-head">
+    <div class="cf-yearnav">
+      <a class="icon-btn" href="/cash-flow?granularity={{ cf.granularity }}&year={{ cf.prev_year }}{{ filters|urlencode_qs }}"
+         aria-label="Previous year" title="Previous year">‹</a>
+      <span class="cf-year">{{ cf.year }}</span>
+      {% if cf.can_next %}
+      <a class="icon-btn" href="/cash-flow?granularity={{ cf.granularity }}&year={{ cf.next_year }}{{ filters|urlencode_qs }}"
+         aria-label="Next year" title="Next year">›</a>
+      {% else %}
+      <span class="icon-btn is-disabled" aria-disabled="true" title="That is next year — nothing to project yet">›</span>
+      {% endif %}
+    </div>
+    <div class="cf-legend" aria-hidden="true">
+      <span class="cf-key cf-key-in">Income</span>
+      <span class="cf-key cf-key-out">Expenses</span>
+      <span class="cf-key cf-key-net">Net</span>
+      <span class="cf-key cf-key-proj">Projection</span>
+    </div>
+    <button class="btn btn-ghost btn-sm" type="button" data-cf-table-toggle
+            aria-expanded="false" aria-controls="cf-data-table">Data table</button>
+  </div>
+
+  <div class="cf-chart-fade">
+  <div class="chart-scroll cf-chart-scroll">
+    <svg class="cf-chart" viewBox="0 0 {{ chart.width }} {{ chart.height }}"
+         preserveAspectRatio="xMinYMin meet" role="img"
+         aria-labelledby="cf-chart-title cf-chart-desc">
+      <title id="cf-chart-title">Cash flow for {{ cf.year }}</title>
+      <desc id="cf-chart-desc">Income above the line, expenses below it, the net line
+        across the year and a dashed projection for the period still in progress.
+        {% if cf.selected.projected %}The current period is projected from
+        {{ cf.selected.pace }}% through.{% endif %}</desc>
+
+      {% for tick in chart.ticks %}
+      <line class="cf-grid" x1="0" x2="{{ chart.width }}" y1="{{ tick.y }}" y2="{{ tick.y }}"></line>
+      <text class="cf-axis" x="4" y="{{ tick.y - 4 }}">{{ tick.label }}</text>
+      {% endfor %}
+      <line class="cf-zero" x1="0" x2="{{ chart.width }}" y1="{{ chart.zero }}" y2="{{ chart.zero }}"></line>
+
+      {% for bar in chart.bars %}
+      <g class="cf-bar-group{{ ' is-selected' if bar.is_selected }}{{ ' is-projected' if bar.projected }}"
+         tabindex="0" role="link" data-cf-bar="{{ bar.key }}"
+         data-href="/cash-flow?granularity={{ cf.granularity }}&year={{ cf.year }}&period={{ bar.key }}{{ filters|urlencode_qs }}"
+         aria-label="{{ bar.title }}">
+        <title>{{ bar.title }}</title>
+        <rect class="cf-hit" x="{{ bar.centre - 20 }}" y="0" width="40" height="{{ chart.height }}"></rect>
+        {% if bar.projected %}
+        <rect class="cf-income-proj" x="{{ bar.x }}" y="{{ bar.proj_income_y }}"
+              width="{{ bar.w }}" height="{{ bar.proj_income_h }}" rx="3"></rect>
+        <rect class="cf-expense-proj" x="{{ bar.x }}" y="{{ bar.expense_y }}"
+              width="{{ bar.w }}" height="{{ bar.proj_expense_h }}" rx="3"></rect>
+        {% endif %}
+        <rect class="cf-income" x="{{ bar.x }}" y="{{ bar.income_y }}"
+              width="{{ bar.w }}" height="{{ bar.income_h }}" rx="3"></rect>
+        <rect class="cf-expense" x="{{ bar.x }}" y="{{ bar.expense_y }}"
+              width="{{ bar.w }}" height="{{ bar.expense_h }}" rx="3"></rect>
+      </g>
+      {% endfor %}
+
+      {% if chart.net %}<polyline class="cf-net" points="{{ chart.net }}"></polyline>{% endif %}
+      {% if chart.proj %}<polyline class="cf-net-proj" points="{{ chart.proj }}"></polyline>{% endif %}
+
+      {% for label in chart.labels %}
+      <text class="cf-month" x="{{ label.x }}" y="{{ chart.height - 6 }}">{{ label.text }}</text>
+      {% endfor %}
+    </svg>
+  </div>
+  </div>
+  {% if cf.selected.projected %}
+  <p class="field-hint cf-proj-note">The dashed bars are this period's projection from
+    {{ cf.selected.pace }}% through — {{ cf.selected.income_proj_cents|money }} in and
+    {{ cf.selected.expense_proj_cents|money }} out if the pace holds. It is a projection,
+    not a total.</p>
+  {% endif %}
+
+  <div class="cf-data-table" id="cf-data-table" hidden>
+    <table class="tbl">
+      <caption class="sr-only">Cash flow by {{ cf.granularity_label|lower }}</caption>
+      <thead>
+        <tr><th scope="col">Period</th><th scope="col" class="num">Income</th>
+          <th scope="col" class="num">Expenses</th><th scope="col" class="num">Net</th>
+          <th scope="col">Projected</th></tr>
+      </thead>
+      <tbody>
+        {% for b in cf.buckets %}
+        <tr{% if b.is_selected %} class="is-selected"{% endif %}>
+          <th scope="row"><a href="{{ b.href }}">{{ b.label }}</a></th>
+          <td class="num">{{ b.income_cents|money }}</td>
+          <td class="num">{{ b.expense_cents|money }}</td>
+          <td class="num {{ 'pos' if b.net_cents >= 0 else 'neg' }}">{{ b.net_cents|money(signed=True) }}</td>
+          <td>{% if b.projected %}before {{ b.pace }}% · {{ b.income_proj_cents|money }} / {{ b.expense_proj_cents|money }}{% else %}—{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<div class="cf-period-head">
+  <h2>{{ cf.period_label }}</h2>
+  {% if cf.selected.projected %}<span class="pill pill-warn">in progress</span>{% endif %}
+  <span class="muted">{{ cf.start }} → {{ cf.end }}</span>
+</div>
+
+<section class="tile-row cf-tiles">
+  <div class="tile">
+    <p class="tile-label">Income</p>
+    <p class="tile-value pos">{{ cf.totals.income_cents|money }}</p>
+    {% if cf.selected.projected %}<p class="tile-note">projected {{ cf.totals.income_proj_cents|money }}</p>
+    {% else %}<p class="tile-note">{{ cf.selected.count }} transaction{{ '' if cf.selected.count == 1 else 's' }}</p>{% endif %}
+  </div>
+  <div class="tile">
+    <p class="tile-label">Expenses</p>
+    <p class="tile-value">{{ cf.totals.expense_cents|money }}</p>
+    {% if cf.selected.projected %}<p class="tile-note">projected {{ cf.totals.expense_proj_cents|money }}</p>
+    {% else %}<p class="tile-note">out of {{ cf.totals.income_cents|money }} in</p>{% endif %}
+  </div>
+  <div class="tile">
+    <p class="tile-label">Total savings</p>
+    <p class="tile-value {{ 'pos' if cf.totals.net_cents >= 0 else 'neg' }}">{{ cf.totals.net_cents|money(signed=True) }}</p>
+    <p class="tile-note">income − expenses</p>
+  </div>
+  <div class="tile">
+    <p class="tile-label">Savings rate</p>
+    <p class="tile-value">{% if cf.totals.savings_rate is not none %}{{ '%.1f%%'|format(cf.totals.savings_rate) }}{% else %}—{% endif %}</p>
+    <p class="tile-note">{% if cf.totals.savings_rate is not none %}of income kept{% else %}no income in this period{% endif %}</p>
+  </div>
+</section>
+
+{{ breakdown_block(breakdowns.income, 'Income', 'income', base_qs) }}
+{{ breakdown_block(breakdowns.expense, 'Expenses', 'expense', base_qs) }}
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/cashflow.js?v={{ asset_v }}" defer></script>
+{% endblock %}

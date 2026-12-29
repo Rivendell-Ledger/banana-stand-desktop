@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import calendar
-from datetime import date
+from datetime import date, timedelta
 from urllib.parse import urlencode
 
-from . import budgets, categories, db, money, spend
+from . import budgets, cashflow, categories, db, money, spend
 
 # The Display dropdown. "group" rolls each category up to its top-level parent.
 DIMENSIONS = {
@@ -589,3 +589,672 @@ def trend_scale(max_cents: int, ticks: int = 3) -> dict:
             for i in range(ticks + 1)
         ],
     }
+
+
+# ================================================================== P3: the report workspace
+#
+# Everything below reads `app/spend.py` (through `cashflow.rows_between`, which is the
+# ledger's own predicate), so a range's income and expenses are the same two numbers the
+# Dashboard, the ledger's summary, Cash Flow and the Budget header print.
+RANGE_PRESETS = (
+    ("this_month", "This month"),
+    ("last_month", "Last month"),
+    ("last_30", "Last 30 days"),
+    ("last_90", "Last 90 days"),
+    ("ytd", "Year to date"),
+    ("last_year", "Last year"),
+    ("all", "All time"),
+)
+RANGE_KEYS = {key for key, _ in RANGE_PRESETS}
+VIEWS = (
+    ("donut", "Donut"),
+    ("bars", "Bars"),
+    ("line", "Line over time"),
+    ("table", "Table"),
+    # The treemap is the pre-P3 `viz=treemap` URL; the geometry is the same squarify
+    # that has always drawn it, so keeping it costs nothing and removes no feature.
+    ("treemap", "Treemap"),
+)
+TABS = (
+    ("cashflow", "Cash flow"),
+    ("spending", "Spending"),
+    ("income", "Income"),
+)
+DIMENSION_LABELS = {
+    "category": ("Category", "categories"),
+    "group": ("Group", "groups"),
+    "merchant": ("Merchant", "merchants"),
+    "tag": ("Tag", "tags"),
+    "account": ("Account", "accounts"),
+}
+
+
+def normalize_tab(value: str | None, mode: str | None = None) -> str:
+    """The tab a URL asks for. `flow=income` keeps every pre-P3 link working."""
+    text = str(value or "").lower()
+    if text in {"cashflow", "cash-flow", "sankey"}:
+        return "cashflow"
+    if text in {"spending", "expense"}:
+        return "spending"
+    if text == "income":
+        return "income"
+    if mode == "income":
+        return "income"
+    return "cashflow"
+
+
+def normalize_view(value: str | None) -> str:
+    return value if value in {key for key, _ in VIEWS} else "donut"
+
+
+def _ledger_start(household_id: int) -> str | None:
+    row = db.query_one(
+        f"SELECT MIN({spend.EFFECTIVE}) AS d FROM transactions t"
+        " WHERE t.household_id = ? AND t.deleted_at IS NULL", (household_id,))
+    return row["d"] if row and row["d"] else None
+
+
+def resolve_range(household_id: int, params, today: date | None = None) -> dict:
+    """The report's date range: presets, a custom pair, or the old `?month=YYYY-MM`.
+
+    The previous period is the same length immediately before the range, which is what
+    the comparison column reads. Nothing is invented for a range the ledger cannot cover:
+    an "all time" report starts on the first row the household has.
+    """
+    today = today or db.local_today()
+    start_q = str(params.get("from") or "").strip()
+    end_q = str(params.get("to") or "").strip()
+    key = str(params.get("range") or "").strip()
+    month = str(params.get("month") or "").strip()
+
+    def iso_ok(text: str) -> bool:
+        try:
+            date.fromisoformat(text)
+            return True
+        except ValueError:
+            return False
+
+    if start_q and iso_ok(start_q):
+        start = start_q
+        end = end_q if iso_ok(end_q) else today.isoformat()
+        if end < start:
+            start, end = end, start
+        key, label = "custom", f"{date.fromisoformat(start):%b} {date.fromisoformat(start).day}, {start[:4]} – {date.fromisoformat(end):%b} {date.fromisoformat(end).day}, {end[:4]}"
+    elif key == "custom" and iso_ok(end_q):
+        end = end_q
+        start = _ledger_start(household_id) or end
+        key, label = "custom", "Custom range"
+    elif budgets.is_month(month):
+        # The strict YYYY-MM form: `2026-1` is a typo, not a month, and must fall back
+        # instead of reaching date() with a half-built string.
+        start, end = _month_bounds(month)
+        key, label = "month", budgets.month_label(month)
+    elif key in RANGE_KEYS and key not in {"this_month", "custom"}:
+        label = dict(RANGE_PRESETS)[key]
+        if key == "last_month":
+            prev = budgets.shift_month(budgets.month_key(today), -1)
+            start, end = _month_bounds(prev)
+            label = budgets.month_label(prev)
+        elif key == "last_30":
+            start, end = (today - timedelta(days=29)).isoformat(), today.isoformat()
+        elif key == "last_90":
+            start, end = (today - timedelta(days=89)).isoformat(), today.isoformat()
+        elif key == "ytd":
+            start, end = f"{today.year:04d}-01-01", today.isoformat()
+        elif key == "last_year":
+            start = f"{today.year - 1:04d}-01-01"
+            end = f"{today.year - 1:04d}-12-31"
+            label = str(today.year - 1)
+        else:  # all
+            start = _ledger_start(household_id) or today.replace(day=1).isoformat()
+            end = today.isoformat()
+    else:
+        start, end = _month_bounds(budgets.month_key(today))
+        key, label = "this_month", "This month"
+
+    span = (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
+    prev_end = date.fromisoformat(start) - timedelta(days=1)
+    prev_start = prev_end - timedelta(days=max(0, span - 1))
+    return {
+        "key": key,
+        "label": label,
+        "start": start,
+        "end": end,
+        "days": span,
+        "prev_start": prev_start.isoformat(),
+        "prev_end": prev_end.isoformat(),
+        "prev_label": f"{prev_start:%b} {prev_start.day} – {prev_end:%b} {prev_end.day}",
+        "presets": [{"key": k, "label": v, "active": k == key} for k, v in RANGE_PRESETS],
+        "query": urlencode({"range": key, "from": start, "to": end}),
+    }
+
+
+def _pct(numerator: int, denominator: int) -> float | None:
+    return round(numerator / denominator * 100, 1) if denominator else None
+
+
+def report_totals(household_id: int, start: str, end: str, filters: dict | None = None) -> dict:
+    rows = cashflow.rows_between(household_id, start, end, filters)
+    totals = spend.totals_from_rows(rows)
+    income, expense = int(totals["income_cents"]), int(totals["expense_cents"])
+    return {
+        "income_cents": income,
+        "expense_cents": expense,
+        "net_cents": income - expense,
+        "savings_rate": _pct(income - expense, income),
+        "count": int(totals["count"]),
+        "income_count": int(totals["income_count"]),
+        "expense_count": int(totals["expense_count"]),
+    }
+
+
+def compare(now: int, before: int, up_is_good: bool = False) -> dict:
+    """A delta pill: the change, and whether that change is good news."""
+    delta = now - before
+    pct = ((now - before) / before * 100) if before else None
+    tone = "flat"
+    if before:
+        tone = "pos" if (delta > 0) == up_is_good else ("neg" if delta else "flat")
+    return {"delta_cents": delta, "delta_pct": round(pct, 1) if pct is not None else None,
+            "tone": tone, "before_cents": before}
+
+
+def dimension_view(household_id: int, start: str, end: str, side: str, dimension: str,
+                   filters: dict | None = None, prev: tuple[str, str] | None = None,
+                   limit: int = 0) -> dict:
+    """Rows for one side and one dimension, with the previous period beside them."""
+    current = cashflow.breakdown(household_id, start, end, side, dimension, filters, limit)
+    before = {}
+    if prev:
+        previous = cashflow.breakdown(household_id, prev[0], prev[1], side, dimension, filters, limit)
+        before_breakdown = previous["rows"]
+        before = {row["key"]: int(row["cents"]) for row in before_breakdown}
+    for row in current["rows"]:
+        row["before_cents"] = before.get(row["key"], 0)
+        row["compare"] = compare(int(row["cents"]), row["before_cents"],
+                                 up_is_good=(side == "income"))
+    total_before = sum(before.values()) if dimension != "tag" else None
+    return {
+        **current,
+        "before_total_cents": total_before,
+        "compare_total": (compare(current["total_cents"], int(total_before),
+                                  up_is_good=(side == "income"))
+                          if total_before is not None else None),
+        "overlapping": dimension == "tag",
+    }
+
+
+def line_series(household_id: int, start: str, end: str, side: str, dimension: str,
+                filters: dict | None = None, limit: int = 5) -> dict:
+    """The Line-over-time view: the top dimensions as series across the range's months.
+
+    Buckets are calendar months clipped to the range, so a report for one month still
+    draws one point rather than an invented curve.
+    """
+    buckets: list[str] = []
+    cursor = date.fromisoformat(start).replace(day=1)
+    last = date.fromisoformat(end)
+    while cursor <= last:
+        buckets.append(f"{cursor.year:04d}-{cursor.month:02d}")
+        cursor = (cursor.replace(day=28) + timedelta(days=5)).replace(day=1)
+    if not buckets:
+        buckets = [start[:7]]
+
+    names, roots = cashflow._category_index(household_id)
+    tag_map = cashflow._tags_for_range(household_id, start, end) if dimension == "tag" else {}
+    totals: dict[str, int] = {}
+    cells: dict[tuple[str, str], int] = {}
+    labels: dict[str, str] = {}
+    for row in cashflow.rows_between(household_id, start, end, filters):
+        if (row["kind"] == "income") != (side == "income"):
+            continue
+        cents = int(row["amount_cents"])
+        amount = cents if side == "income" else -cents
+        bucket = (row["effective_on"] or "")[:7]
+        cat = names.get(row["category_id"]) if row["category_id"] is not None else None
+        if dimension == "merchant":
+            key = (row["merchant"] or "").strip().lower() or "no-merchant"
+            label = (row["merchant"] or "").strip() or "No merchant"
+        elif dimension == "group":
+            root = roots.get(row["category_id"], row["category_id"]) if row["category_id"] else None
+            key = f"g:{root}"
+            label = (names.get(root) or {}).get("name") or (cat or {}).get("name") or "Other"
+        elif dimension == "account":
+            key = f"a:{row['account_id']}"
+            label = row["account_name"] or "Account"
+        elif dimension == "tag":
+            label = (tag_map.get(row["txn_id"]) or ["No tag"])[0]
+            key = "t:" + label.lower()
+        else:
+            key = f"c:{row['category_id']}"
+            label = (cat or {}).get("name") or "Uncategorized"
+        labels[key] = label
+        totals[key] = totals.get(key, 0) + amount
+        cells[(bucket, key)] = cells.get((bucket, key), 0) + amount
+
+    ranked = sorted(totals, key=lambda k: -totals[k])
+    keep, tail = ranked[:limit], ranked[limit:]
+    series = []
+    for index, key in enumerate(keep):
+        values = [cells.get((b, key), 0) for b in buckets]
+        series.append({"key": key, "name": labels[key], "cls": index % 8,
+                       "values": [round(v / 100, 2) for v in values], "total_cents": totals[key]})
+    if tail:
+        values = [sum(cells.get((b, key), 0) for key in tail) for b in buckets]
+        series.append({"key": "other", "name": f"Other ({len(tail)})", "cls": 8,
+                       "values": [round(v / 100, 2) for v in values],
+                       "total_cents": sum(totals[key] for key in tail)})
+
+    peak = max([max(abs(v) for v in s["values"]) for s in series] + [1.0])
+    width, height, pad = 720, 220, 26
+    step = (width - pad * 2) / max(1, len(buckets) - 1)
+    for item in series:
+        points = []
+        for index, value in enumerate(item["values"]):
+            x = pad + index * step
+            y = height - pad - (value / peak) * (height - pad * 2)
+            points.append(f"{x:.1f},{y:.1f}")
+        item["points"] = " ".join(points)
+    return {
+        "labels": [{"x": round(pad + i * step, 1),
+                    "text": date.fromisoformat(b + "-01").strftime("%b")}
+                   for i, b in enumerate(buckets)],
+        "months": buckets,
+        "series": series,
+        "width": width, "height": height, "pad": pad,
+        "peak": peak,
+    }
+
+
+# ------------------------------------------------------------------ the Sankey
+SANKET_NODES = 9
+
+
+def _sankey_columns(income_rows: list[dict], expense_groups: list[dict],
+                    expense_categories: list[dict], depth: str) -> tuple[list[list[dict]], list[tuple]]:
+    """Build the four columns and the links between them.
+
+    Column 0 is where the income came from, column 1 the month's income, column 2 the
+    expense groups and — when the depth is "category" — column 3 the categories inside
+    those groups. A single-node column is the honest shape of a one-income household.
+    """
+    sources = [{"key": f"src{index}", "label": row["name"], "value": int(row["cents"]),
+                "cls": index % 8, "href": row.get("href", "")}
+               for index, row in enumerate(income_rows[:SANKET_NODES])]
+    tail = income_rows[SANKET_NODES:]
+    if tail:
+        sources.append({"key": "srcother", "label": f"Other ({len(tail)})",
+                        "value": sum(int(r["cents"]) for r in tail), "cls": 8, "href": ""})
+    income_total = sum(int(r["cents"]) for r in income_rows)
+    nodes_income = [{"key": "income", "label": "Income", "value": income_total, "tone": "income"}]
+
+    groups = [{"key": f"grp{index}", "label": row["name"], "value": int(row["cents"]),
+               "cls": index % 8, "tone": None, "href": row.get("href", "")}
+              for index, row in enumerate(expense_groups[:SANKET_NODES])]
+    group_tail = expense_groups[SANKET_NODES:]
+    if group_tail:
+        groups.append({"key": "grpother", "label": f"Other ({len(group_tail)})",
+                       "value": sum(int(r["cents"]) for r in group_tail), "cls": 8, "href": ""})
+
+    cat_nodes: list[dict] = []
+    links: list[tuple] = []
+    top_groups = expense_groups[:SANKET_NODES]
+    # Group rows carry their own bucket key (`g:<root>`), and a category row states the
+    # bucket it belongs to — so the parent link never depends on a display label matching.
+    group_keys = {row["key"]: f"grp{index}" for index, row in enumerate(top_groups)}
+    other_key = "grpother" if group_tail else None
+    if depth == "category":
+        # A category gets its own block only when it is big enough to carry a label;
+        # everything smaller is folded into its group's "Other". Eighteen unlabelled
+        # slivers read as confetti and say less than one honest Other row.
+        floor = max(1, int(sum(int(r["cents"]) for r in expense_categories) * 0.02))
+        order_of = {row["key"]: index for index, row in enumerate(expense_groups)}
+
+        def parent_of(row: dict) -> str | None:
+            """The block this category hangs from, or None when there is none to hang from."""
+            key = group_keys.get(row.get("parent_key") or "")
+            if key:
+                return key
+            # A category whose group has no block of its own belongs to that group's
+            # "Other (n)" block. With no such block it has no parent and is left out —
+            # drawing it would put a node under nothing and count it twice.
+            return other_key
+
+        # Group the children under their parent: a column ordered by value alone makes
+        # every ribbon cross every other one, which is unreadable even when it is right.
+        kept = [row for row in expense_categories
+                if int(row["cents"]) >= floor and parent_of(row) is not None]
+        kept.sort(key=lambda row: (order_of.get(row.get("parent_key") or "", 99),
+                                   -int(row["cents"])))
+        kept = kept[:SANKET_NODES + 2]
+        for index, row in enumerate(kept):
+            key = f"cat{index}"
+            cat_nodes.append({"key": key, "label": row["name"], "value": int(row["cents"]),
+                              "cls": index % 8, "href": row.get("href", "")})
+            parent = parent_of(row)
+            if parent:
+                links.append((parent, key, int(row["cents"])))
+        expense_categories = kept
+    expense_total = sum(int(r["cents"]) for r in expense_groups)
+    spent = expense_total
+    if spent < income_total:
+        groups.append({"key": "unspent", "label": "Unspent", "value": income_total - spent,
+                       "cls": None, "tone": "unspent", "href": ""})
+    columns = [sources, nodes_income, groups]
+    if depth == "category" and cat_nodes:
+        columns.append(cat_nodes)
+        # Whatever is left in a block after its category nodes (a hidden category, or a
+        # row below the label floor) is one honest "Other" node, so the column adds up to
+        # the group column instead of quietly losing money.
+        covered: dict = {}
+        for row in expense_categories:
+            parent = parent_of(row)
+            if parent:
+                covered[parent] = covered.get(parent, 0) + int(row["cents"])
+        blocks = [(f"grp{index}", int(row["cents"])) for index, row in enumerate(top_groups)]
+        if other_key:
+            blocks.append((other_key, sum(int(r["cents"]) for r in group_tail)))
+        for block_key, block_total in blocks:
+            rest = block_total - covered.get(block_key, 0)
+            if rest > 0:
+                key = f"rest{block_key}"
+                cat_nodes.append({"key": key, "label": "Other", "value": rest, "cls": 8, "href": ""})
+                links.append((block_key, key, rest))
+    return columns, links
+
+
+def sankey_flow(household_id: int, start: str, end: str, depth: str = "category",
+                filters: dict | None = None, width: int = 880, height: int = 420) -> dict:
+    """Income sources → Income → category groups → categories, as real geometry."""
+    try:
+        income = cashflow.breakdown(household_id, start, end, "income", "category", filters,
+                                    SANKET_NODES + 1)
+        groups = cashflow.breakdown(household_id, start, end, "expense", "group", filters,
+                                    SANKET_NODES + 1)
+        cats = (cashflow.breakdown(household_id, start, end, "expense", "category", filters,
+                                   SANKET_NODES * 2 + 1)
+                if depth == "category" else {"rows": []})
+    except Exception:  # a broken range must not 500 the page
+        return {"nodes": [], "links": [], "columns": [], "total_cents": 0,
+                "width": width, "height": height, "depth": depth}
+
+    columns, links = _sankey_columns(income["rows"], groups["rows"], cats["rows"], depth)
+    income_total = sum(int(r["cents"]) for r in income["rows"])
+    expense_total = sum(int(r["cents"]) for r in groups["rows"])
+    if income_total <= 0 and expense_total <= 0:
+        return {"nodes": [], "links": [], "columns": [], "total_cents": 0,
+                "width": width, "height": height, "depth": depth,
+                "income_cents": income_total, "expense_cents": expense_total}
+
+    # Every column has to carry the same total or the ribbons would not close: the
+    # income column is padded with "From savings" when spending ran past it.
+    deficit = max(0, expense_total - income_total)
+    if deficit:
+        columns[0].append({"key": "savings", "label": "From savings", "value": deficit,
+                           "tone": "savings", "cls": None, "href": ""})
+        links.append(("savings", "income", deficit))
+        columns[1][0]["value"] = expense_total
+    for node in columns[0]:
+        links.append((node["key"], "income", int(node["value"])))
+    for node in columns[2]:
+        links.append(("income", node["key"], int(node["value"])))
+
+    # The balance is measured on the two columns that always carry the whole flow: the
+    # sources (income + "From savings") and the uses (groups + "Unspent"). The category
+    # column is a further split of the groups, so it can be smaller by exactly the
+    # unspent money — which is not a leak, it is the point of the chart.
+    total = max(sum(int(n["value"]) for n in columns[0]),
+                sum(int(n["value"]) for n in columns[1]),
+                sum(int(n["value"]) for n in columns[2]))
+    gap = 8
+    node_w = 13
+    # Left and right gutters are as wide as their longest label, so the flow starts at
+    # the card's edge instead of floating in the middle on a phone.
+    def gutter(nodes: list[dict]) -> float:
+        return min(150.0, max(38.0, max((len(n["label"]) for n in nodes), default=4) * 6.2 + 12))
+
+    gutters = [gutter(columns[0]), 24.0, gutter(columns[2]),
+               gutter(columns[3]) if len(columns) > 3 else 0.0]
+    usable = width - node_w * len(columns) - (gutters[0] + gutters[-1])
+    step = usable / max(1, len(columns) - 1)
+    x_positions = [gutters[0]]
+    for index in range(1, len(columns)):
+        x_positions.append(x_positions[index - 1] + node_w + step)
+
+    scale = (height - gap * (max(len(c) for c in columns) - 1)) / max(1, total)
+    for _ in range(4):
+        tallest = max(sum(max(1.5, n["value"] * scale) for n in column)
+                      + gap * (len(column) - 1) for column in columns)
+        if tallest <= height:
+            break
+        scale *= (height - 2) / tallest
+
+    position: dict[str, dict] = {}
+    for index, column in enumerate(columns):
+        column_height = sum(max(1.5, n["value"] * scale) for n in column) + gap * (len(column) - 1)
+        y = (height - column_height) / 2
+        for node in column:
+            node["x"] = round(x_positions[index], 1)
+            node["w"] = node_w
+            node["y"] = round(y, 2)
+            node["h"] = round(max(1.5, node["value"] * scale), 2)
+            node["col"] = index
+            node["share_pct"] = round(node["value"] / total * 100, 1) if total else 0
+            node["label_left"] = index >= len(columns) - 1
+            position[node["key"]] = node
+            y += node["h"] + gap
+
+    out_cursor = {key: node["y"] for key, node in position.items()}
+    in_cursor = {key: node["y"] for key, node in position.items()}
+    links = [link for link in links if link[2] > 0 and link[0] in position and link[1] in position]
+    ribbons = []
+    for source_key, target_key, cents in sorted(
+            links, key=lambda link: (position[link[1]]["y"], position[link[0]]["y"])):
+        source, target = position[source_key], position[target_key]
+        thickness = max(0.7, cents * scale)
+        y0, y1 = out_cursor[source_key], in_cursor[target_key]
+        out_cursor[source_key] += thickness
+        in_cursor[target_key] += thickness
+        x0 = source["x"] + node_w
+        x1 = target["x"]
+        mid = (x0 + x1) / 2
+        ribbons.append({
+            "d": (f"M{x0:.1f},{y0:.1f} C{mid:.1f},{y0:.1f} {mid:.1f},{y1:.1f} {x1:.1f},{y1:.1f}"
+                  f" L{x1:.1f},{y1 + thickness:.1f} C{mid:.1f},{y1 + thickness:.1f}"
+                  f" {mid:.1f},{y0 + thickness:.1f} {x0:.1f},{y0 + thickness:.1f} Z"),
+            "cls": target.get("cls"), "tone": target.get("tone"),
+            "src": source["label"], "dst": target["label"],
+            "href": target.get("href") or "",
+            "title": f"{source['label']} → {target['label']} · {money.format_money(int(cents))}",
+        })
+
+    def clean(column: list[dict]) -> list[dict]:
+        out = []
+        for node in column:
+            item = {k: v for k, v in node.items() if k != "key"}
+            item["label_x"] = (node["x"] - 7) if (node.get("col") == len(columns) - 1) else (node["x"] + node_w + 7)
+            item["anchor"] = "end" if node.get("col") == len(columns) - 1 else "start"
+            item["show_label"] = node["h"] >= 13
+            out.append(item)
+        return out
+
+    return {
+        "columns": [clean(column) for column in columns],
+        "nodes": [node for column in columns for node in clean(column)],
+        "links": ribbons,
+        "width": width, "height": height,
+        "depth": depth,
+        "total_cents": total,
+        "income_cents": income_total,
+        "expense_cents": expense_total,
+        "deficit_cents": deficit,
+        "left_cents": sum(int(n["value"]) for n in columns[0]),
+        "right_cents": sum(int(n["value"]) for n in columns[2]),
+        "category_cents": (sum(int(n["value"]) for n in columns[3])
+                           if len(columns) > 3 else None),
+    }
+
+
+def sankey_svg(flow: dict, title: str = "Cash flow") -> str:
+    """A standalone SVG of a Sankey, for the download link (no template, no JS)."""
+    if not flow or not flow.get("links"):
+        return f'<svg xmlns="http://www.w3.org/2000/svg" width="480" height="80"><text x="12" y="44">{title}: no data</text></svg>'
+    from html import escape
+    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{flow["width"]}" height="{flow["height"]}"'
+             f' viewBox="0 0 {flow["width"]} {flow["height"]}" role="img">',
+             f"<title>{escape(title)}</title>"]
+    for link in flow["links"]:
+        parts.append(f'<path d="{link["d"]}" fill="#8a8f98" fill-opacity="0.45"><title>'
+                     f'{escape(link["title"])}</title></path>')
+    for node in flow["nodes"]:
+        parts.append(f'<rect x="{node["x"]}" y="{node["y"]}" width="{node["w"]}" height="{node["h"]}"'
+                     f' rx="2" fill="#c9a227"><title>{escape(node["label"])}</title></rect>')
+        if node.get("show_label"):
+            parts.append(f'<text x="{node["label_x"]}" y="{node["y"] + node["h"] / 2 + 3.5:.1f}"'
+                         f' text-anchor="{node["anchor"]}" font-family="sans-serif" font-size="11"'
+                         f' fill="#333">{escape(node["label"])}</text>')
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+# ------------------------------------------------------------------ saved reports
+def list_saved(household_id: int) -> list[dict]:
+    rows = db.query_all(
+        "SELECT id, name, query, created_at, updated_at FROM saved_reports"
+        " WHERE household_id = ? ORDER BY name COLLATE NOCASE", (household_id,))
+    return [dict(r) for r in rows]
+
+
+def save_report(household_id: int, name: str, query: str, user_id: int | None = None) -> int:
+    name = (name or "").strip()[:60]
+    if not name:
+        raise ValueError("A saved report needs a name.")
+    now = db.utcnow()
+    return db.execute(
+        "INSERT INTO saved_reports(household_id, user_id, name, query, created_at, updated_at)"
+        " VALUES (?,?,?,?,?,?)", (household_id, user_id, name, query or "", now, now))
+
+
+def rename_report(household_id: int, report_id: int, name: str) -> bool:
+    name = (name or "").strip()[:60]
+    if not name:
+        raise ValueError("A saved report needs a name.")
+    row = db.query_one("SELECT id FROM saved_reports WHERE id = ? AND household_id = ?",
+                       (int(report_id), household_id))
+    if row is None:
+        return False
+    db.execute("UPDATE saved_reports SET name = ?, updated_at = ? WHERE id = ? AND household_id = ?",
+               (name, db.utcnow(), int(report_id), household_id))
+    return True
+
+
+def delete_report(household_id: int, report_id: int) -> bool:
+    row = db.query_one("SELECT id FROM saved_reports WHERE id = ? AND household_id = ?",
+                       (int(report_id), household_id))
+    if row is None:
+        return False
+    db.execute("DELETE FROM saved_reports WHERE id = ? AND household_id = ?",
+               (int(report_id), household_id))
+    return True
+
+
+def view_rows(household_id: int, params, today: date | None = None) -> dict:
+    """The whole Reports page as one dict — the tabs, the tiles and the two panels."""
+    from . import cashflow as cf
+    today = today or db.local_today()
+    date_range = resolve_range(household_id, params, today)
+    filters = cf.filters_from(params)
+    tab = normalize_tab(params.get("tab"), params.get("flow"))
+    side = "income" if tab == "income" else "expense"
+    dimension = cf.normalize_dimension(params.get("group"))
+    view = normalize_view(params.get("viz"))
+    compare_on = str(params.get("compare") or "") in {"1", "on", "true"}
+    depth = "group" if str(params.get("sankey")) == "group" else "category"
+
+    totals = report_totals(household_id, date_range["start"], date_range["end"], filters)
+    before = report_totals(household_id, date_range["prev_start"], date_range["prev_end"], filters)
+    tiles = {
+        "income": {"now": totals["income_cents"], "compare": compare(totals["income_cents"], before["income_cents"], True)},
+        "expense": {"now": totals["expense_cents"], "compare": compare(totals["expense_cents"], before["expense_cents"], False)},
+        "net": {"now": totals["net_cents"], "compare": compare(totals["net_cents"], before["net_cents"], True)},
+        "rate": {"now": totals["savings_rate"], "before": before["savings_rate"]},
+    }
+    rows = dimension_view(household_id, date_range["start"], date_range["end"], side, dimension,
+                          filters, (date_range["prev_start"], date_range["prev_end"]),
+                          limit=26)
+    pie = breakdown_pie([{**r, "spent_cents": r["cents"], "prev_cents": r["before_cents"],
+                          "delta_cents": r["compare"]["delta_cents"],
+                          "delta_pct": r["compare"]["delta_pct"]}
+                         for r in rows["rows"]])
+    if view == "line":
+        series = line_series(household_id, date_range["start"], date_range["end"], side,
+                             dimension, filters)
+    else:
+        series = None
+    if view == "treemap":
+        pie = treemap_rects(pie)
+    flow = None
+    if tab == "cashflow":
+        flow = sankey_flow(household_id, date_range["start"], date_range["end"], depth, filters)
+
+    # The period's own facts — the same three numbers the old "This month" card printed,
+    # now for whatever range is open.
+    counted = cashflow.rows_between(household_id, date_range["start"], date_range["end"], filters)
+    side_rows = [r for r in counted if (r["kind"] == "income") == (side == "income")]
+    signed = [r for r in side_rows
+              if (int(r["amount_cents"]) > 0 if side == "income" else int(r["amount_cents"]) < 0)]
+    largest = None
+    if signed:
+        pick = (max(signed, key=lambda r: int(r["amount_cents"])) if side == "income"
+                else min(signed, key=lambda r: int(r["amount_cents"])))
+        largest = {"name": pick["merchant"] or "Unknown",
+                   "amount_cents": abs(int(pick["amount_cents"])),
+                   "on_label": (pick["effective_on"] or "")[5:].replace("-", "/")}
+    total_side = totals["income_cents"] if side == "income" else totals["expense_cents"]
+    facts = {
+        "largest": largest,
+        "avg_cents": (total_side // len(side_rows)) if side_rows else 0,
+        "count": len(side_rows),
+        "txn_count": totals["count"],
+        "mode": side,
+    }
+    trend = _trend_for_page(household_id)
+    label = DIMENSION_LABELS[dimension]
+    return {
+        "tab": tab,
+        "tabs": [{"key": k, "label": v, "active": k == tab} for k, v in TABS],
+        "views": [{"key": k, "label": v, "active": k == view} for k, v in VIEWS],
+        "view": view,
+        "side": side,
+        "dimension": dimension,
+        "dimension_label": label[0],
+        "dimension_plural": label[1],
+        "compare": compare_on,
+        "depth": depth,
+        "range": date_range,
+        "totals": totals,
+        "before": before,
+        "tiles": tiles,
+        "rows": rows,
+        "pie": pie,
+        "series": series,
+        "sankey": flow,
+        "filters": filters,
+        "filter_labels": cf.filter_labels(household_id, filters),
+        "filters_active": bool(filters),
+        "overlapping": dimension == "tag",
+        "saved": list_saved(household_id),
+        "query": params.get("__query", ""),
+        "facts": facts,
+        "trend": trend["rows"],
+        "max_bar": trend["top_cents"],
+        "trend_scale": trend["ticks"],
+        "today": today.isoformat(),
+    }
+
+
+def _trend_for_page(household_id: int) -> dict:
+    """The last-12-months strip: the same numbers, with the axis the old card used."""
+    rows = trend(household_id, 12)
+    scale = trend_scale(max([row["expense_cents"] for row in rows] + [1]))
+    return {"rows": rows, "top_cents": scale["top_cents"], "ticks": scale["ticks"]}

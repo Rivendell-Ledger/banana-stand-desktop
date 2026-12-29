@@ -1931,7 +1931,11 @@ html.is-private .donut,
 html.is-private .curve,
 html.is-private .flow-plot,
 html.is-private .spend-plot,
-html.is-private .trend-plot {
+html.is-private .trend-plot,
+/* P3's charts: the Cash Flow bars (axis ticks live inside the SVG, so blurring the
+   plot takes them too) and the Reports line chart. */
+html.is-private .cf-chart,
+html.is-private .rpt-line {
   filter: blur(7px);
   user-select: none;
   pointer-events: none;

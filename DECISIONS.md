@@ -4,6 +4,67 @@ One line per judgment call. The desktop tree gained this file at Stand 2.0.1 P0 
 server tree's log is the long one (`/root/banana-stand/DECISIONS.md`); everything that touches
 shared code is recorded in both.
 
+## Budget, Cash Flow and Reports (P3, Stand 2.0.1) — 2026-12-29
+
+- **One definition of money, three new screens.** Cash Flow and Reports read
+  `app/spend.py` through `cashflow.rows_between`, which is `txns._where` — the ledger's own
+  predicate — plus the canonical effective-date range. A filter cannot mean one thing on
+  Cash Flow and another on the Transactions page, and the four tiles on both new screens are
+  `spend.totals_from_rows` over exactly the rows the breakdowns group.
+- **The Budget table is still the envelope engine.** `budgets.grid` gained `groups`, `pace_pct`,
+  `income_section` and `panel_data` and lost nothing: `carried`, `remaining`, rollover,
+  copy-previous, auto-budget, hide-from-budget, safe-to-spend and `left_to_budget_cents` all
+  keep their old meaning (and their old tests). A group row's totals are the sum of its rows by
+  construction, and `all_spent_cents` remains the month's canonical spend — the table's rows
+  plus the "Not in this table" line add up to it.
+- **Category-only budgeting, deliberately.** The Settings popover says so in one line: flexible
+  group budgets would need a second definition of "planned", and the engine plans one envelope
+  per category. Rollover stays a per-category flag on the envelope it belongs to.
+- **Planned income is still `monthly_plans.expected_income_cents`, one number per month.** The
+  Income section prints it against `spend.totals().income_cents` and lists the income
+  categories' actuals underneath as information — there is no second plan to disagree with.
+- **Every plan write is undoable, and the undo is exact.** `/budget/set` records the previous
+  state of every month it touches in `budget_applies` and the toast's Undo replays it; "apply to
+  all future months" writes 24 months and the same undo removes the months it created. A
+  zero-cent plan deletes the row, exactly as the old form did.
+- **The pace tick exists only in the month being lived in.** `pace_pct` answers None for a
+  finished or a future month: a tick on a closed month is a second, wrong "actual".
+- **Collapse state, "hide zero rows" and saved reports are database rows.**
+  `ui_state(user_id, key, value)` holds the first two, `saved_reports` the third (a name plus the
+  report's own query string, so the URL stays the source of truth — the same shape as the
+  ledger's saved views). Nothing server-backed went into localStorage.
+- **A group with nothing in it is one line, not an empty section.** It still offers its
+  "Show N unbudgeted" reveal, so a plan can be started for a category that has never been used.
+- **Cash Flow projects only the period in progress, and labels it.** `_pace` scales the
+  in-progress bucket by days elapsed; the bars are outlined, dashed and captioned as a
+  projection, and the tiles keep the actuals beside the projected figure. A finished period is
+  never projected.
+- **The chart's geometry is server-side SVG.** Axis labels live inside the blurred SVG (so
+  privacy mode covers them), the bars are focusable `role="link"` groups with Enter/Space, and a
+  data-table toggle carries the same numbers for a screen reader or a keyboard.
+- **Reports is a range, not a month.** `range` presets plus `from`/`to` resolve to a period and
+  the previous period of the same length; `?month=` still means that calendar month, so every
+  pre-P3 link works. `flow=income` is the Income tab, `viz=` is still the view, `group=` is still
+  the dimension (now category, group, merchant, tag or account).
+- **The Sankey is four columns and it has to balance.** Income sources → Income → category
+  groups → categories. "From savings" appears when spending ran past income, "Unspent" when it
+  did not; a category is drawn only when it is big enough to carry a label (2% of the period),
+  and the rest folds into its group's Other — eighteen unlabelled slivers read as confetti.
+  `left_cents` (sources) always equals `right_cents` (groups); the category column is a further
+  split, so it can be smaller by exactly the unspent money.
+- **A tag can be on two rows of the same report.** Grouping by tag counts a transaction once per
+  tag, so those rows can add up to more than the total; the page says so instead of hiding it.
+- **Downloads are real files.** `/reports/chart.svg` renders the Sankey server-side with
+  `Content-Disposition: attachment`; the PNG is drawn from that SVG in the browser onto a canvas
+  (no library, no inline script); `/reports/view.csv` and `/budget/export.csv` state their own
+  totals so a spreadsheet can be checked against the page.
+- **The inline planned cell owns Enter.** The legacy whole-form save in `app.js` still serves the
+  no-JS path (the hidden `cat_<id>` inputs are there for it), but it no longer fires from inside
+  `.bud-editor` — it posted every other cell's last value over the one just typed.
+- **`/cash-flow` is a page, and the placeholder URL redirects to it.** `/reports?from=cash-flow`
+  302s to `/cash-flow` (keeping the view parameters it understands), so the P1 landing URL still
+  resolves to the real screen instead of a notice.
+
 ## Transactions (P2, Stand 2.0.1) — 2026-12-29
 
 - **One predicate for the list, the panel and the chart.** `txns._where` grew the multi-select
