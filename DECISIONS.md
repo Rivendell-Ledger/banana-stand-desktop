@@ -1,0 +1,54 @@
+# Decisions
+
+One line per judgment call. The desktop tree gained this file at Stand 2.0.1 P0 — the live
+server tree's log is the long one (`/root/banana-stand/DECISIONS.md`); everything that touches
+shared code is recorded in both.
+
+## Data truth (P0, Stand 2.0.1) — 2026-12-28
+
+The reconciliation with Monarch found three things the Stand got wrong about its own data —
+the date a charge belongs to, the sign of a liability payment, and what an account is called —
+plus one missing dimension (category groups). These are the calls behind the fix.
+
+- **A transaction has two provider dates and one effective date.** Plaid's `date` is when the
+  bank posted it; `authorized_date` is when the household made the charge, which is the date
+  every aggregator shows. `transactions.authorized_on` stores the second (nullable: a manual
+  row or a CSV import never has one) and `spend.EFFECTIVE` —
+  `COALESCE(t.authorized_on, t.posted_on)` — is the single expression every report, budget,
+  trend, alert, recurring match, sort and date filter reads. Two pages disagreeing about which
+  month a charge was in is now a bug in one string.
+- **The posted date is still stored, and still exported.** `posted_on` never moves: it is the
+  bank's fact, the CSV fingerprint's input, and a column in the report export (`Date` is the
+  effective date, `Posted` and `Authorized` ride beside it). A statement is filed by the posted
+  date; the household thinks in the effective one.
+- **Two places deliberately keep `posted_on`.** The credit-card balance reconstruction
+  (`performance.card_totals`) walks back from today's *posted* balance, so the day a charge
+  posts is the day the balance moved. And the CSV import's dedupe fingerprint is an identity
+  hash — changing its date input would re-admit every already-imported row.
+- **The backfill is a repair command, not a migration.** It needs Plaid, so it lives in
+  `python -m app.repair --authorized-on [--apply]`: a fresh read-only cursor into memory, then
+  `UPDATE transactions SET authorized_on = ?` matched on the provider transaction id and only
+  where Plaid reports an authorised date. No other column is in the statement, so category,
+  notes, splits, review state and transfer links cannot move.
+- **A liability's sign says which way the debt moved.** Stated once: on a liability, a payment
+  (debt down) is **positive** and interest or a fee (debt up) is **negative**; a card purchase
+  is negative because it raised the debt. Credit cards already obeyed this. Loans and
+  mortgages did not, because institutions print a payment with opposite signs — so
+  `plaid_sync.signed_amount` signs a lender row by *what it is* (PFC `LOAN_PAYMENTS`/`TRANSFER`
+  = a payment, positive) rather than by what the provider printed. A payload with no PFC keeps
+  the provider's sign: unknown is not an excuse to guess.
+- **The sign repair cannot move a money total.** The repaired rows are transfers, which every
+  aggregate already excludes; net worth and safe-to-spend come from balances, not from rows.
+  The repo's tests prove it by diffing `spend.totals` before and after.
+- **Owner 0 means Shared, and 1 was never a choice.** A new account is created Shared; the
+  migration reads the old schema default as Shared too. Picking a person writes 1 or 2, and
+  the retirement engine already read 0 as person 1, so no RMD moves.
+- **One display name, one helper, and the bank's name stays the subtitle.** `accounts.display_name`
+  is what `networth.account_label()` returns and what every page prints; `name` remains the
+  provider's string so a rename never destroys where the account came from. No live account is
+  renamed by the migration: guessing a name is worse than a bank's own ugly one.
+- **Category groups are a second dimension, not a re-file.** Fifteen groups in Monarch's order,
+  `categories.group_name` plus a `category_groups` table (the order lives in the table, not in
+  the enum). The seed maps every shipped category by name and falls back on kind (income →
+  Income, transfer → Transfers, else Other), writes only into a NULL, and never renames,
+  re-parents or re-files anything. Archived categories keep their group.

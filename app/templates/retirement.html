@@ -110,7 +110,7 @@
             <select class="input" id="acct{{ i + 1 }}" name="savings_acct_{{ i + 1 }}">
               <option value="">First brokerage account</option>
               {% for a in account_rows %}
-              <option value="{{ a.id }}" {% if inc.savings_account_id == a.id %}selected{% endif %}>{{ a.name }}</option>
+              <option value="{{ a.id }}" {% if inc.savings_account_id == a.id %}selected{% endif %}>{{ a.label }}</option>
               {% endfor %}
             </select>
           </div>
@@ -232,7 +232,7 @@
       </div>
       {% for a in account_rows if a.type == 'brokerage' %}
       <div class="field">
-        <label for="b{{ a.id }}">{{ a.name }} basis <span class="optional">$</span></label>
+        <label for="b{{ a.id }}">{{ a.label }} basis <span class="optional">$</span></label>
         <input class="input" id="b{{ a.id }}" name="basis_acct_{{ a.id }}" inputmode="decimal"
                value="{{ '%.2f'|format((plan.basis_by_account or {}).get(a.id|string)) if (plan.basis_by_account or {}).get(a.id|string) not in (none, '') else '' }}"
                placeholder="{{ '%.0f'|format(a.value_cents / 100 * (plan.taxable_basis_pct or 0) / 100) }}">
@@ -455,7 +455,7 @@
       <tbody>
         {% for a in account_rows %}
         <tr>
-          <td data-label="Account">{{ a.name }}</td>
+          <td data-label="Account">{{ a.label }}</td>
           <td data-label="Type"><span class="chip chip-muted">{{ a.type_label }}</span></td>
           <td class="num" data-label="Today">{{ a.value_cents|money }}</td>
           <td class="num" data-label="At retirement">{{ (at_ret.get(a.id) if at_ret else a.value_cents)|money }}</td>

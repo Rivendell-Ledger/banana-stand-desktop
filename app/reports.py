@@ -373,14 +373,14 @@ def month_summary(household_id: int, month: str, group: str = "category",
             {
                 "name": largest["merchant"] or "Unknown",
                 "amount_cents": abs(int(largest["amount_cents"])),
-                "on": largest["posted_on"],
-                "on_label": date.fromisoformat(largest["posted_on"]).strftime("%m/%d"),
+                "on": largest["effective_on"],
+                "on_label": date.fromisoformat(largest["effective_on"]).strftime("%m/%d"),
             }
             if largest else None
         ),
         "txn_count": db.query_one(
-            """SELECT COUNT(*) AS n FROM transactions WHERE household_id = ? AND posted_on BETWEEN ? AND ?
-               AND deleted_at IS NULL""",
+            f"""SELECT COUNT(*) AS n FROM transactions t WHERE t.household_id = ?
+                  AND {spend.EFFECTIVE} BETWEEN ? AND ? AND t.deleted_at IS NULL""",
             (household_id, start, end),
         )["n"],
     }
@@ -558,7 +558,9 @@ def export_rows(household_id: int, start: str, end: str) -> list[dict]:
         else:
             category = (names.get(cat_id) or {}).get("name") or "Deleted category"
         out.append({
+            "effective_on": row["effective_on"],
             "posted_on": row["posted_on"],
+            "authorized_on": row["authorized_on"],
             "merchant": row["merchant"],
             "amount_cents": int(row["amount_cents"]),
             "category": category,
@@ -568,7 +570,9 @@ def export_rows(household_id: int, start: str, end: str) -> list[dict]:
             "is_split": bool(row["is_split"]),
             "txn_id": row["txn_id"],
         })
-    out.sort(key=lambda r: (r["posted_on"], r["txn_id"]))
+    # Effective date first, so the file reads in the order the month happened; the
+    # posted date travels beside it because a bank statement is filed by that one.
+    out.sort(key=lambda r: (r["effective_on"] or r["posted_on"], r["txn_id"]))
     return out
 
 

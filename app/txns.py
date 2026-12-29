@@ -101,10 +101,10 @@ def _where(household_id: int, f: dict[str, Any]) -> tuple[str, list[Any]]:
         )
         params.extend([household_id, f["tag"]])
     if f.get("from"):
-        clauses.append("t.posted_on >= ?")
+        clauses.append(f"{spend.EFFECTIVE} >= ?")
         params.append(f["from"])
     if f.get("to"):
-        clauses.append("t.posted_on <= ?")
+        clauses.append(f"{spend.EFFECTIVE} <= ?")
         params.append(f["to"])
     if f.get("pending") in ("0", "1"):
         clauses.append("t.is_pending = ?")
@@ -152,7 +152,8 @@ def list_transactions(
 
     total_row = db.query_one(f"SELECT COUNT(*) AS n, COALESCE(SUM(t.amount_cents), 0) AS total FROM transactions t WHERE {where}", tuple(params))
     rows = db.query_all(
-        f"""SELECT t.*, a.name AS account_name, a.type AS account_type,
+        f"""SELECT t.*, COALESCE(t.authorized_on, t.posted_on) AS effective_on,
+                   COALESCE(a.display_name, a.name) AS account_name, a.type AS account_type,
                    c.name AS category_name, c.kind AS category_kind,
                    (SELECT COUNT(*) FROM transaction_splits s WHERE s.transaction_id = t.id) AS split_count,
                    (SELECT COALESCE(SUM(s.amount_cents), 0) FROM transaction_splits s WHERE s.transaction_id = t.id) AS split_total,
@@ -162,7 +163,7 @@ def list_transactions(
             JOIN accounts a ON a.id = t.account_id
             LEFT JOIN categories c ON c.id = t.category_id
             WHERE {where}
-            ORDER BY t.posted_on DESC, t.id DESC
+            ORDER BY {spend.EFFECTIVE} DESC, t.id DESC
             LIMIT ? OFFSET ?""",
         tuple(params + [per_page, offset]),
     )
@@ -183,7 +184,8 @@ def list_transactions(
 
 def get_transaction(household_id: int, txn_id: int) -> dict | None:
     row = db.query_one(
-        """SELECT t.*, a.name AS account_name, a.type AS account_type,
+        """SELECT t.*, COALESCE(t.authorized_on, t.posted_on) AS effective_on,
+                  COALESCE(a.display_name, a.name) AS account_name, a.type AS account_type,
                   c.name AS category_name, c.kind AS category_kind
            FROM transactions t
            JOIN accounts a ON a.id = t.account_id
@@ -342,7 +344,9 @@ def restore_many(household_id: int, ids: Iterable[int]) -> int:
 
 def list_deleted(household_id: int) -> list[dict]:
     rows = db.query_all(
-        """SELECT t.*, a.name AS account_name FROM transactions t
+        """SELECT t.*, COALESCE(t.authorized_on, t.posted_on) AS effective_on,
+                  COALESCE(a.display_name, a.name) AS account_name
+           FROM transactions t
            JOIN accounts a ON a.id = t.account_id
            WHERE t.household_id = ? AND t.deleted_at IS NOT NULL
            ORDER BY t.deleted_at DESC LIMIT 200""",
@@ -360,13 +364,16 @@ def _peer_candidates(household_id: int, row: dict, window_days: int = PAIR_WINDO
     would hide that purchase from every report.
     """
     rows = db.query_all(
-        """SELECT id, account_id, amount_cents, posted_on FROM transactions
+        """SELECT id, account_id, amount_cents,
+                  COALESCE(authorized_on, posted_on) AS effective_on
+           FROM transactions
            WHERE household_id = ? AND deleted_at IS NULL AND is_transfer = 1
              AND transfer_peer_id IS NULL AND id <> ? AND account_id <> ?
              AND amount_cents = ?
-             AND posted_on BETWEEN date(?, ?) AND date(?, ?)""",
+             AND COALESCE(authorized_on, posted_on) BETWEEN date(?, ?) AND date(?, ?)""",
         (household_id, row["id"], row["account_id"], -int(row["amount_cents"]),
-         row["posted_on"], f"-{int(window_days)} day", row["posted_on"], f"+{int(window_days)} day"),
+         row["effective_on"], f"-{int(window_days)} day", row["effective_on"],
+         f"+{int(window_days)} day"),
     )
     return [dict(r) for r in rows]
 
@@ -382,7 +389,8 @@ def pair_transfers(household_id: int, txn_id: int | None,
     if not txn_id:
         return None
     row = db.query_one(
-        "SELECT id, account_id, amount_cents, posted_on, is_transfer, transfer_peer_id"
+        "SELECT id, account_id, amount_cents, transfer_peer_id, is_transfer,"
+        " COALESCE(authorized_on, posted_on) AS effective_on"
         " FROM transactions WHERE id = ? AND household_id = ? AND deleted_at IS NULL",
         (int(txn_id), household_id),
     )
@@ -422,7 +430,8 @@ def link_unmatched_transfers(household_id: int, window_days: int = PAIR_WINDOW_D
     """
     rows = db.query_all(
         "SELECT id FROM transactions WHERE household_id = ? AND deleted_at IS NULL"
-        " AND is_transfer = 1 AND transfer_peer_id IS NULL ORDER BY posted_on, id",
+        " AND is_transfer = 1 AND transfer_peer_id IS NULL"
+        " ORDER BY COALESCE(authorized_on, posted_on), id",
         (household_id,),
     )
     pairs = 0
@@ -674,8 +683,8 @@ def spend_series(household_id: int, filters: dict | None = None,
     if not rows and not earned_rows:
         return None
 
-    days = [date.fromisoformat(row["posted_on"]) for row in rows]
-    earned_days = [date.fromisoformat(row["posted_on"]) for row in earned_rows]
+    days = [date.fromisoformat(row["effective_on"]) for row in rows]
+    earned_days = [date.fromisoformat(row["effective_on"]) for row in earned_rows]
     # The axis covers every period the view has data for — the filtered spend and the
     # income it is being measured against, so months without a match still show income.
     all_days = days + earned_days

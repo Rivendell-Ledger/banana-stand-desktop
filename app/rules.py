@@ -188,7 +188,8 @@ def delete_rule(household_id: int, rule_id: int) -> None:
 def _candidates(household_id: int, apply_to: str) -> list[dict]:
     # A split parent has no category of its own: its lines carry the attribution, so
     # filing one would count the same charge twice.
-    sql = """SELECT t.* FROM transactions t
+    sql = """SELECT t.*, COALESCE(t.authorized_on, t.posted_on) AS effective_on
+             FROM transactions t
              WHERE t.household_id = ? AND t.deleted_at IS NULL AND t.category_source != 'manual'
                AND NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id)"""
     params: list[Any] = [household_id]

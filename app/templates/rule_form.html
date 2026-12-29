@@ -21,7 +21,7 @@
   <ul class="history">
     {% for t in preview_data.sample %}
     <li>
-      <span>{{ t.merchant }} <span class="muted">{{ t.posted_on|datefmt }}</span></span>
+      <span>{{ t.merchant }} <span class="muted">{{ t.effective_on|datefmt }}</span></span>
       <span class="money">{{ t.amount_cents|money }}</span>
     </li>
     {% endfor %}

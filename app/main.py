@@ -398,10 +398,12 @@ def home(request: Request):
         portfolio_totals=portfolio.totals(held),
         alert_counts=alerts.counts(evaluate_alerts(user["household_id"])),
         pending_review=db.query_all(
-            """SELECT t.id, t.merchant, t.amount_cents, t.posted_on, a.name AS account_name
+            """SELECT t.id, t.merchant, t.amount_cents,
+                      COALESCE(t.authorized_on, t.posted_on) AS effective_on,
+                      COALESCE(a.display_name, a.name) AS account_name
                FROM transactions t JOIN accounts a ON a.id = t.account_id
                WHERE t.household_id = ? AND t.is_pending = 1 AND t.deleted_at IS NULL
-               ORDER BY t.posted_on DESC, t.id DESC""",
+               ORDER BY COALESCE(t.authorized_on, t.posted_on) DESC, t.id DESC""",
             (user["household_id"],),
         ),
         month=month_progress(),
@@ -715,8 +717,8 @@ def account_create(
             """INSERT INTO accounts(household_id, institution, name, mask, type, currency,
                     current_balance_cents, credit_limit_cents, include_in_net_worth,
                     include_in_budget, include_in_portfolio, is_manual, manual_balance_as_of,
-                    created_at, updated_at, units_sats)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    created_at, updated_at, units_sats, owner_person)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)""",
             (user["household_id"], institution.strip() or None, name.strip(), mask_digits or None,
              type, "USD", cents, limit_cents, 1 if include_net else 0,
              1 if include_budget else 0,
@@ -766,6 +768,7 @@ def account_detail(request: Request, account_id: int, created: int = 0, archived
         created=bool(created),
         archived_view=bool(archived),
         types=networth.ACCOUNT_TYPES,
+        members=networth.household_members(user["household_id"]),
         btc_price=bitcoin.price_cents() if account.get("units_sats") is not None else None,
     )
 
@@ -831,6 +834,7 @@ def account_edit(
     include_portfolio: str = Form(""),
     tax_treatment: str = Form(""),
     owner_person: str = Form("1"),
+    display_name: str = Form(""),
 ):
     user = _require_or_redirect(request)
     if user is None:
@@ -858,19 +862,23 @@ def account_edit(
     else:
         units_sats = None
     tax = tax_treatment if tax_treatment in retirement.TAX_TREATMENTS else ""
-    owner = int(owner_person) if owner_person in ("1", "2") else 1
+    # 0 = Shared (the household's default), 1/2 = the two people. The retirement engine
+    # reads 0 as person 1, which is the RMD behaviour an unassigned account already had.
+    owner = int(owner_person) if owner_person in ("0", "1", "2") else 0
+    # A display name is what every screen prints; blank means "use the bank's name".
+    display = display_name.strip()[:60] or None
     db.execute(
         """UPDATE accounts SET name = ?, institution = ?, mask = ?, type = ?, credit_limit_cents = ?,
                include_in_net_worth = ?, include_in_budget = ?, include_in_portfolio = ?,
                current_balance_cents = ?, units_sats = ?, tax_treatment = ?, owner_person = ?,
-               updated_at = ?
+               display_name = ?, updated_at = ?
                WHERE id = ?""",
         (name.strip(), institution.strip() or None,
          ("".join(ch for ch in mask if ch.isdigit())[-4:] or None), type, limit_cents,
          1 if include_net else 0,
          1 if include_budget else 0,
          1 if include_portfolio and networth.TYPE_GROUPS[type] == "asset" else 0,
-         cents, units_sats, tax, owner, db.utcnow(), account_id),
+         cents, units_sats, tax, owner, display, db.utcnow(), account_id),
     )
     networth.recalc(user["household_id"])
     audit("account.edited", request, user, account_id=account_id)
@@ -2418,6 +2426,7 @@ def categories_page(request: Request, archived: int = 0):
         request, "categories.html",
         tree=categories.tree(hid),
         flat=categories.list_categories(hid, include_archived=bool(archived)),
+        groups=categories.by_group(hid, include_archived=bool(archived)),
         archived_view=bool(archived),
     )
 
@@ -3563,13 +3572,18 @@ def reports_export(request: Request, month: str = ""):
 
     buf = _io.StringIO()
     writer = _csv.writer(buf)
-    writer.writerow(["Date", "Merchant", "Amount", "Category", "Account", "Notes", "Type", "Split"])
+    # Both provider dates travel: `Date` is the effective date every page buckets by,
+    # `Posted` is the bank's settlement date a statement is filed under, and
+    # `Authorized` is empty for a manual row or a CSV import.
+    writer.writerow(["Date", "Merchant", "Amount", "Category", "Account", "Notes", "Type", "Split",
+                     "Posted", "Authorized"])
     for row in rows:
-        writer.writerow([row["posted_on"], _safe(row["merchant"]),
+        writer.writerow([row["effective_on"], _safe(row["merchant"]),
                          money.cents_to_decimal(row["amount_cents"]),
                          _safe(row["category"]), _safe(row["account"]), _safe(row["notes"]),
                          "Income" if row["kind"] == "income" else "Expense",
-                         "split" if row["is_split"] else ""])
+                         "split" if row["is_split"] else "",
+                         row["posted_on"], row["authorized_on"] or ""])
     # The file states its own totals, so a spreadsheet and the Reports page can be
     # compared directly instead of guessed at. The last row is the report's Net.
     writer.writerow([])

@@ -5,7 +5,7 @@
 <div class="page-head">
   <div>
     <h1 class="detail-title">{{ txn.merchant }}</h1>
-    <p class="sub">{{ txn.posted_on|datefmt }} · {{ txn.account_name }}</p>
+    <p class="sub">{{ txn.effective_on|datefmt }} · {{ txn.account_name }}{% if txn.authorized_on and txn.authorized_on != txn.posted_on %} · posted {{ txn.posted_on|datefmt }}{% endif %}</p>
   </div>
   <div class="head-actions-stack">
     <a class="btn btn-ghost" href="/transactions">← Back to transactions</a>

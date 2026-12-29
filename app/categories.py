@@ -20,6 +20,166 @@ DEFAULT_TREE: list[tuple[str, str, list[str]]] = [
 
 MINIMAL = ["Uncategorized", "Income", "Transfer"]
 
+# The fifteen groups, in Monarch's order, so a picker can print "Food & Dining" above
+# the categories and the shape is familiar to a Monarch user. Groups are a second
+# dimension: no category is renamed, moved or re-filed by having one.
+GROUPS: tuple[str, ...] = (
+    "Income",
+    "Gifts & Donations",
+    "Auto & Transport",
+    "Housing",
+    "Bills & Utilities",
+    "Food & Dining",
+    "Travel & Lifestyle",
+    "Shopping",
+    "Children",
+    "Education",
+    "Health & Wellness",
+    "Financial",
+    "Other",
+    "Business",
+    "Transfers",
+)
+
+# Every category the Stand ships with, mapped into a group. Matching is by name
+# (case-folded) because a category is identified by its name in the taxonomy; anything
+# not listed here falls back on its kind (income → Income, transfer → Transfers,
+# otherwise Other), so no category can end up group-less.
+GROUP_BY_CATEGORY: dict[str, str] = {
+    # income
+    "income": "Income",
+    "paycheck": "Income",
+    "interest & dividends": "Income",
+    "other income": "Income",
+    "ss benefits": "Income",
+    "business income": "Income",
+    "tax refund": "Income",
+    # transfers & the system bucket
+    "transfer": "Transfers",
+    "uncategorized": "Other",
+    # gifts
+    "charity": "Gifts & Donations",
+    "gift": "Gifts & Donations",
+    "gifts": "Gifts & Donations",
+    "christmas": "Gifts & Donations",
+    # auto
+    "transport": "Auto & Transport",
+    "auto": "Auto & Transport",
+    "gas": "Auto & Transport",
+    "parking & tolls": "Auto & Transport",
+    "public transit": "Auto & Transport",
+    "taxi & ride shares": "Auto & Transport",
+    "auto maintenance": "Auto & Transport",
+    # housing
+    "housing": "Housing",
+    "rent / mortgage": "Housing",
+    "mortgage": "Housing",
+    "rent": "Housing",
+    "home maintenance": "Housing",
+    "home improvement": "Housing",
+    # bills
+    "utilities": "Bills & Utilities",
+    "internet": "Bills & Utilities",
+    "phone": "Bills & Utilities",
+    "subscriptions": "Bills & Utilities",
+    "natural gas": "Bills & Utilities",
+    "electric, water, trash": "Bills & Utilities",
+    # food
+    "food": "Food & Dining",
+    "groceries": "Food & Dining",
+    "dining out": "Food & Dining",
+    "coffee": "Food & Dining",
+    "restaurants & bars": "Food & Dining",
+    # travel & lifestyle
+    "travel": "Travel & Lifestyle",
+    "golf": "Travel & Lifestyle",
+    "entertainment": "Travel & Lifestyle",
+    "hobbies": "Travel & Lifestyle",
+    # shopping
+    "shopping": "Shopping",
+    "household": "Shopping",
+    "clothing": "Shopping",
+    "electronics": "Shopping",
+    # children
+    "kids": "Children",
+    "activities": "Children",
+    "childcare": "Children",
+    "kids' activities": "Children",
+    # education
+    "school": "Education",
+    "homeschool": "Education",
+    "education": "Education",
+    # health
+    "health": "Health & Wellness",
+    "medical": "Health & Wellness",
+    "pharmacy": "Health & Wellness",
+    "fitness": "Health & Wellness",
+    "personal care": "Health & Wellness",
+    # financial
+    "insurance": "Financial",
+    "fees & interest": "Financial",
+    "taxes": "Financial",
+    "loan repayment": "Financial",
+    "financial": "Financial",
+    # other
+    "pets": "Other",
+    "other": "Other",
+}
+
+
+def group_for(name: str, kind: str | None = None) -> str:
+    """The group a category belongs in: by name, else by kind, never empty."""
+    mapped = GROUP_BY_CATEGORY.get((name or "").strip().lower())
+    if mapped:
+        return mapped
+    if (kind or "") == "income":
+        return "Income"
+    if (kind or "") == "transfer":
+        return "Transfers"
+    return "Other"
+
+
+def ensure_groups(household_id: int) -> None:
+    """Create the fifteen group rows and fill any category's missing group. Idempotent.
+
+    A group a household has already been given, or a category's group once set, is
+    never overwritten — the seed only fills blanks.
+    """
+    with db.session_scope() as conn:
+        for order, name in enumerate(GROUPS):
+            conn.execute(
+                "INSERT INTO category_groups(household_id, name, sort_order)"
+                " VALUES (?,?,?) ON CONFLICT(household_id, name) DO NOTHING",
+                (household_id, name, order),
+            )
+        rows = conn.execute(
+            "SELECT id, name, kind FROM categories WHERE household_id = ? AND group_name IS NULL",
+            (household_id,),
+        ).fetchall()
+        for row in rows:
+            conn.execute("UPDATE categories SET group_name = ? WHERE id = ?",
+                         (group_for(row["name"], row["kind"]), row["id"]))
+
+
+def by_group(household_id: int, include_archived: bool = False) -> list[dict]:
+    """Categories listed by group, in the group order, for a picker or a settings page.
+
+    Archived categories keep their group and are listed with ``archived`` set (or
+    omitted unless asked for), because the ledger's history still points at them.
+    """
+    ensure_groups(household_id)
+    order = {name: index for index, name in enumerate(GROUPS)}
+    groups: dict[str, list[dict]] = {}
+    for cat in list_categories(household_id, include_archived=include_archived):
+        groups.setdefault(cat.get("group_name") or "Other", []).append(cat)
+    return [
+        {"name": name, "sort_order": order.get(name, len(order)),
+         "categories": sorted(groups[name], key=lambda c: (c.get("sort_order") or 0,
+                                                           (c.get("name") or "").lower()))}
+        for name in sorted(groups, key=lambda name: (order.get(name, len(order)), name))
+    ]
+
+
 
 def ensure_taxonomy(household_id: int) -> dict[str, int]:
     """Create any missing default categories. Safe to call on every page load."""
@@ -75,6 +235,7 @@ def ensure_taxonomy(household_id: int) -> dict[str, int]:
                     (household_id, child, "income", income_id, order, now),
                 )
                 order += 1
+    ensure_groups(household_id)
     return {
         r["name"].lower(): r["id"]
         for r in db.query_all("SELECT id, name FROM categories WHERE household_id = ?", (household_id,))
@@ -237,6 +398,7 @@ def restore(household_id: int, category_id: int) -> None:
 
 
 def name_map(household_id: int) -> dict[str, int]:
+    ensure_groups(household_id)
     return {
         r["name"].lower(): r["id"]
         for r in db.query_all("SELECT id, name FROM categories WHERE household_id = ?", (household_id,))

@@ -1,15 +1,16 @@
 {% extends "base.html" %}
-{% block title %}{{ account.name }} · {{ app_name }}{% endblock %}
+{% block title %}{{ account.label }} · {{ app_name }}{% endblock %}
 
 {% block content %}
 <div class="page-head">
   <div>
-    <h1>{{ account.name }}</h1>
-    <p class="sub">{{ account.institution or 'Manual account' }}{% if account.mask %} · ••{{ account.mask }}{% endif %}</p>
+    <h1>{{ account.label }}</h1>
+    <p class="sub">{{ account.institution or 'Manual account' }}{% if account.mask %} · ••{{ account.mask }}{% endif %} · {{ account.owner_label }}{% if account.renamed %} · {{ account.name }}{% endif %}</p>
   </div>
   <div class="head-actions-stack">
     <a class="btn btn-ghost" href="/accounts">← Back to accounts</a>
     <span class="chip">{{ account.type_label }}</span>
+    <span class="chip chip-muted" title="{{ account.institution or 'Manual account' }}">{{ account.initial }}</span>
   </div>
 </div>
 
@@ -73,7 +74,12 @@
       </select>
     </div>
     <div class="field">
-      <label for="ename">Name</label>
+      <label for="edisplay">Display name <span class="optional">optional</span></label>
+      <input class="input" id="edisplay" name="display_name" maxlength="60"
+             value="{{ account.display_name or '' }}" placeholder="{{ account.name }}">
+    </div>
+    <div class="field">
+      <label for="ename">Bank name</label>
       <input class="input" id="ename" name="name" value="{{ account.name }}" required>
     </div>
     <div class="field">
@@ -96,10 +102,11 @@
       </select>
     </div>
     <div class="field">
-      <label for="eowner">Person</label>
+      <label for="eowner">Owner</label>
       <select class="input" id="eowner" name="owner_person">
-        <option value="1" {% if (account.owner_person or 1) == 1 %}selected{% endif %}>Person 1</option>
-        <option value="2" {% if account.owner_person == 2 %}selected{% endif %}>Person 2</option>
+        <option value="0" {% if not account.owner_person %}selected{% endif %}>Shared</option>
+        <option value="1" {% if account.owner_person == 1 %}selected{% endif %}>{{ members[0] if members else 'Person 1' }}</option>
+        <option value="2" {% if account.owner_person == 2 %}selected{% endif %}>{{ members[1] if members|length > 1 else 'Person 2' }}</option>
       </select>
     </div>
     <div class="field">
@@ -119,7 +126,9 @@
       <input type="checkbox" name="include_portfolio" {% if account.include_in_portfolio %}checked{% endif %}>
       <span>Add to Portfolio</span>
     </label>
-    <p class="field-hint">Uncheck money you can't actually spend — bitcoin held in an IRA, for example.
+    <p class="field-hint">The display name is what every page prints; the bank name stays as the subtitle.
+      Owner is who the money belongs to — Shared for a joint account, a person for an IRA or a 401(k).
+      Uncheck money you can't actually spend — bitcoin held in an IRA, for example.
       Tax treatment drives the <a href="/retirement">Retirement</a> projection: Traditional money is taxed as it comes out,
       Roth money comes out free, and Taxable money is taxed on its gains only.</p>
     <div class="form-actions">

@@ -134,6 +134,32 @@ def refresh_balances(household_id: int, access_token: str) -> int:
 # an expense counts it on top of the purchases it settles (the classic double count).
 MONEY_MOVEMENT_PFC = ("TRANSFER", "LOAN_PAYMENTS")
 
+# The ledger's sign states what happened to the account, not which way the money moved
+# on the wire: a liability is stored as a positive magnitude and the row says whether
+# the debt went up or down.
+#   asset          negative = money out, positive = money in
+#   credit card    negative = debt up (a purchase), positive = debt down (a payment)
+#   loan/mortgage  positive = debt down (a payment), negative = debt up (interest, fees)
+# The two loan institutions on this ledger disagree about which way Plaid prints a
+# payment, so a lender row is signed by what it *is*: a payment (PFC LOAN_PAYMENTS or
+# TRANSFER) reduces the debt and is stored positive, anything else on the loan is
+# interest or a fee and is stored negative. A payload with no PFC at all keeps the
+# provider's sign, so an unknown shape cannot invent a flip.
+LENDER_TYPES = ("loan", "mortgage")
+PAYMENT_PFC = ("LOAN_PAYMENTS", "TRANSFER")
+
+
+def signed_amount(txn: dict, account_type: str | None) -> int:
+    """Local cents for one Plaid transaction, on the ledger's sign convention."""
+    amount = cents(txn.get("amount"))
+    pfc = ((txn.get("personal_finance_category") or {}).get("primary") or "").upper()
+    if (account_type or "") in LENDER_TYPES:
+        if pfc.startswith(PAYMENT_PFC):
+            return abs(amount)
+        if pfc:
+            return -abs(amount)
+    return -amount
+
 
 def _category_for(txn: dict, cats: dict[str, int],
                   account_type: str | None = None) -> tuple[int | None, bool]:
@@ -158,10 +184,14 @@ def upsert_transaction(household_id: int, item_pk: int, txn: dict, cats: dict[st
     if not external_id or account is None:
         return "skipped"
 
-    # Plaid: positive amount = money out. Local: negative = money out.
-    amount = -cents(txn.get("amount"))
+    # Plaid: positive amount = money out. Local: negative = money out — except on a
+    # loan/mortgage, where the sign states the debt's direction (see `signed_amount`).
+    amount = signed_amount(txn, account["type"])
     merchant = (txn.get("merchant_name") or txn.get("name") or "Unknown").strip()[:120]
+    # Both provider dates are kept: `date` is when the bank posted it, `authorized_date`
+    # is when the household made the charge, and the effective date prefers the latter.
     posted_on = txn.get("date") or txn.get("authorized_date") or db.local_today().isoformat()
+    authorized_on = txn.get("authorized_date") or None
     category_id, is_transfer = _category_for(txn, cats, account["type"])
     now = db.utcnow()
 
@@ -175,7 +205,8 @@ def upsert_transaction(household_id: int, item_pk: int, txn: dict, cats: dict[st
         # (including a deliberate "Uncategorized"), a manual row's transfer flag follows
         # its category kind, and a deletion stays deleted.
         db.execute(
-            """UPDATE transactions SET account_id = ?, posted_on = ?, amount_cents = ?, merchant = ?,
+            """UPDATE transactions SET account_id = ?, posted_on = ?,
+                   authorized_on = COALESCE(?, authorized_on), amount_cents = ?, merchant = ?,
                    category_id = CASE
                        WHEN EXISTS (SELECT 1 FROM transaction_splits s
                                     WHERE s.transaction_id = transactions.id) THEN category_id
@@ -193,7 +224,8 @@ def upsert_transaction(household_id: int, item_pk: int, txn: dict, cats: dict[st
                        ELSE 0 END,
                    plaid_item_id = ?, updated_at = ?
                WHERE id = ?""",
-            (account["id"], posted_on, amount, merchant, cats.get("Uncategorized"), category_id,
+            (account["id"], posted_on, authorized_on, amount, merchant,
+             cats.get("Uncategorized"), category_id,
              1 if txn.get("pending") else 0,
              1 if is_transfer else 0, item_pk, now, row["id"]),
         )
@@ -217,9 +249,10 @@ def upsert_transaction(household_id: int, item_pk: int, txn: dict, cats: dict[st
     if twin is not None:
         db.execute(
             """UPDATE transactions SET external_id = ?, plaid_item_id = ?, is_pending = ?,
+                   authorized_on = COALESCE(?, authorized_on),
                    is_transfer = CASE WHEN category_source = 'manual' THEN is_transfer ELSE ? END,
                    updated_at = ? WHERE id = ?""",
-            (external_id, item_pk, 1 if txn.get("pending") else 0,
+            (external_id, item_pk, 1 if txn.get("pending") else 0, authorized_on,
              1 if is_transfer else 0, now, twin["id"]),
         )
         if txn.get("pending_transaction_id"):
@@ -227,11 +260,11 @@ def upsert_transaction(household_id: int, item_pk: int, txn: dict, cats: dict[st
         return "modified"
 
     txn_id = db.execute(
-        """INSERT INTO transactions(household_id, account_id, posted_on, amount_cents, merchant,
-               category_id, category_source, is_pending, is_transfer, plaid_item_id, external_id,
-               created_at, updated_at)
-           VALUES (?,?,?,?,?,?,'plaid',?,?,?,?,?,?)""",
-        (household_id, account["id"], posted_on, amount, merchant, category_id,
+        """INSERT INTO transactions(household_id, account_id, posted_on, authorized_on, amount_cents,
+               merchant, category_id, category_source, is_pending, is_transfer, plaid_item_id,
+               external_id, created_at, updated_at)
+           VALUES (?,?,?,?,?,?,?,'plaid',?,?,?,?,?,?)""",
+        (household_id, account["id"], posted_on, authorized_on, amount, merchant, category_id,
          1 if txn.get("pending") else 0, 1 if is_transfer else 0, item_pk, external_id, now, now),
     )
     # Only rows the provider left uncategorised go through the rules: Transfer and

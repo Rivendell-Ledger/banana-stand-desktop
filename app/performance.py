@@ -246,7 +246,8 @@ def _short(cents: int) -> str:
 def db_cards(household_id: int) -> list[dict]:
     from . import db
     rows = db.query_all(
-        """SELECT a.id, a.name, a.institution, a.mask, a.current_balance_cents,
+        """SELECT a.id, COALESCE(a.display_name, a.name) AS name, a.institution, a.mask,
+                  a.current_balance_cents,
                   (SELECT MIN(posted_on) FROM transactions t
                      WHERE t.account_id = a.id AND t.deleted_at IS NULL AND t.is_pending = 0) AS first_on
            FROM accounts a
@@ -258,6 +259,11 @@ def db_cards(household_id: int) -> list[dict]:
 
 
 def card_totals(household_id: int, start: str, end: str) -> list[dict]:
+    """Daily signed totals per card, by POSTED date — deliberately not the effective date.
+
+    This reconstructs the institution's balance backwards from today's posted figure, so a
+    charge belongs to the day the bank moved the balance, not the day it was authorised.
+    """
     from . import db
     return [dict(r) for r in db.query_all(
         """SELECT t.account_id, t.posted_on, SUM(t.amount_cents) AS total

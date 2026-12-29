@@ -6,7 +6,11 @@ Spending card, the CSV export and the alerts — reads its numbers from here.
 Two pages that disagree are a bug in this module, not in the pages.
 
 A row counts once, and only while it is live (``deleted_at IS NULL``), posted
-(``is_pending = 0``), included (``excluded = 0``) and not a transfer. A split
+(``is_pending = 0``), included (``excluded = 0``) and not a transfer. It is dated
+by its **effective date** — ``COALESCE(authorized_on, posted_on)`` — because a
+charge belongs to the day the household made it, not the day the bank settled it.
+Every bucket, sort and date filter in the app reads `:data:`EFFECTIVE`; a page that
+groups by ``posted_on`` instead is a bug here, not a choice there. A split
 parent is never counted itself: each split line is. The category's kind decides
 the side: income-kind rows are income, every other categorised row is spend. An
 *uncategorised* row has no kind to go on, so it follows its sign — a deposit is
@@ -28,6 +32,19 @@ LIVE = ("t.deleted_at IS NULL AND t.is_transfer = 0 AND t.excluded = 0"
 # Account types whose balance is money you can actually spend this month.
 LIQUID_TYPES = ("checking", "savings", "cash")
 
+# The effective date: the day the household made the charge (Plaid's
+# authorized_date) and, when the provider has none, the day it posted. Manual rows
+# and CSV imports only ever have a posted date, so they read exactly as before.
+# Every bucket, sort and date filter uses this expression — `t.` qualified because
+# every caller aliases the table that way.
+EFFECTIVE = "COALESCE(t.authorized_on, t.posted_on)"
+
+
+def effective_on(row: dict) -> str:
+    """The effective date of a row dict (from :func:`rows`), never empty."""
+    return row.get("effective_on") or row.get("authorized_on") or row.get("posted_on") or ""
+
+
 
 def _flow(where: str) -> str:
     """One row per counted transaction: parents without splits, else split lines.
@@ -37,9 +54,11 @@ def _flow(where: str) -> str:
     month's spend negative while the ledger is still being categorised.
     """
     return f"""
-        SELECT t.id AS txn_id, t.posted_on AS posted_on, t.amount_cents AS amount_cents,
+        SELECT t.id AS txn_id, t.posted_on AS posted_on, t.authorized_on AS authorized_on,
+               COALESCE(t.authorized_on, t.posted_on) AS effective_on,
+               t.amount_cents AS amount_cents,
                t.merchant AS merchant, t.account_id AS account_id,
-               a.name AS account_name, t.notes AS note,
+               COALESCE(a.display_name, a.name) AS account_name, t.notes AS note,
                t.category_id AS category_id,
                COALESCE(c.kind,
                         CASE WHEN t.amount_cents > 0 THEN 'income' ELSE 'expense' END) AS kind,
@@ -51,8 +70,10 @@ def _flow(where: str) -> str:
            AND NOT EXISTS (SELECT 1 FROM transaction_splits s
                             WHERE s.transaction_id = t.id)
         UNION ALL
-        SELECT t.id, t.posted_on, s.amount_cents, t.merchant, t.account_id,
-               a.name, COALESCE(s.note, t.notes),
+        SELECT t.id, t.posted_on, t.authorized_on,
+               COALESCE(t.authorized_on, t.posted_on),
+               s.amount_cents, t.merchant, t.account_id,
+               COALESCE(a.display_name, a.name), COALESCE(s.note, t.notes),
                s.category_id,
                COALESCE(c.kind,
                         CASE WHEN s.amount_cents > 0 THEN 'income' ELSE 'expense' END),
@@ -70,10 +91,10 @@ def rows(household_id: int, where: str | None = None, params: tuple = (),
     """Canonical rows for an arbitrary transaction predicate.
 
     `where` must reference ``t.`` and carry its own placeholders; passing only
-    `start`/`end` is the common month case.
+    `start`/`end` is the common month case, and both bounds are effective dates.
     """
     if where is None:
-        where = "t.household_id = ? AND t.posted_on BETWEEN ? AND ?"
+        where = f"t.household_id = ? AND {EFFECTIVE} BETWEEN ? AND ?"
         params = (household_id, start, end)
     sql = _flow(f"({where}) AND {LIVE}")
     # The predicate is interpolated twice (parents, then split lines), so its
@@ -142,7 +163,7 @@ def monthly_totals(household_id: int, start: str, end: str) -> dict[str, dict]:
     """Totals keyed by ``YYYY-MM`` over a range, for the trend chart."""
     out: dict[str, dict] = {}
     for row in between(household_id, start, end):
-        key = (row["posted_on"] or "")[:7]
+        key = (row["effective_on"] or "")[:7]
         bucket = out.setdefault(key, {"income_cents": 0, "expense_cents": 0,
                                       "net_cents": 0, "count": 0})
         cents = int(row["amount_cents"])
@@ -166,7 +187,7 @@ def spent_by_month(household_id: int) -> dict[tuple[str, int], int]:
     for row in rows(household_id, where="t.household_id = ?", params=(household_id,)):
         if row["kind"] == "income" or row["category_id"] is None:
             continue
-        key = ((row["posted_on"] or "")[:7], row["category_id"])
+        key = ((row["effective_on"] or "")[:7], row["category_id"])
         out[key] = out.get(key, 0) - int(row["amount_cents"])
     return out
 

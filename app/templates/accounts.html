@@ -55,8 +55,8 @@
     {% for a in group.accounts %}
     <a class="acct-row" href="/accounts/{{ a.id }}">
       <span class="acct-main">
-        <span class="acct-name">{{ a.name }}</span>
-        <span class="acct-meta">{{ 'Manual' if not a.institution }}{% if a.mask %} · ••{{ a.mask }}{% endif %}{% if a.units_sats is not none %} · {{ a.units_sats|btc }} BTC{% endif %}</span>
+        <span class="acct-name">{{ a.label }}</span>
+        <span class="acct-meta">{{ 'Manual' if not a.institution }}{% if a.mask %} · ••{{ a.mask }}{% endif %} · {{ a.owner_label }}{% if a.renamed %} · {{ a.name }}{% endif %}{% if a.units_sats is not none %} · {{ a.units_sats|btc }} BTC{% endif %}</span>
       </span>
       <span class="chip">{{ a.type_label }}</span>
       {% if not a.include_in_net_worth %}<span class="chip chip-muted" title="This balance is not part of assets, liabilities or net worth">Not in net worth</span>{% endif %}
@@ -81,8 +81,8 @@
     {% for a in group.accounts %}
     <a class="acct-row" href="/accounts/{{ a.id }}">
       <span class="acct-main">
-        <span class="acct-name">{{ a.name }}</span>
-        <span class="acct-meta">{{ 'Manual' if not a.institution }}{% if a.mask %} · ••{{ a.mask }}{% endif %}{% if a.units_sats is not none %} · {{ a.units_sats|btc }} BTC{% endif %}</span>
+        <span class="acct-name">{{ a.label }}</span>
+        <span class="acct-meta">{{ 'Manual' if not a.institution }}{% if a.mask %} · ••{{ a.mask }}{% endif %} · {{ a.owner_label }}{% if a.renamed %} · {{ a.name }}{% endif %}{% if a.units_sats is not none %} · {{ a.units_sats|btc }} BTC{% endif %}</span>
       </span>
       <span class="chip">{{ a.type_label }}</span>
       {% if not a.include_in_net_worth %}<span class="chip chip-muted" title="This balance is not part of assets, liabilities or net worth">Not in net worth</span>{% endif %}
@@ -104,7 +104,7 @@
     {% for a in archived_accounts %}
     <div class="acct-row is-archived">
       <span class="acct-main">
-        <span class="acct-name">{{ a.name }} <span class="chip chip-muted">archived</span></span>
+        <span class="acct-name">{{ a.label }} <span class="chip chip-muted">archived</span></span>
         <span class="acct-meta">{{ a.institution or 'Manual' }}{% if a.mask %} · ••{{ a.mask }}{% endif %} · excluded from totals</span>
       </span>
       <span class="acct-balance">{{ a.current_balance_cents|money }}</span>

@@ -366,7 +366,7 @@ def plan_accounts(household_id: int, plan: dict | None = None) -> list[dict]:
             basis = int(round(value * basis_pct))
         out.append({
             "id": account["id"],
-            "name": account["name"],
+            "name": account.get("label") or account["name"],
             "account_type": account["type"],
             "type": ptype,
             "type_label": TYPE_LABELS[ptype],

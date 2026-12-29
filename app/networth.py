@@ -34,6 +34,47 @@ def is_liability(account_type: str) -> bool:
     return account_type in LIABILITY_TYPES
 
 
+def account_label(account: dict) -> str:
+    """What to print for an account: the household's own name, else the bank's.
+
+    One helper for every surface, so the Accounts list, the ledger, the reports and the
+    CSV export cannot disagree about what an account is called. `name` stays the
+    provider's (or the manual) name and is shown as the subtitle when a display name
+    is set.
+    """
+    return (account.get("display_name") or account.get("name") or "").strip() or "Account"
+
+
+def owner_label(owner_person, members: list[str] | None = None) -> str:
+    """`Shared` or the household member's name. 0 means shared, 1/2 are the people."""
+    try:
+        owner = int(owner_person or 0)
+    except (TypeError, ValueError):
+        owner = 0
+    if owner <= 0:
+        return "Shared"
+    members = members or []
+    if 0 < owner <= len(members):
+        return members[owner - 1]
+    return f"Person {owner}"
+
+
+def household_members(household_id: int) -> list[str]:
+    """Member display names in person order (person 1 first)."""
+    return [r["display_name"] for r in db.query_all(
+        "SELECT display_name FROM users WHERE household_id = ? ORDER BY id", (household_id,))]
+
+
+def _decorate(item: dict, members: list[str]) -> dict:
+    item["label"] = account_label(item)
+    item["owner_label"] = owner_label(item.get("owner_person"), members)
+    # A letter badge when there is no logo to fetch: the institution's first letter.
+    item["initial"] = ((item.get("institution") or item.get("name") or "?")
+                       .strip()[:1] or "?").upper()
+    item["renamed"] = bool((item.get("display_name") or "").strip())
+    return item
+
+
 def is_bitcoin(account_type: str) -> bool:
     return account_type == BITCOIN_TYPE
 
@@ -45,12 +86,13 @@ def list_accounts(household_id: int, include_archived: bool = False) -> list[dic
         + " ORDER BY type, display_order, name COLLATE NOCASE"
     )
     rows = db.query_all(sql, (household_id,))
+    members = household_members(household_id)
     accounts = []
     for row in rows:
         item = dict(row)
         item["is_liability"] = is_liability(item["type"])
         item["type_label"] = TYPE_LABELS.get(item["type"], item["type"].title())
-        accounts.append(item)
+        accounts.append(_decorate(item, members))
     return accounts
 
 
@@ -63,7 +105,7 @@ def get_account(household_id: int, account_id: int) -> dict | None:
     item = dict(row)
     item["is_liability"] = is_liability(item["type"])
     item["type_label"] = TYPE_LABELS.get(item["type"], item["type"].title())
-    return item
+    return _decorate(item, household_members(household_id))
 
 
 def totals(accounts: list[dict]) -> dict:

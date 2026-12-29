@@ -49,6 +49,7 @@
     <div class="cat-row cat-root">
       <a class="cat-name" href="/categories/{{ root.id }}">
         {{ root.name }}
+        {% if root.group_name %}<span class="muted cat-grp">{{ root.group_name }}</span>{% endif %}
         {% if root.is_system %}<span class="chip chip-muted">system</span>{% endif %}
         {% if root.kind == 'income' %}<span class="chip">income</span>{% endif %}
       </a>
@@ -57,7 +58,7 @@
     </div>
     {% for child in root.children %}
     <div class="cat-row cat-child">
-      <a class="cat-name" href="/categories/{{ child.id }}">{{ child.name }}</a>
+      <a class="cat-name" href="/categories/{{ child.id }}">{{ child.name }}{% if child.group_name %} <span class="muted cat-grp">{{ child.group_name }}</span>{% endif %}</a>
       <span class="cat-uses">{{ child.uses }}</span>
       <span class="cat-bar"><span class="cat-bar-fill" data-uses="{{ child.uses }}"></span></span>
     </div>

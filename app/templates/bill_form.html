@@ -62,7 +62,7 @@
       <select class="input" id="b-account" name="account_id">
         <option value="">Any</option>
         {% for a in accounts %}
-        <option value="{{ a.id }}" {% if rec and rec.account_id == a.id %}selected{% endif %}>{{ a.name }}</option>
+        <option value="{{ a.id }}" {% if rec and rec.account_id == a.id %}selected{% endif %}>{{ a.label }}</option>
         {% endfor %}
       </select>
     </div>

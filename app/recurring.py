@@ -5,7 +5,7 @@ import calendar
 import statistics
 from datetime import date, timedelta
 
-from . import categories, db, rules
+from . import categories, db, rules, spend
 
 CADENCES: dict[str, tuple[str, int]] = {
     "weekly": ("Weekly", 7),
@@ -191,12 +191,16 @@ BRAND_ALIASES = {
 
 
 def _merchant_groups(household_id: int) -> dict[str, list[dict]]:
+    # Detection runs on the effective date: a subscription billed on the 5th and posted
+    # on the 7th has a 30-day rhythm on the 5th, not a 28/32-day one on whatever day
+    # the bank chose.
     rows = db.query_all(
-        """SELECT id, posted_on, amount_cents, merchant, raw_merchant, account_id, category_id
-           FROM transactions
-           WHERE household_id = ? AND deleted_at IS NULL AND is_pending = 0
-             AND is_transfer = 0 AND excluded = 0
-           ORDER BY posted_on""",
+        f"""SELECT id, {spend.EFFECTIVE} AS effective_on, amount_cents, merchant,
+                   raw_merchant, account_id, category_id
+           FROM transactions t
+           WHERE t.household_id = ? AND t.deleted_at IS NULL AND t.is_pending = 0
+             AND t.is_transfer = 0 AND t.excluded = 0
+           ORDER BY {spend.EFFECTIVE}""",
         (household_id,),
     )
     groups: dict[str, list[dict]] = {}
@@ -224,7 +228,7 @@ def _split_series(rows: list[dict]) -> list[tuple[int, list[dict]]]:
         return [(i, accounts[a]) for i, a in enumerate(order)]
     per_day: dict[str, list[dict]] = {}
     for row in rows:
-        per_day.setdefault(row["posted_on"], []).append(row)
+        per_day.setdefault(row["effective_on"], []).append(row)
     for bucket in per_day.values():
         bucket.sort(key=lambda r: r["id"])
     sizes = {len(bucket) for bucket in per_day.values()}
@@ -234,7 +238,7 @@ def _split_series(rows: list[dict]) -> list[tuple[int, list[dict]]]:
 
     # Two rhythms from one merchant at different prices — a wireless bill and a home
     # internet bill from the same carrier land on different days for different amounts.
-    strong = [sorted(c, key=lambda r: (r["posted_on"], r["id"]))
+    strong = [sorted(c, key=lambda r: (r["effective_on"], r["id"]))
               for c in _amount_clusters(rows) if len(c) >= MIN_TXNS]
     if len(strong) >= 2:
         return [(i, chunk) for i, chunk in enumerate(strong)]
@@ -258,7 +262,7 @@ def _candidate(key: str, rows: list[dict], series: int = 0) -> dict | None:
     """Turn one merchant's history into a recurring candidate, or None if it is not a pattern."""
     if len(rows) < MIN_TXNS:
         return None
-    days = [date.fromisoformat(r["posted_on"]) for r in rows]
+    days = [date.fromisoformat(r["effective_on"]) for r in rows]
     if (days[-1] - days[0]).days < MIN_SPAN_DAYS:
         return None
     intervals = [(b - a).days for a, b in zip(days, days[1:]) if (b - a).days > 0]
@@ -348,7 +352,7 @@ def _subscription_candidate(key: str, rows: list[dict], series: int = 0) -> dict
     charges = [r for r in rows if r["amount_cents"] < 0]
     if len(charges) < 2:
         return None
-    days = sorted({date.fromisoformat(r["posted_on"]) for r in charges})
+    days = sorted({date.fromisoformat(r["effective_on"]) for r in charges})
     if len(days) < 2 or (days[-1] - days[0]).days < 20:
         return None
     if (db.local_today() - days[-1]).days > 75:
@@ -500,7 +504,7 @@ def occurrence_paid(household_id: int, bill: dict, due: date) -> bool:
     sql = ("""SELECT 1 AS hit FROM transactions t
                WHERE t.household_id = ? AND t.deleted_at IS NULL AND t.is_pending = 0
                  AND t.is_transfer = 0 AND t.excluded = 0 AND t.amount_cents = ?
-                 AND t.posted_on BETWEEN ? AND ?""")
+                 AND COALESCE(t.authorized_on, t.posted_on) BETWEEN ? AND ?""")
     args: list = [household_id, amount,
                   (due - timedelta(days=PAID_WINDOW_DAYS)).isoformat(),
                   (due + timedelta(days=PAID_WINDOW_DAYS)).isoformat()]

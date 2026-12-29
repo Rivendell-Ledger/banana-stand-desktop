@@ -24,7 +24,7 @@
       <label for="i-account">Account</label>
       <select class="input" id="i-account" name="account_id" required>
         {% for a in accounts %}
-        <option value="{{ a.id }}">{{ a.name }}{% if a.mask %} ••{{ a.mask }}{% endif %}</option>
+        <option value="{{ a.id }}">{{ a.label }}{% if a.mask %} ••{{ a.mask }}{% endif %}</option>
         {% endfor %}
       </select>
     </div>

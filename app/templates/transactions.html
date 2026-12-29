@@ -77,7 +77,7 @@
         <label for="qa-account">Account</label>
         <select class="input" id="qa-account" name="account_id" required>
           {% for a in accounts %}
-          <option value="{{ a.id }}" {% if a.id == default_account %}selected{% endif %}>{{ a.name }}</option>
+          <option value="{{ a.id }}" {% if a.id == default_account %}selected{% endif %}>{{ a.label }}</option>
           {% endfor %}
         </select>
       </div>
@@ -108,7 +108,7 @@
       <select class="input" id="f-account" name="account_id">
         <option value="">All accounts</option>
         {% for a in accounts %}
-        <option value="{{ a.id }}" {% if filters.account_id == a.id|string %}selected{% endif %}>{{ a.name }}</option>
+        <option value="{{ a.id }}" {% if filters.account_id == a.id|string %}selected{% endif %}>{{ a.label }}</option>
         {% endfor %}
       </select>
     </div>
@@ -266,8 +266,8 @@
   {% for t in result.rows %}
   <li class="txn {% if t.is_pending %}is-pending{% endif %} {% if t.excluded %}is-excluded{% endif %}" data-id="{{ t.id }}">
     <span class="txn-date">
-      <input class="txn-pick" type="checkbox" name="ids" value="{{ t.id }}" form="bulk-form" aria-label="Select transaction from {{ t.posted_on }}">
-      {{ t.posted_on|datefmt }}
+      <input class="txn-pick" type="checkbox" name="ids" value="{{ t.id }}" form="bulk-form" aria-label="Select transaction from {{ t.effective_on }}">
+      {{ t.effective_on|datefmt }}
     </span>
     <span class="txn-merchant">
       <button class="cell" type="button" data-edit="merchant" data-value="{{ t.merchant }}">{{ t.merchant }}</button>

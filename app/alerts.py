@@ -133,10 +133,11 @@ def evaluate(household_id: int, today: date | None = None,
     # --- unusually large transactions in the last 7 days (today and the six before)
     threshold = int(get_setting(household_id, "alert_large_txn_cents") or 50000)
     rows = db.query_all(
-        """SELECT id, merchant, amount_cents, posted_on FROM transactions
-           WHERE household_id = ? AND posted_on > ? AND amount_cents <= ?
+        """SELECT id, merchant, amount_cents, COALESCE(authorized_on, posted_on) AS effective_on
+           FROM transactions
+           WHERE household_id = ? AND COALESCE(authorized_on, posted_on) > ? AND amount_cents <= ?
              AND deleted_at IS NULL AND is_pending = 0 AND is_transfer = 0 AND excluded = 0
-           ORDER BY posted_on DESC LIMIT 5""",
+           ORDER BY COALESCE(authorized_on, posted_on) DESC LIMIT 5""",
         (household_id, (today - timedelta(days=7)).isoformat(), -threshold),
     )
     for row in rows:
@@ -144,7 +145,7 @@ def evaluate(household_id: int, today: date | None = None,
             "kind": "large_txn",
             "severity": "info",
             "title": f"Large charge: {row['merchant']}",
-            "detail": row["posted_on"],
+            "detail": row["effective_on"],
             "amount_cents": abs(row["amount_cents"]),
             "href": f"/transactions/{row['id']}",
         })

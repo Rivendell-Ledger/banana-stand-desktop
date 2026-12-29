@@ -193,7 +193,11 @@ def grid(household_id: int, month: str, spent: dict | None = None) -> dict[str, 
     # Before the ledger starts there is no history to average and no honest
     # expectation: show a dash rather than a number invented from today's schedule.
     first = db.query_one(
-        "SELECT MIN(posted_on) AS d FROM transactions WHERE household_id = ? AND deleted_at IS NULL",
+        # The ledger starts on the first day it knows about, by effective date: a
+        # charge authorised in the first days of a month is that month's history even
+        # though the bank posted it in the next one.
+        f"SELECT MIN({spend.EFFECTIVE}) AS d FROM transactions t"
+        " WHERE t.household_id = ? AND t.deleted_at IS NULL",
         (household_id,),
     )["d"]
     before_history = bool(first) and month < first[:7]
@@ -318,7 +322,11 @@ def _coverage(household_id: int, month: str, lookback: int) -> tuple[list[str], 
     """
     month = month_key(month)
     first = db.query_one(
-        "SELECT MIN(posted_on) AS d FROM transactions WHERE household_id = ? AND deleted_at IS NULL",
+        # The ledger starts on the first day it knows about, by effective date: a
+        # charge authorised in the first days of a month is that month's history even
+        # though the bank posted it in the next one.
+        f"SELECT MIN({spend.EFFECTIVE}) AS d FROM transactions t"
+        " WHERE t.household_id = ? AND t.deleted_at IS NULL",
         (household_id,))["d"]
     today = db.local_now().date().isoformat()
     whole, partial = [], []
@@ -456,7 +464,7 @@ def month_spend_curve(household_id: int, today: date | None = None) -> dict[str,
         for row in spend.between(household_id, start, end):
             if row["kind"] == "income":
                 continue
-            day = int(row["posted_on"][8:10])
+            day = int(row["effective_on"][8:10])
             out[day] = out.get(day, 0) - int(row["amount_cents"])
         return out
 

@@ -152,7 +152,7 @@
     <li class="pending-row">
       <span class="pending-main">
         <span class="pending-name">{{ t.merchant }}</span>
-        <span class="pending-meta">{{ t.posted_on|datefmt }} · {{ t.account_name }}</span>
+        <span class="pending-meta">{{ t.effective_on|datefmt }} · {{ t.account_name }}</span>
       </span>
       <span class="pending-amount">{{ t.amount_cents|money }}</span>
       <form method="post" action="/transactions/{{ t.id }}/posted" class="pending-review" data-inline-review>

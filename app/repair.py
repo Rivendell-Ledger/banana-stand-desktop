@@ -89,9 +89,10 @@ def repair_transfer_pairs(household_id: int, apply: bool = False) -> dict:
 def _count_pairs(household_id: int) -> int:
     """How many pairs `link_unmatched_transfers` would write, counted read-only."""
     rows = _rows(
-        "SELECT id, account_id, amount_cents, posted_on FROM transactions"
+        "SELECT id, account_id, amount_cents, COALESCE(authorized_on, posted_on) AS effective_on"
+        " FROM transactions"
         " WHERE household_id = ? AND deleted_at IS NULL AND is_transfer = 1"
-        " AND transfer_peer_id IS NULL ORDER BY posted_on, id",
+        " AND transfer_peer_id IS NULL ORDER BY COALESCE(authorized_on, posted_on), id",
         (household_id,),
     )
     taken: set[int] = set()
@@ -183,6 +184,112 @@ def repair_split_parent_categories(household_id: int, apply: bool = False) -> di
             "applied": bool(apply)}
 
 
+# ---------------------------------------------------------------- liability signs
+def liability_sign_rows(household_id: int) -> list[dict]:
+    """Loan/mortgage money movements stored with the wrong sign.
+
+    A payment on a liability reduces the debt, so it is a **positive** amount on that
+    account; interest and fees raise the debt and stay negative. Before this rule the
+    mortgage was imported with the payment negative (the provider prints it that way),
+    which read as more debt rather than less. Only rows already known to be money
+    movements are touched — a purchase on a card is legitimately negative.
+    """
+    return _rows(
+        """SELECT t.id, t.amount_cents FROM transactions t JOIN accounts a ON a.id = t.account_id
+           WHERE t.household_id = ? AND t.deleted_at IS NULL
+             AND a.type IN ('loan', 'mortgage')
+             AND (t.is_transfer = 1 OR (SELECT kind FROM categories c
+                                         WHERE c.id = t.category_id) = 'transfer')
+             AND t.amount_cents < 0
+           ORDER BY t.id""",
+        (household_id,),
+    )
+
+
+def repair_liability_signs(household_id: int, apply: bool = False) -> dict:
+    """Flip a mis-signed payment on a loan/mortgage to positive. Idempotent."""
+    rows = liability_sign_rows(household_id)
+    ids = [r["id"] for r in rows]
+    cents = -sum(int(r["amount_cents"]) for r in rows)
+    if apply and ids:
+        with db.session_scope() as conn:
+            for chunk in _chunks(ids):
+                marks = ",".join("?" for _ in chunk)
+                conn.execute(
+                    f"UPDATE transactions SET amount_cents = -amount_cents WHERE id IN ({marks})",
+                    tuple(chunk),
+                )
+    return {"candidates": len(ids), "flipped": len(ids) if apply else 0,
+            "cents": cents, "applied": bool(apply)}
+
+
+# ---------------------------------------------------------------- authorized_on
+BACKFILL_PAGES = 20
+
+
+def _plaid_authorized_dates(household_id: int) -> tuple[dict[str, str], list[str]]:
+    """Read Plaid history from a fresh cursor into memory: ``{transaction_id: date}``.
+
+    Read-only: the Item's stored cursor is never advanced and no page is written
+    anywhere but memory, so a sync that runs at the same time is unaffected. An Item
+    that cannot answer (login required, no accounts) is named in the second return.
+    """
+    from . import plaid
+
+    found: dict[str, str] = {}
+    problems: list[str] = []
+    items = db.query_all(
+        "SELECT id, institution_name, access_token_enc FROM plaid_items WHERE household_id = ?",
+        (household_id,))
+    for item in items:
+        try:
+            token = plaid.decrypt_token(item["access_token_enc"])
+            cursor = None
+            for _ in range(BACKFILL_PAGES):
+                page = plaid.transactions_sync(token, cursor)
+                for txn in page.get("added", []) + page.get("modified", []):
+                    if txn.get("transaction_id") and txn.get("authorized_date"):
+                        found[txn["transaction_id"]] = str(txn["authorized_date"])[:10]
+                cursor = page.get("next_cursor") or cursor
+                if not page.get("has_more"):
+                    break
+        except Exception as exc:  # noqa: BLE001 — one dead Item must not stop the rest
+            problems.append(f"{item['institution_name'] or item['id']}: {type(exc).__name__}")
+    return found, problems
+
+
+def backfill_authorized_on(household_id: int, apply: bool = False,
+                           dates: dict[str, str] | None = None) -> dict:
+    """Fill `authorized_on` from Plaid's ``authorized_date``. Writes nothing else.
+
+    Matched on the provider transaction id, only where Plaid actually reports an
+    authorised date, and only when the stored value differs — so a second run writes
+    nothing. Category, notes, splits, review state and transfer links are not in the
+    statement, by construction.
+    """
+    problems: list[str] = []
+    if dates is None:
+        # A dry run still reads Plaid (read-only) so it can say how many rows it would
+        # fill; nothing is written until `apply`.
+        dates, problems = _plaid_authorized_dates(household_id)
+    rows = _rows(
+        """SELECT id, external_id, authorized_on FROM transactions
+           WHERE household_id = ? AND external_id IS NOT NULL AND deleted_at IS NULL""",
+        (household_id,),
+    )
+    matched = [r for r in rows if r["external_id"] in dates]
+    todo = [r for r in matched if r["authorized_on"] != dates[r["external_id"]]]
+    if apply and todo:
+        with db.session_scope() as conn:
+            for row in todo:
+                # Only this column: no updated_at, no category, nothing else.
+                conn.execute("UPDATE transactions SET authorized_on = ? WHERE id = ? AND household_id = ?",
+                             (dates[row["external_id"]], row["id"], household_id))
+    return {"plaid_dates": len(dates), "matched": len(matched), "to_write": len(todo),
+            "written": len(todo) if apply else 0, "problems": problems,
+            "applied": bool(apply)}
+
+
 # ---------------------------------------------------------------- entry point
 def run_all(household_id: int, apply: bool = False) -> dict:
     """Run every repair for one household. Safe to repeat: each step is idempotent."""
@@ -191,6 +298,7 @@ def run_all(household_id: int, apply: bool = False) -> dict:
         "transfer_pairs": repair_transfer_pairs(household_id, apply),
         "loan_payments": repair_loan_payments(household_id, apply),
         "split_parents": repair_split_parent_categories(household_id, apply),
+        "liability_signs": repair_liability_signs(household_id, apply),
     }
 
 
@@ -200,6 +308,7 @@ def describe(result: dict) -> list[str]:
     pairs = result["transfer_pairs"]
     loans = result["loan_payments"]
     splits = result.get("split_parents") or {"candidates": 0, "cleared": 0}
+    signs = result.get("liability_signs") or {"candidates": 0, "flipped": 0, "cents": 0}
     verb = "changed" if flags["applied"] else "to change"
     lines = [
         f"  transfer flags : {flags['cleared']} to clear, {flags['set']} to set"
@@ -208,6 +317,8 @@ def describe(result: dict) -> list[str]:
         f" unmatched {pairs['unmatched_before']} → {pairs['unmatched_after']}",
         f"  split parents  : {splits['candidates']} candidate(s),"
         f" {splits['cleared']} cleared",
+        f"  liability signs: {signs['candidates']} payment(s) to flip to positive"
+        f"  ({money.format_money(signs['cents'])} of debt reduction), {signs['flipped']} flipped",
     ]
     if loans["reason"]:
         lines.append(f"  loan payments  : none — {loans['reason']}")
@@ -230,6 +341,8 @@ def _cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.repair",
                                      description="One-off ledger repairs (dry run by default)")
     parser.add_argument("--apply", action="store_true", help="write the fixes")
+    parser.add_argument("--authorized-on", action="store_true",
+                        help="only backfill authorized_on from Plaid (read-only unless --apply)")
     args = parser.parse_args(argv)
 
     print(f"\n  The Banana Stand · repair\n  {config.DB_PATH}")
@@ -242,6 +355,13 @@ def _cli(argv: list[str] | None = None) -> int:
         print("  no households")
         return 1
     for household in households:
+        if args.authorized_on:
+            back = backfill_authorized_on(household["id"], apply=args.apply)
+            print(f"  authorized_on  : {back['plaid_dates']} dated provider row(s),"
+                  f" {back['matched']} matched, {back['written']} written")
+            for problem in back["problems"]:
+                print(f"    (skipped {problem})")
+            continue
         result = run_all(household["id"], apply=args.apply)
         for line in describe(result):
             print(line)
