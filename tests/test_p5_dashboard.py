@@ -353,10 +353,9 @@ def test_first_run_dashboard_has_empty_states(client):
 def test_the_assistant_is_not_a_dashboard_card(client):
     """2.0.2 removed the Ask Dobby card from both editions; the panel and the sidebar
     entry are the assistant's home, so no saved layout can bring a hole back."""
-    from app import config
     seed(client)
     page = client.get("/").text
     assert 'data-card="chat"' not in page
-    assert "Ask Dobby</" not in page.split('class="dash-grid"')[1].split("</section>")[0]
-    if config.EDITION == "home":
-        assert "data-chat-open" in page      # the launcher stays
+    # No card, and no assistant-shaped hole in the grid: the chat panel (when the
+    # extension is installed) and the sidebar entry live outside the card grid.
+    assert "Ask Dobby" not in page.split('class="dash-grid"')[1].split("</section>")[0]
