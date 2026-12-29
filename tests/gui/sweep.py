@@ -78,7 +78,7 @@ PAGES: list[tuple[str, str]] = [
     ("Investments · performance", "/investments?tab=performance"),
     ("Investments · options", "/investments?tab=options"),
     ("Investments · bitcoin", "/investments?tab=bitcoin"),
-    ("Forecasting", "/forecasting"),
+    ("Retirement", "/retirement"),
     ("Alerts", "/alerts"),
     ("Settings · profile", "/settings/profile"),
     ("Settings · display", "/settings/display"),
@@ -205,6 +205,28 @@ OVERFLOW_JS = r"""
     }
   }
   return {docWide, elements: out.slice(0, 8)};
+})()
+"""
+
+PILLS_JS = r"""
+(() => {
+  // One segmented control, one metric: inside every pill group the items must share a
+  // height (the Accounts/FX complaint was 26px pills beside 30px ones) and no label may
+  // be clipped by its own padding.
+  const out = [];
+  document.querySelectorAll(".seg, .chart-tabs, .range-tabs, .dash-chips").forEach((group) => {
+    const items = Array.from(group.querySelectorAll(".seg-item, .chart-tab, .dash-chip"))
+      .filter((el) => el.offsetParent !== null);
+    if (items.length < 2) return;
+    const heights = items.map((el) => Math.round(el.getBoundingClientRect().height));
+    const spread = Math.max(...heights) - Math.min(...heights);
+    const clipped = items.filter((el) => el.scrollWidth > el.clientWidth + 1)
+      .map((el) => (el.textContent || "").trim());
+    if (spread > 1 || clipped.length) {
+      out.push({group: group.className, spread, clipped});
+    }
+  });
+  return out;
 })()
 """
 
@@ -423,6 +445,7 @@ def main() -> int:
                             record["doc_wide"] = bool(overflow["docWide"])
                             record["overflow"] = overflow["elements"]
                             record["clipped"] = page.eval(CLIP_JS)
+                            record["pills"] = page.eval(PILLS_JS) or []
                             if shots and width in (1440, 390):
                                 name = f"{args.edition}-{theme}-{width}-" + \
                                        "".join(c if c.isalnum() else "-" for c in label.lower()).strip("-")[:60]
@@ -483,6 +506,8 @@ def main() -> int:
                          for r in results if r.get("doc_wide") or r.get("overflow")],
             "clipped": [{"page": r["page"], "width": r["width"], "theme": r["theme"],
                          "items": r["clipped"]} for r in results if r.get("clipped")],
+            "pills": [{"page": r["page"], "width": r["width"], "theme": r["theme"],
+                       "groups": r["pills"]} for r in results if r.get("pills")],
             "privacy_leaks": privacy_hits,
             "old_urls": old,
             "http": statuses,
@@ -492,7 +517,8 @@ def main() -> int:
             Path(args.json).write_text(json.dumps({"summary": summary, "results": results}, indent=1))
         print(json.dumps(summary, indent=1)[:12000])
         hard = (summary["failed"] or summary["with_errors"] or summary["privacy_leaks"]
-                or summary["http_bad"] or [o for o in old if int(o["status"]) >= 400])
+                or summary["http_bad"] or summary["pills"]
+                or [o for o in old if int(o["status"]) >= 400])
         return 1 if hard else 0
     finally:
         server.stop()

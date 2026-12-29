@@ -1,6 +1,7 @@
 """Accounts domain logic and net worth snapshots."""
 from __future__ import annotations
 
+import bisect
 from datetime import date, timedelta
 
 from . import db
@@ -289,6 +290,148 @@ def window(household_id: int, key: str = "30d") -> dict | None:
     }
 
 
+ESTIMATE_NOTE = "Estimated from account balances; untracked assets held flat"
+
+
+def first_snapshot_date(household_id: int) -> str | None:
+    row = db.query_one(
+        "SELECT MIN(as_of_date) AS d FROM net_worth_snapshots WHERE household_id = ?",
+        (household_id,),
+    )
+    return row["d"] if row and row["d"] else None
+
+
+def estimated_history(household_id: int, limit: int | None = None) -> dict:
+    """Net worth before the first real snapshot, derived from `account_balances`.
+
+    The honest way to draw 2024-10 onward when snapshots only start in 2026-11: for each
+    day the balance file covers, every account included in net worth contributes the last
+    balance recorded at or before that day. An account whose history starts later is held
+    *backwards* at its first recorded balance, and one with no balance rows at all (a
+    house, a wallet, a plan) is held at today's balance. That is why the series is marked
+    estimated — the untracked part is a flat assumption, not observed history.
+
+    Nothing is written: `net_worth_snapshots` keeps only real snapshots, so every figure
+    the rest of the app prints stays exactly what it was.
+    """
+    first = first_snapshot_date(household_id)
+    if not first:
+        return {"rows": [], "start": None, "end": None, "join": None, "points": 0,
+                "accounts": 0, "held_flat": 0, "from_history": 0}
+    accounts = [a for a in list_accounts(household_id) if a["include_in_net_worth"]]
+    if not accounts:
+        return {"rows": [], "start": None, "end": None, "join": first, "points": 0,
+                "accounts": 0, "held_flat": 0, "from_history": 0}
+    ids = [a["id"] for a in accounts]
+    marks = ",".join("?" * len(ids))
+    rows = db.query_all(
+        f"SELECT account_id, as_of_date, balance_cents FROM account_balances"
+        f" WHERE account_id IN ({marks}) ORDER BY account_id, as_of_date",
+        tuple(ids),
+    )
+    by_account: dict[int, list[tuple[str, int]]] = {}
+    for r in rows:
+        by_account.setdefault(r["account_id"], []).append((r["as_of_date"], r["balance_cents"]))
+    dates = sorted({r["as_of_date"] for r in rows if r["as_of_date"] < first})
+    if not dates:
+        return {"rows": [], "start": None, "end": None, "join": first, "points": 0,
+                "accounts": len(accounts), "held_flat": 0, "from_history": 0}
+
+    # Per account: a list of days and balances, plus what to use before its first row.
+    series_for: dict[int, tuple[list[str], list[int], int]] = {}
+    for account in accounts:
+        pairs = by_account.get(account["id"]) or []
+        if pairs:
+            series_for[account["id"]] = ([p[0] for p in pairs], [p[1] for p in pairs],
+                                         pairs[0][1])
+        else:
+            series_for[account["id"]] = ([], [], int(account["current_balance_cents"]))
+    held_flat = sum(1 for a in accounts if not by_account.get(a["id"]))
+    # Monarch's export changed the sign it uses for debts part-way through the file (every
+    # liability row before 2026 is negative, every recent one positive, and the positive
+    # ones match the Stand's own balance). A debt is a magnitude here, so the estimate
+    # takes the absolute value of a liability's balance rather than trusting the export's
+    # sign on any given day.
+    liability = {a["id"]: a["is_liability"] for a in accounts}
+
+    out: list[dict] = []
+    for day in dates:
+        assets = liabilities = 0
+        for account in accounts:
+            days, values, fallback = series_for[account["id"]]
+            index = bisect.bisect_right(days, day) - 1
+            value = values[index] if index >= 0 else fallback
+            if liability[account["id"]]:
+                liabilities += abs(value)
+            else:
+                assets += value
+        out.append({"as_of_date": day, "assets_cents": int(assets),
+                    "liabilities_cents": int(liabilities), "net_cents": int(assets - liabilities),
+                    "estimated": True})
+
+    last = out[-1]
+    real = series(household_id)
+    first_net = real[0]["net_cents"] if real else 0
+    gap = last["net_cents"] - first_net
+    return {
+        "rows": decimate(out, limit) if limit else out,
+        "start": out[0]["as_of_date"], "end": last["as_of_date"], "join": first,
+        "points": len(out), "accounts": len(accounts), "held_flat": held_flat,
+        "from_history": len(accounts) - held_flat,
+        "join_assets_cents": last["assets_cents"],
+        "join_liabilities_cents": last["liabilities_cents"],
+        "join_net_cents": last["net_cents"],
+        "first_real_net_cents": first_net,
+        "join_gap_cents": gap,
+        "join_gap_pct": (abs(gap) / abs(first_net) * 100.0) if first_net else None,
+    }
+
+
+def estimated_chart(estimate: dict, real_rows: list[dict], width: int = 640,
+                    height: int = 160, pad: float = 6.0) -> dict | None:
+    """Two polylines on one scale: the estimated prefix (dashed) and the real tail.
+
+    The dashed segment ends on the first real snapshot, so the two lines meet instead of
+    leaving a gap; hiding the estimate leaves the real line exactly where it was.
+    """
+    est = (estimate or {}).get("rows") or []
+    if not est or not real_rows:
+        return None
+    combined = est + real_rows
+    values = [r["net_cents"] for r in combined]
+    lo, hi = min(values), max(values)
+    if hi == lo:
+        hi = lo + 1
+    step = (width - 2 * pad) / max(1, len(values) - 1)
+
+    def xy(index: int) -> str:
+        x = pad + index * step
+        y = height - pad - (values[index] - lo) * (height - 2 * pad) / (hi - lo)
+        return f"{x:.1f},{y:.1f}"
+
+    def area(points: str, first_index: int, last_index: int) -> str:
+        left = xy(first_index).split(",")[0]
+        right = xy(last_index).split(",")[0]
+        return f"{left},{height - pad} {points} {right},{height - pad}"
+
+    est_points = " ".join(xy(i) for i in range(0, len(est)))
+    tail = " ".join(xy(i) for i in range(len(est), len(values)))
+    # With the estimate shown the solid line begins at the last estimated point, so the
+    # two segments meet; with it hidden the solid line begins at the first real snapshot.
+    joined = xy(len(est) - 1) + (" " + tail if tail else "")
+    real_only = xy(len(est)) + (" " + tail if tail else "")
+    return {
+        "est_points": est_points,
+        "real_points": joined,
+        "real_area": area(joined, len(est) - 1, len(values) - 1),
+        "real_only_points": real_only,
+        "real_only_area": area(real_only, len(est), len(values) - 1),
+        "start": est[0]["as_of_date"], "end": combined[-1]["as_of_date"],
+        "join": real_rows[0]["as_of_date"], "est_count": len(est),
+        "lo": lo, "hi": hi,
+    }
+
+
 def range_tabs(household_id: int, active: str) -> list[dict]:
     """The range tabs, with the ones the history cannot honour marked unavailable.
 
@@ -387,10 +530,15 @@ def chart_geometry(rows: list[dict], width: int = 640, height: int = 160) -> dic
     }
 
 
-def chart_payload(rows: list[dict]) -> dict:
-    """The numbers the drag scrubber reads out, one entry per snapshot."""
+def chart_payload(rows: list[dict], estimated: int = 0) -> dict:
+    """The numbers the drag scrubber reads out, one entry per snapshot.
+
+    `estimated` marks how many of the leading points were derived from balances rather
+    than read from a snapshot, so the readout can say so.
+    """
     return {
         "labels": [r["as_of_date"] for r in rows],
+        "estimated": [i < estimated for i in range(len(rows))] if estimated else [],
         "series": [
             {"key": "net", "name": "Net worth", "values": [r["net_cents"] for r in rows]},
             {"key": "assets", "name": "Assets", "values": [r["assets_cents"] for r in rows]},

@@ -29,7 +29,6 @@ CARDS: tuple[dict, ...] = (
     {"key": "review", "label": "Needs review", "size": "s", "desc": "The queue in one number"},
     {"key": "recap", "label": "Your month in money", "size": "l", "desc": "Spend, top categories, streaks"},
     {"key": "retirement", "label": "Retirement", "size": "s", "desc": "The planner's own headline"},
-    {"key": "chat", "label": "Ask Dobby", "size": "s", "desc": "Open the assistant", "home_only": True},
 )
 
 BY_KEY = {card["key"]: card for card in CARDS}

@@ -56,25 +56,49 @@
   </div>
 </section>
 
-{% if charts %}
-<section class="card chart-card" data-chart data-keys="net" data-series='{{ chart_data|tojson }}'>
+{% if charts or estimated %}
+<section class="card chart-card" data-chart data-keys="net" data-series='{{ net_chart_data|tojson }}'{% if estimated %} data-estimated="1"{% endif %}>
   <div class="chart-head">
     <h2 class="card-title">Net worth</h2>
+    {% if estimated %}
+    <label class="chart-toggle">
+      <input type="checkbox" data-estimated-toggle checked>
+      <span>Show estimated history</span>
+    </label>
+    {% endif %}
     <p class="chart-readout" data-readout>Drag to inspect</p>
   </div>
+  {% if estimated %}
+  <p class="chart-legend" data-est-legend><span><i class="sw sw-est"></i>{{ estimate_note }}</span></p>
+  {% endif %}
   <div class="chart-plot">
-    <svg class="chart" viewBox="0 0 640 160" preserveAspectRatio="none" role="img" aria-label="Net worth over time">
+    <svg class="chart" viewBox="0 0 640 160" preserveAspectRatio="none" role="img" aria-label="Net worth over time{% if estimated %}; the dashed part before {{ estimated.join|datefmt }} is estimated{% endif %}">
+      {% if estimated %}
+      <polygon points="{{ estimated.real_area }}" class="chart-area" data-real-area
+               data-area-on="{{ estimated.real_area }}" data-area-off="{{ estimated.real_only_area }}"/>
+      <polyline points="{{ estimated.est_points }}" class="chart-line chart-line-est" data-est-line
+                vector-effect="non-scaling-stroke"/>
+      <polyline points="{{ estimated.real_points }}" class="chart-line" data-real-line
+                data-on="{{ estimated.real_points }}" data-off="{{ estimated.real_only_points }}"
+                vector-effect="non-scaling-stroke"/>
+      {% else %}
       <polygon points="{{ charts.net.area }}" class="chart-area"/>
       <polyline points="{{ charts.net.points }}" class="chart-line" vector-effect="non-scaling-stroke"/>
+      {% endif %}
     </svg>
     <div class="chart-cursor" data-cursor hidden></div>
   </div>
   <div class="chart-axis">
+    {% if estimated %}
+    <span data-axis-start data-est="{{ estimated.start|datefmt }}" data-real="{{ series[0].as_of_date|datefmt }}">{{ estimated.start|datefmt }}</span>
+    {% else %}
     <span>{{ series[0].as_of_date|datefmt }}</span>
+    {% endif %}
     <span>{{ series[-1].as_of_date|datefmt }}</span>
   </div>
 </section>
 
+{% if charts %}
 <section class="card chart-card" data-chart data-keys="assets,liabilities" data-unit="pct" data-series='{{ chart_data|tojson }}'>
   <div class="chart-head">
     <h2 class="card-title">Assets vs liabilities</h2>
@@ -97,6 +121,7 @@
     <span>{{ series[-1].as_of_date|datefmt }}</span>
   </div>
 </section>
+{% endif %}
 {% else %}
 <section class="card empty-card">
   <h2>Not enough history yet</h2>

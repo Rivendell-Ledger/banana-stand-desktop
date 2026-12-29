@@ -6,7 +6,6 @@ the sidebar; it is gone, so these tests pin the replacement contract:
 * every Plan screen has **one** navigation (the shell's), no `.subnav` copy;
 * the sidebar / drawer marks the screen you are on (`aria-current="page"`);
 * the four screens and their old addresses still resolve;
-* the cash forecast, which is not in the sidebar, stays one click from Cash Flow.
 
 Run with:
     BANANA_GUI_DB=<copy of the live db> BANANA_GUI_KEY=<fernet key> \\
@@ -79,7 +78,6 @@ PLAN_SCREENS = [
     ("/budget", "Budget"),
     ("/bills", "Recurring"),
     ("/goals", "Goals"),
-    ("/forecast", "Forecasting"),
     ("/bills/new?kind=bill", "Recurring"),
 ]
 
@@ -129,18 +127,4 @@ def test_plan_addresses_still_resolve(browser, gui_household):
 
     goto(page, gui_household["url"], "/bills")
     assert "Bills & Income" in page.eval("document.body.innerText")
-    goto(page, gui_household["url"], "/forecast")
-    assert "days" in page.eval("document.body.innerText")
     goto(page, gui_household["url"], "/goals")
-
-
-def test_the_cash_forecast_is_one_click_from_cash_flow(browser, gui_household, shots):
-    page = browser.page
-    sign_in(page, gui_household, 1440, 900)
-    goto(page, gui_household["url"], "/cash-flow")
-    assert page.eval("document.querySelector('.head-actions a[href=\"/forecast\"]') !== null"), \
-        "the forecast screen has no entry point now that the Plan bar is gone"
-    page.eval("document.querySelector('.head-actions a[href=\"/forecast\"]').click()")
-    assert wait_path(page, "/forecast") == "/forecast"
-    assert page.eval("document.querySelector('h1') !== null")
-    shot(page, shots, "p7b-forecast-from-cash-flow")

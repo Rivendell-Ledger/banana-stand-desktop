@@ -165,19 +165,24 @@ def test_home_event_payment_and_affordability_numbers(client):
     assert afford["at_retirement_delta_cents"] < 0     # the house costs money in this model
 
 
-def test_forecasting_page_and_api_render_with_a_runnable_plan(client):
+def test_the_plan_has_one_home_and_the_old_forecasting_page_redirects(client):
+    """2.0.2: Forecasting is retired; Retirement is the only destination."""
     sign_up(client)
     add_account(client)
     hid = db.query_one("SELECT id FROM households")["id"]
-    plan = _runnable_plan(client, hid)
-    page = client.get("/forecasting")
+    _runnable_plan(client, hid)
+    moved = client.get("/forecasting", follow_redirects=False)
+    assert moved.status_code == 301 and moved.headers["location"] == "/retirement"
+    page = client.get("/retirement")
     assert page.status_code == 200
-    for words in ("Your future, on one axis", "Life events", "Assumptions",
-                  "Can I afford this?", "Retirement age", "Plan to age"):
+    for words in ("Retirement", "Setup", "Outlook", "Year by year", "Retirement age", "Plan to age"):
         assert words in page.text, words
+    # The three Forecasting cards are gone, not merely hidden.
+    for gone in ("Your future", "Life events", "Can I afford this?"):
+        assert gone not in page.text, gone
     assert "onclick=" not in page.text
-    # The debounced slider endpoint answers the same engine.
-    data = client.get(f"/api/forecasting/projection?retire_age=60&end_age=88").json()
+    # The projection endpoint still answers the same engine.
+    data = client.get("/api/forecasting/projection?retire_age=60&end_age=88").json()
     assert data["ok"] and data["ready"]
     assert len(data["baseline_points"].split()) == len(data["labels"])
     early = data["baseline_at_retirement_cents"]
@@ -190,7 +195,7 @@ def test_event_crud_routes(client):
     add_account(client)
     hid = db.query_one("SELECT id FROM households")["id"]
     _runnable_plan(client, hid)
-    page = client.get("/forecasting")
+    page = client.get("/retirement")
     token = csrf_of(page.text)
     r = client.post("/forecasting/events", data={
         "csrf": token, "kind": "kid", "name": "P4b kid", "amount": "12000", "start_year": "2030",
@@ -208,7 +213,7 @@ def test_event_crud_routes(client):
     client.post(f"/forecasting/events/{row['id']}/toggle", data={"csrf": token, "enabled": ""},
                 follow_redirects=False)
     assert db.query_one("SELECT enabled FROM life_events WHERE id = ?", (row["id"],))["enabled"] == 0
-    page = client.get("/forecasting")
+    page = client.get("/retirement")
     client.post(f"/forecasting/events/{row['id']}/delete", data={"csrf": csrf_of(page.text)},
                 follow_redirects=False)
     assert db.query_one("SELECT * FROM life_events WHERE id = ?", (row["id"],)) is None
@@ -486,7 +491,7 @@ def test_transaction_drawer_links_a_goal(client):
 def test_new_pages_have_no_inline_handlers_or_styles():
     root = os.path.join(os.path.dirname(__file__), "..", "app", "templates")
     for name in ("recurring.html", "recurring_manage.html", "recurring_review.html",
-                 "goals.html", "_forecast_hero.html"):
+                 "goals.html"):
         text = open(os.path.join(root, name), encoding="utf-8").read()
         assert "onclick=" not in text, name
         assert not re.search(r'\sstyle="', text), name

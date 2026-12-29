@@ -8,7 +8,7 @@ computer.
 
 > *There's always money in the banana stand.*
 
-**Status:** 2.0.1. The Windows installer is built and tested; macOS and Linux run from source and
+**Status:** 2.0.2. The Windows installer is built and tested; macOS and Linux run from source and
 are not yet packaged. What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
 
 ---
@@ -21,7 +21,10 @@ screen are the same integer cents on every other.
 - **Dashboard** — the day's money in cards you can arrange and hide, a needs-attention tray, and a
   month recap.
 - **Accounts and net worth** — every balance grouped by type with a net-worth hero, a data-health
-  card that says which bank is behind, and the net-worth page it grew out of.
+  card that says which bank is behind, and the net-worth page it grew out of. When the household
+  has balance history older than its first snapshot, the chart draws that stretch as a dashed,
+  lighter *estimated* line (derived from the balances, untracked assets held flat) with a switch
+  to hide it; recorded snapshots stay solid.
 - **Transactions** — day-grouped with running totals, search, saved views, a details drawer,
   two-pane filters, tags, splits, attachments, bulk edit and soft delete with restore.
 - **Cash Flow** — month, quarter or year: income up, expenses down, a net line, and the current
@@ -59,7 +62,7 @@ per-user install — no administrator password. Windows SmartScreen may warn bec
 not yet code-signed: choose **More info → Run anyway**.
 
 For a scripted install or upgrade, use Inno Setup's silent switches:
-`BananaStandSetup-2.0.1.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS`. An
+`BananaStandSetup-2.0.2.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS`. An
 upgrade only replaces program files; the data folder is never touched. The full list, and the silent
 uninstall, are in [SETUP-WINDOWS.txt](SETUP-WINDOWS.txt).
 

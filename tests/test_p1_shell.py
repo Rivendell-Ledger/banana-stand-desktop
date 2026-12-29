@@ -93,7 +93,7 @@ def test_every_nav_item_resolves(client):
     # Investments, Forecasting and Settings — the order the spec fixes.
     labels = re.findall(r'class="side-link[^"]*" href="[^"]+"[^>]*>\s*<span class="side-ico">.*?</span>\s*<span class="side-label">([^<]+)</span>', page, re.S)
     assert labels[:10] == ["Dashboard", "Accounts", "Transactions", "Cash Flow", "Reports",
-                           "Budget", "Recurring", "Goals", "Investments", "Forecasting"]
+                           "Budget", "Recurring", "Goals", "Investments", "Retirement"]
     for href in hrefs:
         response = client.get(href)
         assert response.status_code == 200, href
@@ -112,12 +112,20 @@ def test_old_urls_redirect_to_their_new_home(client):
         response = client.get(old, follow_redirects=False)
         assert response.status_code in (301, 302), old
         assert response.headers["location"] == new, old
-    # P4a built Investments and P4b built Recurring + Forecasting, so those are no longer
-    # redirects: each renders its own page (the old screen stays at /bills, /retirement).
-    for path, words in (("/recurring", "Monthly"), ("/forecasting", "Your future")):
-        built = client.get(path, follow_redirects=False)
-        assert built.status_code == 200, path
-        assert words in built.text, path
+    # P4a built Investments and P4b built Recurring, so those render their own page.
+    # 2.0.2 retired Forecasting and the separate cash forecast: one Retirement home.
+    response = client.get("/recurring", follow_redirects=False)
+    assert response.status_code == 200
+    assert "Monthly" in response.text
+    for retired in ("/forecast", "/forecasting"):
+        moved = client.get(retired, follow_redirects=False)
+        assert moved.status_code in (301, 302), retired
+        assert moved.headers["location"] == "/retirement", retired
+    plan = client.get("/retirement", follow_redirects=False)
+    assert plan.status_code == 200
+    assert "Retirement" in plan.text
+    for gone in ("Your future", "Life events", "Can I afford this?"):
+        assert gone not in plan.text, gone
     response = client.get("/investments", follow_redirects=False)
     assert response.status_code == 200
     assert "Holdings" in response.text

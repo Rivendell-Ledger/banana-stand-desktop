@@ -75,8 +75,17 @@
 
   document.querySelectorAll("[data-customize]").forEach((btn) =>
     btn.addEventListener("click", () => setEditing(!editing)));
+  // Settings › Dashboard links here with ?customize=1: the grid opens in edit mode so the
+  // control lives in Settings, not in the dashboard's own header.
+  if (new URLSearchParams(location.search).get("customize") === "1") setEditing(true);
   const done = document.querySelector("[data-customize-done]");
-  if (done) done.addEventListener("click", () => { setEditing(false); save(); });
+  if (done) done.addEventListener("click", () => {
+    setEditing(false);
+    save();
+    if (new URLSearchParams(location.search).get("customize") === "1") {
+      history.replaceState({}, "", location.pathname + location.hash);
+    }
+  });
 
   document.querySelectorAll("[data-size-set]").forEach((btn) => {
     btn.addEventListener("click", () => {

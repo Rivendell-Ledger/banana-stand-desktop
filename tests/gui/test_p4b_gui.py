@@ -235,7 +235,7 @@ def p4b_seed(gui_household):
 @pytest.mark.parametrize("dark", [True, False])
 def test_p4b_pages_render_clean_at_every_width(browser, gui_household, p4b_seed, shots, width, dark):
     paths = ["/recurring", "/recurring?view=calendar", "/recurring/manage", "/goals",
-             "/goals?tab=debt", "/forecasting"]
+             "/goals?tab=debt", "/retirement"]
     page = None
     for path in paths:
         page = open_page(browser, gui_household, path, width=width, dark=dark)
@@ -398,83 +398,8 @@ def test_paydown_tab_and_transaction_goal_link(browser, gui_household, p4b_seed,
     assert console_problems(page) == []
 
 
-def test_forecasting_slider_events_and_afford_card(browser, gui_household, p4b_seed, shots):
-    db = gui_household["db"]
-    hid = gui_household["household_id"]
-    page = open_page(browser, gui_household, "/forecasting")
-    assert text(page, "h1") == "Forecasting"
-    assert has(page, "[data-fc-plot]")
-    first = str(page.eval("document.querySelector('[data-fc-baseline]').getAttribute('points')"))
-    # The slider re-runs the engine through the debounced endpoint.
-    fill(page, "[data-fc-retire-slider]", "60")
-    page.wait_for(f"document.querySelector('[data-fc-baseline]').getAttribute('points') !== {json.dumps(first)}")
-    assert text(page, "[data-fc-retire-out]") == "60"
-    shot(page, shots, "p4b-forecasting-1440")
-    # Add a buy-a-home event; the afford card must appear with a real payment.
-    page.eval("document.querySelector('#events .fc-add').open = true")
-    page.eval("(() => { const k = document.querySelector('[data-fc-kind]'); k.value = 'home';"
-              " k.dispatchEvent(new Event('change', {bubbles: true})); return true; })()")
-    fill(page, "#ev-name-new", "GUI Home")
-    fill(page, "#ev-amount-new", "400000")
-    fill(page, "#ev-down-new", "80000")
-    fill(page, "#ev-rate-new", "6")
-    fill(page, "#ev-year-new", "2029")
-    click(page, "#events .fc-add form button[type='submit']")
-    row = None
-    for _ in range(50):
-        row = db_row(db, "SELECT * FROM life_events WHERE household_id = ? AND name = 'GUI Home'", (hid,))
-        if row:
-            break
-        time.sleep(0.1)
-    assert row and row["amount_cents"] == 40_000_000 and row["extra_cents"] == 8_000_000
-    page.wait_for("document.querySelector('.fc-afford-grid') !== null")
-    payment = text(page, ".fc-afford-figure strong")
-    assert payment.startswith("$") and payment not in ("$0", "$0.00")
-    assert has(page, "polyline[data-fc-events]"), "the comparison line needs the with-events run"
-    shot(page, shots, "p4b-forecasting-events-1440")
-    # Drag the marker to a later year: the drop is one POST and one row change.
-    # The add-event redirect lands on #events; the marker must be in the viewport to be hit.
-    page.eval("window.scrollTo(0, 0)")
-    time.sleep(0.2)
-    box = page.eval("(() => { const r = document.querySelector('[data-fc-marker]')"
-                    ".getBoundingClientRect(); return [r.left + r.width / 2, r.top + 40]; })()")
-    page.call("Input.dispatchMouseEvent", type="mousePressed", x=box[0], y=box[1], button="left",
-              clickCount=1, buttons=1)
-    page.call("Input.dispatchMouseEvent", type="mouseMoved", x=box[0] + 90, y=box[1], button="left",
-              buttons=1)
-    page.call("Input.dispatchMouseEvent", type="mouseReleased", x=box[0] + 90, y=box[1],
-              button="left", buttons=0)
-    page.wait_for("location.pathname === '/forecasting'")
-    moved = None
-    for _ in range(50):
-        moved = db_row(db, "SELECT start_year FROM life_events WHERE id = ?", (row["id"],))
-        if moved and moved["start_year"] != 2029:
-            break
-        time.sleep(0.1)
-    assert moved and 2029 < moved["start_year"] <= 2035, moved
-    # The drop is a real navigation; let the new document bind before touching it again.
-    page.wait_for("window.bsShellReady === true && "
-                  "document.querySelector('[data-fc-event] .fc-event-toggle button') !== null")
-    # Switch it off: the with-events line is gone and the baseline is back.
-    click(page, "[data-fc-event] .fc-event-toggle button")
-    wait_value(db, "SELECT enabled FROM life_events WHERE id = ?", (row["id"],), "enabled", 0)
-    page = open_page(browser, gui_household, "/forecasting")
-    assert not has(page, "polyline[data-fc-events]")
-    # Drag the marker, then delete the event.
-    marker = page.eval("document.querySelector('[data-fc-marker]') !== null")
-    assert marker
-    page.eval("document.querySelector('[data-fc-event] .fc-event-edit').open = true")
-    click_no_confirm(page, "[data-fc-event] .fc-event-edit form button.danger")
-    for _ in range(40):
-        if db_row(db, "SELECT * FROM life_events WHERE id = ?", (row["id"],)) is None:
-            break
-        time.sleep(0.1)
-    assert db_row(db, "SELECT * FROM life_events WHERE id = ?", (row["id"],)) is None
-    assert console_problems(page) == []
-
-
 def test_privacy_mode_masks_all_three_pages(browser, gui_household, p4b_seed):
-    for path in ("/recurring", "/goals", "/forecasting"):
+    for path in ("/recurring", "/goals", "/retirement"):
         page = open_page(browser, gui_household, path)
         page.eval("document.querySelector('[data-veil-form] button').click()")
         page.wait_for("document.documentElement.classList.contains('is-private')")

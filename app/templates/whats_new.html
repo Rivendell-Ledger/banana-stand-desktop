@@ -7,11 +7,12 @@
     <h1 class="page-title">What's new in the Stand 2.0</h1>
     <p class="sub">The same ledger, laid out the way you already think about money. Nothing was moved
     out of your account, and every old address still works.</p>
-    <p class="field-hint">You are running <strong>{{ version }}</strong>. 2.0.1 is a fix release on
-    top of 2.0: prices still arrive when one quote source stops answering, a price that is more than
-    three days old says so on the Investments table, and the old Budget / Bills / Forecast / Goals
-    bar is gone in favour of the sidebar and the phone tab strip. Nothing about the ledger or the
-    maths changed.</p>
+    <p class="field-hint">You are running <strong>{{ version }}</strong>. 2.0.2 is a fix release on
+    top of 2.0: a rule that renames a merchant, marks it reviewed or sets its owner now saves
+    (it used to be refused by the database and lost), balance history reaches a few more closed
+    accounts, and the net worth chart shows the stretch before November 2026 as a dashed
+    <em>estimated</em> line built from the account balances — with a switch to hide it. Real
+    snapshots stay solid and no figure elsewhere changed.</p>
   </div>
   <div class="head-actions">
     <a class="btn btn-ghost" href="/">Back to the dashboard</a>
@@ -39,8 +40,8 @@
       <li><strong>Goals</strong> — save up or pay down, with the pace shown against the calendar.</li>
       <li><strong>Investments</strong> — holdings, performance against a benchmark, the options
         desk and bitcoin, each on its own tab.</li>
-      <li><strong>Forecasting</strong> — the retirement plan plus life events you can switch on and
-        off to see what changes.</li>
+      <li><strong>Retirement</strong> — one planner: setup, outlook, the projection and the
+        year-by-year table.</li>
     </ul>
   </section>
 

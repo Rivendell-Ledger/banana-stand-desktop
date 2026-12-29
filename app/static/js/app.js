@@ -595,7 +595,8 @@
           return s.name + " " + usd.format(s.values[i] / 100);
         })
         .filter(Boolean);
-      readout.textContent = day(data.labels[i]) + " · " + parts.join(" · ");
+      readout.textContent = day(data.labels[i]) + " · " + parts.join(" · ")
+        + (Array.isArray(data.estimated) && data.estimated[i] ? " · estimated" : "");
     };
 
     let dragging = false;
@@ -609,6 +610,35 @@
     plot.addEventListener("pointerup", () => { dragging = false; });
     plot.addEventListener("pointercancel", () => { dragging = false; });
   });
+})();
+
+/* ---------------------------------------------------------------- estimated history
+   The net worth line before the first real snapshot is derived from account balances.
+   The switch hides that dashed prefix; the solid line keeps the real snapshots it had. */
+(function () {
+  const box = document.querySelector("[data-estimated-toggle]");
+  if (!box) return;
+  const card = box.closest("[data-chart]");
+  if (!card) return;
+  const est = card.querySelector("[data-est-line]");
+  const real = card.querySelector("[data-real-line]");
+  const area = card.querySelector("[data-real-area]");
+  const legend = document.querySelector("[data-est-legend]");
+  const axis = document.querySelector("[data-axis-start]");
+
+  const apply = () => {
+    const on = box.checked;
+    if (est) est.style.display = on ? "" : "none";
+    if (real) real.setAttribute("points", (on ? real.dataset.on : real.dataset.off) || "");
+    if (area) area.setAttribute("points", (on ? area.dataset.areaOn : area.dataset.areaOff) || "");
+    if (legend) legend.hidden = !on;
+    if (axis) axis.textContent = (on ? axis.dataset.est : axis.dataset.real) || axis.textContent;
+    card.dataset.estimated = on ? "on" : "off";
+  };
+  // Tests and the no-JS fallback both read the rendered state: the attribute is the state.
+  card.dataset.estimated = "on";
+  box.addEventListener("change", apply);
+  apply();
 })();
 
 /* ---------------------------------------------------------------- holdings auto-save

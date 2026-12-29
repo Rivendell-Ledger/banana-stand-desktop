@@ -19,10 +19,6 @@
     <h1>{{ greeting }}, {{ user.display_name.split(' ')[0] }}</h1>
   </div>
   <div class="head-actions dash-actions">
-    <button class="btn btn-ghost btn-sm" type="button" data-customize
-            aria-pressed="false">Customize</button>
-    <button class="icon-btn dash-help" type="button" data-shortcuts-open
-            aria-label="Keyboard shortcuts" title="Keyboard shortcuts">?</button>
     <div class="till-block">
       <div class="till" data-pct="{{ month.pct }}" role="progressbar" aria-label="Month elapsed"
            aria-valuenow="{{ month.pct }}" aria-valuemin="0" aria-valuemax="100">
@@ -143,7 +139,7 @@
   </div>
 </div>
 
-<div class="dash-grid" data-dash-grid data-csrf="{{ csrf }}" data-endpoint="/dashboard/layout">
+<div class="dash-grid" id="dashboard-grid" data-dash-grid data-csrf="{{ csrf }}" data-endpoint="/dashboard/layout">
   {% for item in layout %}
   {% set card = cards[item.key] %}
   <section class="card dash-card span-{{ item.size }}" id="card-{{ item.key }}"
@@ -521,16 +517,11 @@
           Spending outruns the portfolio in {{ retirement.result.fail_year }} — before age {{ retirement.max_age }}.
         {% endif %}
       </p>
-      <a class="dash-link" href="/forecasting">The plan {{ icon('arrow-right', 14) }}</a>
+      <a class="dash-link" href="/retirement">The plan {{ icon('arrow-right', 14) }}</a>
       {% else %}
-      {{ empty_state('The plan needs a birth year', retirement.reason, '/forecasting', 'Open the planner') }}
+      {{ empty_state('The plan needs a birth year', retirement.reason, '/retirement', 'Open the planner') }}
       {% endif %}
 
-    {% elif item.key == 'chat' %}
-      <div class="dash-chat">
-        <p class="dash-note">Ask about the ledger in plain words — the assistant reads the same numbers these cards do.</p>
-        <button class="btn btn-yellow btn-sm" type="button" data-chat-open>Ask Dobby</button>
-      </div>
     {% endif %}
     </div>
   </section>

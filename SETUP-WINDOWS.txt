@@ -112,7 +112,7 @@ SILENT (SCRIPTED) INSTALL AND UPGRADE
    The installer takes Inno Setup's standard switches. For an unattended install
    or upgrade, run from a normal (non-elevated) command prompt:
 
-     BananaStandSetup-2.0.1.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS
+     BananaStandSetup-2.0.2.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS
 
      /VERYSILENT         no wizard and no progress window
      /SUPPRESSMSGBOXES   take the default answer for every prompt

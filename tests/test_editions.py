@@ -197,7 +197,11 @@ def test_legacy_migration_names_are_recognised_not_rerun():
                 "024_p3_budget_reports", "025_accounts_investments",
                 "026_p4b_recurring_goals_forecast", "027_p5_dashboard_notifications")])
     applied = db.migrate()
-    assert applied == [], "every legacy name maps to a file already in the schema"
+    # Only files newer than the recorded chain may run; the legacy names above must all
+    # resolve to work already in the schema.
+    assert [v for v in applied if v.split("_")[0] <= "028"] == [], \
+        "every legacy name maps to a file already in the schema"
+    assert "029_category_rules_action_types" in applied
     and_again = db.migrate()
     assert and_again == []
 

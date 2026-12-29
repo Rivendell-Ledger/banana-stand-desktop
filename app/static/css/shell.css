@@ -189,6 +189,19 @@ body.is-nav-collapsed .side-badge { display: none; }
 .topbar-search:hover { color: var(--ink); background: var(--surface-3); }
 .topbar-search-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topbar-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+/* Keyboard hints live in the global header because the shortcuts are global. A label on
+   desktop, the same 34px circle as its neighbours on a phone. */
+.hints-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 11px;
+  border-radius: var(--r-pill); border: 1px solid var(--border); background: transparent;
+  color: var(--muted); font: 600 12px/1 var(--font-ui); cursor: pointer;
+}
+.hints-btn:hover { color: var(--ink); border-color: var(--border-strong, var(--border)); }
+.hints-btn svg { display: block; }
+@media (max-width: 719px) {
+  .hints-btn { width: 34px; padding: 0; justify-content: center; border-color: transparent; }
+  .hints-btn .hints-label { display: none; }
+}
 
 .theme-glyph { display: inline-flex; }
 .theme-glyph-sun { display: inline-flex; }
@@ -2106,6 +2119,9 @@ a.dash-row-main:hover { color: var(--accent-text); text-decoration: none; }
 }
 @media (max-width: 719px) {
   .dash-card.span-s, .dash-card.span-m, .dash-card.span-l { grid-column: span 12; }
+  /* One column: every card is already full width, so S/M/L cannot change anything and
+     a drag handle has nowhere to drag to. Hide both rather than offer dead controls. */
+  .dash-sizes, .dash-drag { display: none; }
   .recap-grid { grid-template-columns: 1fr; }
   .dash-split { grid-template-columns: 1fr 1fr; }
   .dash-skeleton { grid-template-columns: 1fr; }

@@ -664,15 +664,21 @@ p { margin: 0; }
 .chart { width: 100%; height: 160px; display: block; }
 .chart-area { fill: color-mix(in srgb, var(--accent) 10%, transparent); }
 .chart-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+/* Before the first real snapshot the line is derived from account balances: lighter and
+   dashed, so an estimate can never be mistaken for a recorded snapshot. */
+.chart-line-est { stroke: var(--muted); stroke-width: 2; stroke-dasharray: 5 4; }
 .chart-assets { stroke: var(--positive); }
 .chart-liabilities { stroke: var(--negative); }
 .sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; }
 .sw-asset { background: var(--positive); }
 .sw-liability { background: var(--negative); }
-.chart-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-3); }
+.chart-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
+.chart-toggle { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+.chart-toggle input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
 .chart-readout { margin: 0; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; text-align: right; }
 .chart-legend { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin: 6px 0 0; font-size: 12px; color: var(--ink-2); }
 .chart-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+.sw-est { background: var(--muted); }
 .chart-plot { position: relative; touch-action: pan-y; }
 .chart-plot .chart { cursor: ew-resize; }
 .chart-cursor {
@@ -692,6 +698,18 @@ p { margin: 0; }
   font-size: 11px;
   margin-top: var(--sp-2);
 }
+
+/* Settings › Dashboard: the card gallery. One row per card, tick to show. */
+.gallery-list { display: grid; gap: 0; margin: 6px 0 var(--sp-4); }
+.gallery-item {
+  display: flex; gap: 10px; align-items: flex-start; padding: 9px 2px;
+  border-bottom: 1px solid var(--border); cursor: pointer;
+}
+.gallery-item:last-child { border-bottom: 0; }
+.gallery-item input { margin: 3px 0 0; accent-color: var(--accent); }
+.gallery-main { display: grid; gap: 2px; min-width: 0; }
+.gallery-title { font-weight: 600; font-size: 14px; color: var(--ink); }
+.gallery-hint { font-size: 12px; color: var(--muted); }
 
 .sr-only {
   position: absolute;
@@ -1958,9 +1976,16 @@ html.is-private input[type="number"] {
   user-select: none;
 }
 .range-tabs { margin-top: var(--sp-3); flex-wrap: wrap; }
+/* One pill metric everywhere a time frame or chart series is picked: the segmented
+   control's 30px height, 12px padding and 12.5px label, so the Accounts selectors and
+   every range selector are the same control rather than four near-misses. */
+.chart-tab, .seg-item {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 30px; padding: 0 12px;
+  font: 600 12.5px/1 var(--font-ui); letter-spacing: 0;
+  border-radius: var(--r-pill);
+}
 .chart-tab {
-  font-size: 11px; font-weight: 600; letter-spacing: .02em;
-  padding: 4px 10px; border-radius: var(--r-pill);
   border: 1px solid var(--border-soft); color: var(--muted);
 }
 .chart-tab:hover { text-decoration: none; color: var(--ink); border-color: var(--border); }

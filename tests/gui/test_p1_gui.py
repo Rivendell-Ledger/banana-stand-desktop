@@ -337,8 +337,8 @@ def test_old_urls_redirect_in_the_browser(browser, gui_household):
     page.goto(gui_household["url"] + "/performance")
     assert wait_path(page, "/investments?tab=performance") == "/investments?tab=performance"
     page.goto(gui_household["url"] + "/forecasting")
-    assert wait_path(page, "/forecasting") == "/forecasting"
-    assert page.wait_for("document.querySelector('[data-fc-hero]') !== null")
+    assert wait_path(page, "/retirement") == "/retirement"
+    assert page.eval("document.querySelector('h1').textContent.trim()") == "Retirement"
     page.goto(gui_household["url"] + "/net-worth")
     assert wait_path(page, "/net-worth") == "/net-worth"
     page.goto(gui_household["url"] + "/cash-flow")

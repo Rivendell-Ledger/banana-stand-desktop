@@ -1,0 +1,67 @@
+{% from "_icons.html" import icon %}
+<section class="card set-card" id="dashboard-layout">
+  <h2>Dashboard</h2>
+  <p class="set-lead">The dashboard's cards are yours to arrange. The controls live here so the
+    dashboard itself stays a page of your money, not a page of buttons.</p>
+
+  {% if saved == 'dashboard' %}<div class="alert alert-ok">Dashboard saved.</div>{% endif %}
+
+  <div class="form-row">
+    <div class="form-row-main">
+      <span class="form-row-title">Customize layout</span>
+      <span class="form-row-hint">Opens the dashboard in edit mode: drag a card to move it, use
+        S / M / L to resize it, and hide what you do not use. A Done bar saves and leaves.</span>
+    </div>
+    <div class="form-row-control">
+      <a class="btn btn-ghost" href="/?customize=1#dashboard-grid" data-customize-link>Customize layout</a>
+    </div>
+  </div>
+
+  <div class="form-row">
+    <div class="form-row-main">
+      <span class="form-row-title">Reset layout</span>
+      <span class="form-row-hint">Puts every card back in its default place, size and visibility.</span>
+    </div>
+    <div class="form-row-control">
+      <form method="post" action="/settings/dashboard/reset" class="inline-form">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn btn-ghost btn-sm" type="submit">Reset to default</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="form-row">
+    <div class="form-row-main">
+      <span class="form-row-title">Notification thresholds</span>
+      <span class="form-row-hint">What the bell and the needs-attention tray consider worth telling you.</span>
+    </div>
+    <div class="form-row-control">
+      <a class="btn btn-ghost btn-sm" href="/settings/notifications">Open notifications</a>
+    </div>
+  </div>
+</section>
+
+<section class="card set-card" id="dashboard-cards">
+  <h2>Card gallery</h2>
+  <p class="set-lead">Tick a card to show it on the dashboard, untick it to keep it out of the way.
+    Hidden cards keep their place and size.</p>
+  <form method="post" action="/settings/dashboard/cards" data-save>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="gallery-list">
+      {% for card in dashboard_cards %}
+      <label class="gallery-item">
+        <input type="checkbox" name="show" value="{{ card.key }}"
+               {% if card.key not in layout_hidden %}checked{% endif %}>
+        <span class="gallery-main">
+          <span class="gallery-title">{{ card.label }}</span>
+          <span class="gallery-hint">{{ card.desc }}</span>
+        </span>
+      </label>
+      {% endfor %}
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit" data-busy="Saving…">Save cards</button>
+      <span class="save-status" data-save-status role="status"></span>
+    </div>
+  </form>
+</section>

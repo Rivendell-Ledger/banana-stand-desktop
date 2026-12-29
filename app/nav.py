@@ -26,8 +26,8 @@ NAV_ITEMS: tuple[dict, ...] = (
      "prefixes": ("/goals",), "desc": "What the money is for"},
     {"key": "investments", "label": "Investments", "href": "/investments", "icon": "trend",
      "prefixes": ("/portfolio", "/performance", "/investments"), "desc": "Holdings, performance, options, bitcoin"},
-    {"key": "forecasting", "label": "Forecasting", "href": "/forecasting", "icon": "compass",
-     "prefixes": ("/retirement", "/forecast", "/forecasting"), "desc": "The retirement plan and what-ifs"},
+    {"key": "forecasting", "label": "Retirement", "href": "/retirement", "icon": "compass",
+     "prefixes": ("/retirement", "/forecast", "/forecasting"), "desc": "The retirement plan"},
 )
 
 SETTINGS_ITEM = {"key": "settings", "label": "Settings", "href": "/settings", "icon": "gear",
@@ -42,6 +42,7 @@ SETTINGS_SECTIONS: tuple[dict, ...] = (
     {"group": "Account", "items": (
         {"key": "profile", "label": "Profile", "href": "/settings/profile"},
         {"key": "display", "label": "Display", "href": "/settings/display"},
+        {"key": "dashboard", "label": "Dashboard", "href": "/settings/dashboard"},
         {"key": "notifications", "label": "Notifications", "href": "/settings/notifications"},
         {"key": "security", "label": "Security", "href": "/settings/security"},
     )},

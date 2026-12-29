@@ -268,7 +268,7 @@ def test_parent_tab_stays_active_on_child_pages(client):
     def active_in(page: str, href: str) -> bool:
         return re.search(rf'href="{re.escape(href)}"[^>]*aria-current="page"', page) is not None
 
-    for path, href in (("/bills", "/recurring"), ("/forecast", "/forecasting"),
+    for path, href in (("/bills", "/recurring"), ("/retirement", "/retirement"),
                        ("/goals", "/goals")):
         page = client.get(path)
         assert page.status_code == 200, path

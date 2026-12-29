@@ -1371,12 +1371,21 @@ def net_worth_page(request: Request):
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
-    _refresh_btc(user["household_id"])
-    accounts = networth.list_accounts(user["household_id"])
+    hid = user["household_id"]
+    _refresh_btc(hid)
+    accounts = networth.list_accounts(hid)
     # The chosen frame sticks: a click writes the cookie, a plain nav reads it back.
     frame = (request.query_params.get("range") or request.cookies.get("nw_range") or "30d").lower()
-    win = networth.window(user["household_id"], frame)
+    # A household whose balance history reaches further back than its snapshots should
+    # land on the frame that shows it, not on a 30-day window that hides the point.
+    estimate = networth.estimated_history(hid)
+    if not request.query_params.get("range") and not request.cookies.get("nw_range") \
+            and estimate["rows"]:
+        frame = "all"
+    win = networth.window(hid, frame)
     rows = win["rows"] if win else []
+    estimated = networth.estimated_chart(estimate, rows) if win and win["key"] == "all" else None
+    net_rows = (estimate["rows"] + rows) if estimated else rows
     response = render(
         request,
         "net_worth.html",
@@ -1386,11 +1395,15 @@ def net_worth_page(request: Request):
         series=rows,
         change=win,
         ranges=networth.RANGES,
-        range_tabs=networth.range_tabs(user["household_id"], win["key"] if win else "30d"),
+        range_tabs=networth.range_tabs(hid, win["key"] if win else "30d"),
         range_key=win["key"] if win else "30d",
         chart=networth.sparkline_points(rows),
         charts=networth.chart_geometry(rows) if len(rows) > 1 else {},
         chart_data=networth.chart_payload(rows),
+        net_chart_data=networth.chart_payload(net_rows, estimated=len(estimate["rows"]) if estimated else 0),
+        estimate=estimate,
+        estimated=estimated,
+        estimate_note=networth.ESTIMATE_NOTE,
         first=rows[0] if rows else None,
     )
     response.set_cookie("nw_range", win["key"] if win else "30d", max_age=60 * 60 * 24 * 365,
@@ -2819,7 +2832,7 @@ def _lan_ip() -> str:
     return candidates[0] if candidates else ""
 
 
-SETTINGS_TABS = ("profile", "display", "notifications", "security", "household", "members",
+SETTINGS_TABS = ("profile", "display", "dashboard", "notifications", "security", "household", "members",
                  "preferences", "institutions", "categories", "merchants", "rules", "tags",
                  "data", "bank", "phone", "updates", "manage", "about")
 
@@ -2852,7 +2865,11 @@ def settings_page(request: Request, linked: int = 0, error: str = "", tab: str =
     installable = (config.features()["updater"] and os.name == "nt"
                    and bool(getattr(sys, "frozen", False)))
     extra: dict[str, Any] = {}
-    if section == "categories":
+    if section == "dashboard":
+        extra["dashboard_cards"] = dashboard.cards_for(config.EDITION)
+        extra["dashboard_layout"] = dashboard.load_layout(user["id"], config.EDITION)
+        extra["layout_hidden"] = {r["key"] for r in extra["dashboard_layout"] if r["hidden"]}
+    elif section == "categories":
         # A household that has never opened the ledger still gets the seed taxonomy here;
         # the settings page is the one place that must describe the whole category set.
         categories.ensure_taxonomy(hid)
@@ -2934,6 +2951,7 @@ def _wants_json(request: Request) -> bool:
 
 
 _SECTION_TABS = {
+    "dashboard": "dashboard",
     "profile": "profile",
     "household": "household",
     "password": "security",
@@ -5308,18 +5326,9 @@ def recurring_restore(request: Request, trash_id: int, csrf: str = Form("")):
 
 
 @app.get("/forecast", response_class=HTMLResponse)
-def forecast_page(request: Request, days: str = "90"):
-    user = _require_or_redirect(request)
-    if user is None:
-        return redirect("/login")
-    hid = user["household_id"]
-    try:
-        window = int(days)
-    except (TypeError, ValueError):
-        window = 90
-    fc = forecast.forecast(hid, window)
-    return render(request, "forecast.html", fc=fc, days=fc["days"],
-                  horizons=[(30, "30 days"), (60, "60 days"), (90, "90 days"), (180, "6 months")])
+def forecast_page(request: Request):
+    """Retired in 2.0.2 with /forecasting: one Retirement destination."""
+    return RedirectResponse("/retirement", status_code=301)
 
 
 
@@ -5646,11 +5655,6 @@ def retirement_page(request: Request):
         view_age = view_end = None
     view_plan = forecasting.apply_view(plan, view_age, view_end)
     result = retirement.project(hid, view_plan)
-    timeline = forecasting.timeline(hid, plan, result, retire_age=view_age, end_age=view_end)
-    home = next((e for e in timeline.get("events") or [] if e["kind"] == "home"), None)
-    afford = (forecasting.affordability(plan, timeline, home["amount_cents"], home["extra_cents"],
-                                        home["rate_pct"], home["term_months"])
-              if home and timeline.get("ready") else None)
     try:
         runs = max(200, min(int(request.query_params.get("runs") or 1000), 20000))
     except ValueError:
@@ -5667,22 +5671,14 @@ def retirement_page(request: Request):
                and int(a.get("current_balance_cents") or 0) > 0]
     return render(request, "retirement.html", plan=plan, result=result, mc=mc, earliest=earliest,
                   account_rows=rows,
-                  timeline=timeline, afford=afford, events=timeline.get("events") or [],
-                  event_kinds=forecasting.KINDS,
-                  assumptions=forecasting.view_state(plan),
-                  retired_age=view_age, end_age=view_end,
                   excluded_equity=sum(int(a["current_balance_cents"]) for a in outside),
                   excluded_equity_names=[a["name"] for a in outside])
 
 
 @app.get("/forecasting", response_class=HTMLResponse)
 def forecasting_page(request: Request):
-    """Forecasting is the retirement planner wearing its 2.0 name.
-
-    Same route handler, same controls: one page cannot drift from the other because
-    there is only one. `/retirement` stays the canonical URL for bookmarks and tests.
-    """
-    return retirement_page(request)
+    """Retired in 2.0.2: Retirement is the one destination for the plan."""
+    return RedirectResponse("/retirement", status_code=301)
 
 
 @app.post("/retirement/save")
@@ -6473,6 +6469,34 @@ def dashboard_layout_reset(request: Request, csrf: str = Form("")):
         return redirect("/?error=csrf")
     dashboard.reset_layout(user["id"], config.EDITION)
     return redirect("/?reset=1")
+
+
+@app.post("/settings/dashboard/cards")
+async def settings_dashboard_cards(request: Request, csrf: str = Form(""),
+                                   show: list[str] = Form([])):
+    """Card gallery in Settings: ticked cards visible, unticked hidden, order kept."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/settings/dashboard?error=csrf")
+    shown = {key for key in show if key}
+    layout = dashboard.load_layout(user["id"], config.EDITION)
+    items = [{"key": row["key"], "size": row["size"],
+              "hidden": 0 if row["key"] in shown else 1} for row in layout]
+    dashboard.save_layout(user["id"], items, config.EDITION)
+    return _saved(request, "dashboard", "Card visibility saved.")
+
+
+@app.post("/settings/dashboard/reset")
+def settings_dashboard_reset(request: Request, csrf: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/settings/dashboard?error=csrf")
+    dashboard.reset_layout(user["id"], config.EDITION)
+    return _saved(request, "dashboard", "Layout reset to the default.")
 
 
 @app.post("/dashboard/tray")
