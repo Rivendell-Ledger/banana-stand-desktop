@@ -112,7 +112,7 @@ def occurrences_between(row: dict, start: date, end: date) -> list[date]:
     `due <= end`, then expand forward again. The walk stops a year back — a
     schedule is not projected into the distant past.
     """
-    floor = date.today() - timedelta(days=LOOKBACK_DAYS)
+    floor = db.local_today() - timedelta(days=LOOKBACK_DAYS)
     if end < floor:
         return []
     cadence = row.get("cadence") or "monthly"
@@ -158,7 +158,7 @@ def effective_due(row: dict, today: date | None = None) -> str:
     if not row.get("next_due_on"):
         return ""
     due = date.fromisoformat(row["next_due_on"])
-    return roll_forward(due, row.get("cadence") or "monthly", row.get("anchor_day"), today or date.today()).isoformat()
+    return roll_forward(due, row.get("cadence") or "monthly", row.get("anchor_day"), today or db.local_today()).isoformat()
 
 
 def income_for_month(household_id: int, month: str) -> int:
@@ -293,7 +293,7 @@ def _candidate(key: str, rows: list[dict], series: int = 0) -> dict | None:
     # A pattern whose next date is months old has stopped, not recurred — don't suggest it.
     # (Weekly/biweekly next dates are computed per interval, so a gap shows up here too.)
     lookahead = next_due + timedelta(days={"weekly": 14, "biweekly": 21}.get(cadence, 45))
-    if lookahead < date.today():
+    if lookahead < db.local_today():
         return None
     confidence = min(99, 45 + len(rows) * 8 + int(20 * (1 - min(1.0, statistics.pstdev(intervals) / max(median_interval, 1)))))
     name = _title(rows[-1]["merchant"])
@@ -332,7 +332,7 @@ def _next_month_after(day: date) -> date:
     """The first monthly anniversary after today, so the suggestion lands in the future."""
     nxt = _month_add(day, 1)
     for _ in range(24):
-        if nxt > date.today():
+        if nxt > db.local_today():
             break
         nxt = _month_add(nxt, 1)
     return nxt
@@ -351,7 +351,7 @@ def _subscription_candidate(key: str, rows: list[dict], series: int = 0) -> dict
     days = sorted({date.fromisoformat(r["posted_on"]) for r in charges})
     if len(days) < 2 or (days[-1] - days[0]).days < 20:
         return None
-    if (date.today() - days[-1]).days > 75:
+    if (db.local_today() - days[-1]).days > 75:
         return None
     intervals = [(b - a).days for a, b in zip(days, days[1:]) if (b - a).days > 0]
     median_interval = statistics.median(intervals) if intervals else 30

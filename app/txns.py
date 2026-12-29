@@ -736,4 +736,4 @@ def spend_series(household_id: int, filters: dict | None = None,
 
 
 def today_iso() -> str:
-    return date.today().isoformat()
+    return db.local_today().isoformat()

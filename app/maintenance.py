@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import config, db
@@ -189,7 +189,7 @@ def restore_from(src: Path | str, target: Path | None = None, pre_backup: bool =
 
 def purge(deleted_days: int = 90, audit_days: int = 365, dry_run: bool = False) -> dict:
     """Retention: hard-delete old trash, expired sessions and old audit rows."""
-    now = datetime.now()
+    now = datetime.now(timezone.utc)
     deleted_cutoff = (now - timedelta(days=deleted_days)).isoformat(timespec="seconds")
     audit_cutoff = (now - timedelta(days=audit_days)).isoformat(timespec="seconds")
 

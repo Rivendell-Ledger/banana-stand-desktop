@@ -324,7 +324,7 @@ def test_json_save_returns_the_new_totals(client):
 
 def test_month_spend_curve_tracks_both_months(client):
     hid, account = setup_household(client)
-    today = date.today()
+    today = db.local_today()
     this_month = budgets.month_key(today)
     last_month = budgets.shift_month(this_month, -1)
 

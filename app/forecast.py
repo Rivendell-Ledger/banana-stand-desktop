@@ -38,7 +38,7 @@ def events(household_id: int, start: date, end: date) -> list[dict]:
 
 
 def forecast(household_id: int, days: int = 90, today: date | None = None) -> dict:
-    start = today or date.today()
+    start = today or db.local_today()
     days = max(7, min(180, int(days)))
     end = start + timedelta(days=days)
     opening = cash_on_hand(household_id)
@@ -109,7 +109,7 @@ def forecast(household_id: int, days: int = 90, today: date | None = None) -> di
 
 
 def next_bill(household_id: int, today: date | None = None, horizon: int = 45) -> dict | None:
-    start = today or date.today()
+    start = today or db.local_today()
     for e in events(household_id, start, start + timedelta(days=horizon)):
         if e["amount_cents"] < 0:
             days_out = (date.fromisoformat(e["date"]) - start).days

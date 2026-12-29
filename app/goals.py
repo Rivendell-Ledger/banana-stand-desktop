@@ -23,7 +23,7 @@ def get(household_id: int, goal_id: int) -> dict | None:
 
 
 def progress(goal: dict, today: date | None = None) -> dict:
-    today = today or date.today()
+    today = today or db.local_today()
     target = max(0, int(goal["target_cents"]))
     saved = max(0, int(goal["saved_cents"]))
     remaining = max(0, target - saved)

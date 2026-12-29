@@ -94,7 +94,7 @@ def import_accounts(household_id: int, item_pk: int, choices: list[dict]) -> dic
              (acct.get("balances") or {}).get("iso_currency_code") or "USD",
              balance, cents((acct.get("balances") or {}).get("available")),
              1, 0 if local_type(acct) in networth.LIABILITY_TYPES else 1, 0,
-             date.today().isoformat(), acct.get("item_id"), plaid_id, now, now),
+             db.local_today().isoformat(), acct.get("item_id"), plaid_id, now, now),
         )
         account_id = cur if isinstance(cur, int) else getattr(cur, "lastrowid", None)
         created += 1
@@ -104,7 +104,7 @@ def import_accounts(household_id: int, item_pk: int, choices: list[dict]) -> dic
 
 def refresh_balances(household_id: int, access_token: str) -> int:
     accounts = plaid.accounts_get(access_token)
-    today = date.today().isoformat()
+    today = db.local_today().isoformat()
     updated = 0
     for acct in accounts:
         row = db.query_one(
@@ -161,7 +161,7 @@ def upsert_transaction(household_id: int, item_pk: int, txn: dict, cats: dict[st
     # Plaid: positive amount = money out. Local: negative = money out.
     amount = -cents(txn.get("amount"))
     merchant = (txn.get("merchant_name") or txn.get("name") or "Unknown").strip()[:120]
-    posted_on = txn.get("date") or txn.get("authorized_date") or date.today().isoformat()
+    posted_on = txn.get("date") or txn.get("authorized_date") or db.local_today().isoformat()
     category_id, is_transfer = _category_for(txn, cats, account["type"])
     now = db.utcnow()
 
@@ -422,7 +422,7 @@ def sync_holdings(household_id: int, item: dict) -> dict:
         )
     }
     now = db.utcnow()
-    today = date.today().isoformat()
+    today = db.local_today().isoformat()
     seen: dict[int, set[int]] = {}
 
     for pos in body.get("holdings", []):

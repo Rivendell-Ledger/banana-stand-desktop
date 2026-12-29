@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -14,7 +14,7 @@ from app import config, db, maintenance
 from app.main import app
 
 PASSWORD = "correct horse battery staple"
-TODAY = date.today()
+TODAY = db.local_today()
 
 
 def csrf_of(html: str) -> str:
@@ -161,17 +161,17 @@ def test_purge_removes_only_expired_rows(client):
     recent = add_txn(hid, account, -200, str(TODAY))
     live = add_txn(hid, account, -300, str(TODAY))
 
-    old_stamp = (datetime.now() - timedelta(days=200)).isoformat(timespec="seconds")
-    recent_stamp = (datetime.now() - timedelta(days=5)).isoformat(timespec="seconds")
+    old_stamp = (datetime.now(timezone.utc) - timedelta(days=200)).isoformat(timespec="seconds")
+    recent_stamp = (datetime.now(timezone.utc) - timedelta(days=5)).isoformat(timespec="seconds")
     db.execute("UPDATE transactions SET deleted_at = ? WHERE id = ?", (old_stamp, old))
     db.execute("UPDATE transactions SET deleted_at = ? WHERE id = ?", (recent_stamp, recent))
 
     db.execute("""INSERT INTO sessions(id, user_id, token_hash, created_at, last_seen_at, expires_at)
                   VALUES (?,?,?,?,?,?)""",
                ("s-expired", 1, "expired", db.utcnow(), db.utcnow(),
-                (datetime.now() - timedelta(days=1)).isoformat(timespec="seconds")))
+                (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")))
     db.execute("INSERT INTO audit_log(household_id, action, created_at) VALUES (?,?,?)",
-               (hid, "ancient", (datetime.now() - timedelta(days=400)).isoformat(timespec="seconds")))
+               (hid, "ancient", (datetime.now(timezone.utc) - timedelta(days=400)).isoformat(timespec="seconds")))
     db.execute("INSERT INTO audit_log(household_id, action, created_at) VALUES (?,?,?)",
                (hid, "fresh", db.utcnow()))
 
@@ -193,7 +193,7 @@ def test_purge_dry_run_changes_nothing(client):
     hid = db.query_one("SELECT id FROM households")["id"]
     txn = add_txn(hid, account, -100, str(TODAY))
     db.execute("UPDATE transactions SET deleted_at = ? WHERE id = ?",
-               ((datetime.now() - timedelta(days=200)).isoformat(timespec="seconds"), txn))
+               ((datetime.now(timezone.utc) - timedelta(days=200)).isoformat(timespec="seconds"), txn))
     result = maintenance.purge(dry_run=True)
     assert result["purged_transactions"] == 1
     assert db.count("transactions") == 1

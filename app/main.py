@@ -123,7 +123,7 @@ def _relative_date(value: str) -> str:
         target = datetime.strptime(str(value)[:10], "%Y-%m-%d").date()
     except (TypeError, ValueError):
         return str(value)
-    delta = (target - date.today()).days
+    delta = (target - db.local_today()).days
     if delta == 0:
         return "today"
     if delta == 1:
@@ -406,8 +406,8 @@ def home(request: Request):
         ),
         month=month_progress(),
         spend_curve=budgets.month_spend_curve(user["household_id"]),
-        upcoming=forecast.events(user["household_id"], date.today(),
-                                 date.today() + timedelta(days=30))[:4],
+        upcoming=forecast.events(user["household_id"], db.local_today(),
+                                 db.local_today() + timedelta(days=30))[:4],
         upcoming_days=30,
         setup_pending=not settings_store.get(user["household_id"], "desktop_setup_done", False),
     )
@@ -709,7 +709,7 @@ def account_create(
     mask_digits = "".join(ch for ch in mask if ch.isdigit())[-4:]
 
     now = db.utcnow()
-    today = date.today().isoformat()
+    today = db.local_today().isoformat()
     with db.session_scope() as conn:
         cur = conn.execute(
             """INSERT INTO accounts(household_id, institution, name, mask, type, currency,
@@ -2993,7 +2993,7 @@ def bills_page(request: Request, month: str = ""):
     by_day: dict[str, list[dict]] = {}
     for e in schedule:
         by_day.setdefault(e["due"].isoformat(), []).append(e)
-    today_iso = date.today().isoformat()
+    today_iso = db.local_today().isoformat()
     weeks: list[list[dict | None]] = []
     for week in budgets.month_grid(key):
         cells: list[dict | None] = []

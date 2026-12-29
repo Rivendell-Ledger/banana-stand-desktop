@@ -115,12 +115,12 @@ def _coinbase(product: str, start: date, end: date) -> dict[str, int]:
 
 
 def _fetch(symbol: str, days: int = 730) -> dict[str, int]:
-    start = date.today() - timedelta(days=days)
+    start = db.local_today() - timedelta(days=days)
     if symbol in FRED_SERIES:
         return _fred(FRED_SERIES[symbol], start)
     if symbol.upper() == "BTC-USD":
-        return _coinbase("BTC-USD", start, date.today())
-    return _nasdaq(symbol, start, date.today())
+        return _coinbase("BTC-USD", start, db.local_today())
+    return _nasdaq(symbol, start, db.local_today())
 
 
 # ---------------------------------------------------------------- cache

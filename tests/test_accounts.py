@@ -194,7 +194,7 @@ def test_net_worth_frames_clip_the_series_and_admit_short_history(client):
     from datetime import date, timedelta
     sign_up(client)
     hid = db.query_one("SELECT id FROM households")["id"]
-    last = date.today()
+    last = db.local_today()
     points = [(last - timedelta(days=60), 100_000_00), (last - timedelta(days=20), 110_000_00),
               (last, 125_000_00)]
     for day, net in points:
@@ -223,7 +223,7 @@ def test_the_nightly_snapshot_records_balances_once_per_day(client):
     hid = db.query_one("SELECT id FROM households")["id"]
 
     first = networth.snapshot(hid)
-    today = date.today().isoformat()
+    today = db.local_today().isoformat()
     assert first["as_of"] == today and first["accounts"] == 1
     networth.snapshot(hid)
 

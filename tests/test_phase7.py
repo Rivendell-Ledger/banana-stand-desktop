@@ -12,7 +12,7 @@ from app import config, db, networth, portfolio
 from app.main import app
 
 PASSWORD = "correct horse battery staple"
-TODAY = date.today()
+TODAY = db.local_today()
 
 
 def csrf_of(html: str) -> str:

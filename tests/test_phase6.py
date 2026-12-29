@@ -13,7 +13,7 @@ from app import budgets, categories, config, db, forecast, recurring
 from app.main import app
 
 PASSWORD = "correct horse battery staple"
-TODAY = date.today()
+TODAY = db.local_today()
 
 
 def due_this_month(days_out: int = 4) -> str:

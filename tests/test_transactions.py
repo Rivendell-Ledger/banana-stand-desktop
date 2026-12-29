@@ -61,13 +61,13 @@ def add_txn(client, account_id, merchant="Starbucks", amount="6.42", direction="
     page = client.get("/transactions")
     return client.post("/transactions", data={
         "csrf": csrf_of(page.text), "account_id": str(account_id),
-        "posted_on": day or date.today().isoformat(), "direction": direction,
+        "posted_on": day or db.local_today().isoformat(), "direction": direction,
         "amount": amount, "merchant": merchant, "category_id": category,
     }, follow_redirects=False)
 
 
 def seed_many(household_id, account_id, category_id, n=500):
-    today = date.today()
+    today = db.local_today()
     now = db.utcnow()
     merchants = ["Starbucks", "Trader Joe's", "Shell", "Amazon", "Netflix", "Kroger"]
     with db.session_scope() as conn:
@@ -174,7 +174,7 @@ def test_filters_and_search(client):
     assert "Nothing matches" in only_other.text
 
     # kind + date window
-    recent = client.get(f"/transactions?from={(date.today() - timedelta(days=6)).isoformat()}")
+    recent = client.get(f"/transactions?from={(db.local_today() - timedelta(days=6)).isoformat()}")
     assert "Nothing matches" not in recent.text
 
     # needs a category
@@ -312,7 +312,7 @@ def test_500_transactions_every_filter(client):
 
     for qs in ("", "?q=shell", "?kind=expense", "?kind=income", "?kind=transfer",
                "?pending=1", "?category_id=none", f"?account_id={acc}",
-               f"?from={date.today().isoformat()}", "?page=3"):
+               f"?from={db.local_today().isoformat()}", "?page=3"):
         r = client.get("/transactions" + qs)
         assert r.status_code == 200, qs
 
@@ -413,11 +413,11 @@ def test_cash_flow_series_carries_income_and_outflow(client):
     sign_up(client)
     acc = add_account(client)
     add_txn(client, acc, merchant="Payroll", amount="2000.00", direction="in",
-            day=(date.today() - timedelta(days=62)).isoformat())
+            day=(db.local_today() - timedelta(days=62)).isoformat())
     add_txn(client, acc, merchant="Payroll", amount="2000.00", direction="in",
-            day=(date.today() - timedelta(days=1)).isoformat())
+            day=(db.local_today() - timedelta(days=1)).isoformat())
     add_txn(client, acc, merchant="Kroger", amount="300.00", direction="out",
-            day=(date.today() - timedelta(days=30)).isoformat())
+            day=(db.local_today() - timedelta(days=30)).isoformat())
     hid = db.query_one("SELECT id FROM households")["id"]
 
     both = txns.spend_series(hid, {}, "months", split_income=True)
