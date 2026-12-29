@@ -409,6 +409,8 @@ def test_investments_renders_at_three_widths(browser, gui_household, shots, widt
         "document.documentElement.clientWidth"), "the page scrolls sideways"
     assert not console_problems(page)
     shot(page, shots, f"width-{width}-{'dark' if dark else 'light'}-investments")
+    page.eval("window.scrollTo(0, 900)")
+    shot(page, shots, f"holdings-{width}-{'dark' if dark else 'light'}-investments")
 
 
 def test_investments_tabs_switch_without_a_reload(browser, gui_household, shots):

@@ -219,7 +219,7 @@
       {% endfor %}
     </div>
     <p class="field-hint bt-note">
-      Backtested with today's holdings, priced backwards{% if comparison.basis_note %} — {{ comparison.basis_note }}{% endif %}.
+      {% if comparison.basis_note %}Backtested: {{ comparison.basis_note }}{% else %}Backtested with today's holdings, priced backwards{% endif %}.
       Benchmark closes are real market data from the cached feed and each chip says how old its last close is;
       a benchmark with no history reads “no data” rather than being drawn.
     </p>
@@ -279,9 +279,14 @@
           <tr class="hold-row2{% if r.informational %} is-info{% endif %}">
             <td>
               <span class="hold-sec">
+                {% if r.is_account_value %}
+                <strong>{{ r.account_label }}</strong>
+                <span class="muted">{{ r.class_label }} balance</span>
+                {% else %}
                 {% if r.id %}<a href="/investments?tab=holdings&amp;group={{ group_key }}&amp;period={{ period }}&amp;holding={{ r.id }}"><strong>{{ r.symbol }}</strong></a>
                 {% else %}<strong>{{ r.symbol }}</strong>{% endif %}
                 <span class="muted">{{ r.security_name }}{% if r.informational %} · tracking only{% endif %}</span>
+                {% endif %}
               </span>
             </td>
             <td class="num">{% if r.price_cents is not none %}<span class="mny">{{ r.price_cents|money_plain }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
