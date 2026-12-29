@@ -224,8 +224,30 @@ def fingerprint(account_id: int, posted_on: str, cents: int, merchant: str) -> s
     return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
 
+def _feed_overlap(household_id: int, account_id: int, posted_on: str, cents: int,
+                  merchant: str, conn=None) -> int | None:
+    """The id of a bank-feed row holding the same charge, or None.
+
+    Plaid rows carry no fingerprint, so the CSV dedupe has to compare the row itself:
+    same account, date and amount, and the same merchant after normalising. Without
+    this, importing a statement for a connected account doubles every overlap.
+    """
+    sql = ("SELECT id, merchant, raw_merchant FROM transactions"
+           " WHERE household_id = ? AND account_id = ? AND posted_on = ? AND amount_cents = ?"
+           " AND external_id IS NOT NULL AND deleted_at IS NULL")
+    params = (household_id, account_id, posted_on, cents)
+    rows = conn.execute(sql, params).fetchall() if conn is not None else db.query_all(sql, params)
+    norm = rules.normalize_merchant(merchant)
+    for row in rows:
+        if rules.normalize_merchant(row["raw_merchant"] or row["merchant"]) == norm:
+            return row["id"]
+    return None
+
+
 def build_preview(token: str, account_id: int, mapping: dict, limit: int = 20) -> dict:
     data = read_rows(token)
+    account = db.query_one("SELECT household_id, plaid_item_id FROM accounts WHERE id = ?", (account_id,))
+    household_id = account["household_id"] if account else None
     parsed, dupes, invalid = [], 0, 0
     seen: set[str] = set()
     for row in data["rows"]:
@@ -235,13 +257,16 @@ def build_preview(token: str, account_id: int, mapping: dict, limit: int = 20) -
             continue
         fp = fingerprint(account_id, txn["posted_on"], txn["amount_cents"], txn["merchant"])
         txn["fingerprint"] = fp
-        txn["duplicate"] = bool(
-            fp in seen
-            or db.query_one(
-                "SELECT 1 FROM transactions WHERE household_id = (SELECT household_id FROM accounts WHERE id = ?)"
-                " AND fingerprint = ?", (account_id, fp)
-            )
-        )
+        duplicate = fp in seen
+        if not duplicate and household_id is not None:
+            duplicate = db.query_one(
+                "SELECT 1 FROM transactions WHERE household_id = ? AND fingerprint = ?"
+                " AND deleted_at IS NULL", (household_id, fp)
+            ) is not None
+            if not duplicate:
+                duplicate = _feed_overlap(household_id, account_id, txn["posted_on"],
+                                          txn["amount_cents"], txn["merchant"]) is not None
+        txn["duplicate"] = duplicate
         seen.add(fp)
         if txn["duplicate"]:
             dupes += 1
@@ -254,6 +279,8 @@ def build_preview(token: str, account_id: int, mapping: dict, limit: int = 20) -
         "invalid_count": invalid,
         "total": len(data["rows"]),
         "header": data["header"],
+        # The bank feed already holds these rows; say so before the file lands.
+        "account_connected": bool(account and account["plaid_item_id"]),
     }
 
 
@@ -263,7 +290,7 @@ def commit(token: str, household_id: int, account_id: int, mapping: dict,
     categories.ensure_taxonomy(household_id)
     cats = {c["name"].lower(): c["id"] for c in categories.list_categories(household_id)}
     now = db.utcnow()
-    inserted = dupes = 0
+    inserted = dupes = restored = 0
     new_ids: list[int] = []
     with db.session_scope() as conn:
         batch = conn.execute(
@@ -277,11 +304,25 @@ def commit(token: str, household_id: int, account_id: int, mapping: dict,
             if txn is None:
                 continue
             fp = fingerprint(account_id, txn["posted_on"], txn["amount_cents"], txn["merchant"])
-            exists = conn.execute(
-                "SELECT id FROM transactions WHERE household_id = ? AND fingerprint = ?",
+            existing = conn.execute(
+                "SELECT id, deleted_at FROM transactions WHERE household_id = ? AND fingerprint = ?"
+                " ORDER BY deleted_at IS NULL DESC, id DESC LIMIT 1",
                 (household_id, fp),
             ).fetchone()
-            if exists:
+            if existing is not None and existing["deleted_at"] is None:
+                dupes += 1
+                continue
+            if existing is not None:
+                # The only copy is in the trash: the user deleted a bad import and is
+                # uploading the file again. Bring that row back rather than refuse it.
+                conn.execute("UPDATE transactions SET deleted_at = NULL, updated_at = ? WHERE id = ?",
+                             (now, existing["id"]))
+                new_ids.append(existing["id"])
+                restored += 1
+                inserted += 1
+                continue
+            if _feed_overlap(household_id, account_id, txn["posted_on"], txn["amount_cents"],
+                             txn["merchant"], conn=conn) is not None:
                 dupes += 1
                 continue
             alias = rules.alias_for(household_id, txn["merchant"])
@@ -308,7 +349,7 @@ def commit(token: str, household_id: int, account_id: int, mapping: dict,
         )
     for txn_id in new_ids:
         rules.apply_to_transaction(household_id, txn_id)
-    return {"imported": inserted, "duplicates": dupes, "batch_id": batch}
+    return {"imported": inserted, "duplicates": dupes, "restored": restored, "batch_id": batch}
 
 
 # ---------------------------------------------------------------- profiles

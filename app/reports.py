@@ -29,37 +29,43 @@ def _flow_by_category(household_id: int, start: str, end: str,
                       positive: bool = False) -> dict[int, dict]:
     """Money in or out per category: ``{id: {total, count}}``.
 
-    ``positive`` selects income (money in); otherwise spending. Splits are
-    attributed to their line and count once for that line.
+    ``positive`` selects income (money in); otherwise spending. A row is classified by
+    its category's own kind, never by the sign of its amount: a refund (a positive
+    amount in an expense category) is negative activity that nets against that
+    category's spend, and only income-kind categories feed the income total. Splits are
+    attributed to their line and count once for that line. Pending charges are
+    authorisations, not facts, so they stay out.
     """
-    direction = "> 0" if positive else "< 0"
+    kind = "income" if positive else "expense"
     out: dict[int, dict] = {}
 
     def add(cat_id: int, total, count) -> None:
         bucket = out.setdefault(cat_id, {"total": 0, "count": 0})
-        bucket["total"] += abs(int(total or 0))
+        bucket["total"] += int(total or 0) if positive else -int(total or 0)
         bucket["count"] += int(count or 0)
 
     rows = db.query_all(
-        f"""SELECT category_id, SUM(amount_cents) AS total, COUNT(*) AS n FROM transactions
-           WHERE household_id = ? AND posted_on BETWEEN ? AND ?
-             AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0
-             AND category_id IS NOT NULL AND amount_cents {direction}
-           GROUP BY category_id""",
-        (household_id, start, end),
+        """SELECT t.category_id, SUM(t.amount_cents) AS total, COUNT(*) AS n
+           FROM transactions t JOIN categories c ON c.id = t.category_id
+           WHERE t.household_id = ? AND t.posted_on BETWEEN ? AND ?
+             AND t.deleted_at IS NULL AND t.is_transfer = 0 AND t.excluded = 0
+             AND t.is_pending = 0 AND c.kind = ?
+           GROUP BY t.category_id""",
+        (household_id, start, end, kind),
     )
     for row in rows:
         add(row["category_id"], row["total"], row["n"])
 
     split_rows = db.query_all(
-        f"""SELECT s.category_id, SUM(s.amount_cents) AS total,
+        """SELECT s.category_id, SUM(s.amount_cents) AS total,
                   COUNT(DISTINCT s.transaction_id) AS n
            FROM transaction_splits s JOIN transactions t ON t.id = s.transaction_id
+             JOIN categories c ON c.id = s.category_id
            WHERE t.household_id = ? AND t.posted_on BETWEEN ? AND ?
              AND t.deleted_at IS NULL AND t.is_transfer = 0 AND t.excluded = 0
-             AND s.amount_cents {direction}
+             AND t.is_pending = 0 AND c.kind = ?
            GROUP BY s.category_id""",
-        (household_id, start, end),
+        (household_id, start, end, kind),
     )
     for row in split_rows:
         add(row["category_id"], row["total"], row["n"])
@@ -69,21 +75,54 @@ def _flow_by_category(household_id: int, start: str, end: str,
 def _merchant_totals(household_id: int, start: str, end: str,
                      positive: bool = False) -> dict[str, dict]:
     """Money in or out per merchant, keyed on the case-folded name."""
-    direction = "> 0" if positive else "< 0"
+    kind_filter = ("c.kind = 'income'" if positive
+                   else "COALESCE(c.kind, 'expense') <> 'income'")
     rows = db.query_all(
-        f"""SELECT lower(COALESCE(NULLIF(TRIM(merchant), ''), 'No merchant')) AS key,
-                  MAX(COALESCE(NULLIF(TRIM(merchant), ''), 'No merchant')) AS name,
-                  COUNT(*) AS n, SUM(amount_cents) AS total
-           FROM transactions
-           WHERE household_id = ? AND posted_on BETWEEN ? AND ? AND amount_cents {direction}
-             AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0
-           GROUP BY lower(COALESCE(NULLIF(TRIM(merchant), ''), 'No merchant'))""",
+        f"""SELECT lower(COALESCE(NULLIF(TRIM(t.merchant), ''), 'No merchant')) AS key,
+                  MAX(COALESCE(NULLIF(TRIM(t.merchant), ''), 'No merchant')) AS name,
+                  COUNT(*) AS n, SUM(t.amount_cents) AS total
+           FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
+           WHERE t.household_id = ? AND t.posted_on BETWEEN ? AND ?
+             AND t.deleted_at IS NULL AND t.is_transfer = 0 AND t.excluded = 0
+             AND t.is_pending = 0 AND {kind_filter}
+           GROUP BY lower(COALESCE(NULLIF(TRIM(t.merchant), ''), 'No merchant'))""",
         (household_id, start, end),
     )
     return {
-        row["key"]: {"name": row["name"], "count": int(row["n"]), "total": abs(int(row["total"]))}
+        row["key"]: {"name": row["name"], "count": int(row["n"]),
+                     "total": int(row["total"]) if positive else -int(row["total"])}
         for row in rows
     }
+
+
+def _money_totals(household_id: int, start: str, end: str) -> tuple[int, int]:
+    """(income, expense) for a period, with the ledger's exclusion rules applied.
+
+    Income is only money filed under an income-kind category. Everything else that
+    leaves an account is spend, net of refunds. A split parent is counted through its
+    lines (never itself) so nothing is counted twice.
+    """
+    where = ("t.household_id = ? AND t.posted_on BETWEEN ? AND ? AND t.deleted_at IS NULL"
+             " AND t.is_transfer = 0 AND t.excluded = 0 AND t.is_pending = 0")
+    parents = db.query_one(
+        f"""SELECT COALESCE(SUM(CASE WHEN c.kind = 'income' THEN t.amount_cents ELSE 0 END), 0) AS income,
+                   COALESCE(SUM(CASE WHEN c.kind = 'income' THEN 0 ELSE t.amount_cents END), 0) AS expense
+            FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
+            WHERE {where}
+              AND NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id)""",
+        (household_id, start, end),
+    )
+    splits = db.query_one(
+        f"""SELECT COALESCE(SUM(CASE WHEN c.kind = 'income' THEN s.amount_cents ELSE 0 END), 0) AS income,
+                   COALESCE(SUM(CASE WHEN c.kind = 'income' THEN 0 ELSE s.amount_cents END), 0) AS expense
+            FROM transaction_splits s JOIN transactions t ON t.id = s.transaction_id
+              LEFT JOIN categories c ON c.id = s.category_id
+            WHERE {where}""",
+        (household_id, start, end),
+    )
+    income = int(parents["income"]) + int(splits["income"])
+    expense = -int(parents["expense"]) - int(splits["expense"])
+    return income, expense
 
 
 def _root_categories(names: dict[int, dict]) -> dict[int, int]:
@@ -334,18 +373,7 @@ def month_summary(household_id: int, month: str, group: str = "category",
     prev = budgets.shift_month(month, -1)
     names = _category_names(household_id)
 
-    income = db.query_one(
-        """SELECT COALESCE(SUM(amount_cents), 0) AS total FROM transactions
-           WHERE household_id = ? AND posted_on BETWEEN ? AND ? AND amount_cents > 0
-             AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0""",
-        (household_id, start, end),
-    )["total"]
-    expense = db.query_one(
-        """SELECT COALESCE(SUM(amount_cents), 0) AS total FROM transactions
-           WHERE household_id = ? AND posted_on BETWEEN ? AND ? AND amount_cents < 0
-             AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0""",
-        (household_id, start, end),
-    )["total"]
+    income, expense = _money_totals(household_id, start, end)
 
     rows, total_spent = _dimension_rows(household_id, month, dimension, names, mode)
     # Every breakdown line links to the transactions behind it, same month and side.
@@ -369,13 +397,13 @@ def month_summary(household_id: int, month: str, group: str = "category",
     flow_count = db.query_one(
         f"""SELECT COUNT(*) AS n FROM transactions
            WHERE household_id = ? AND posted_on BETWEEN ? AND ? AND amount_cents {"< 0" if not positive else "> 0"}
-             AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0""",
+             AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0 AND is_pending = 0""",
         (household_id, start, end),
     )["n"]
     largest = db.query_one(
         f"""SELECT merchant, amount_cents, posted_on FROM transactions
            WHERE household_id = ? AND posted_on BETWEEN ? AND ? AND amount_cents {"< 0" if not positive else "> 0"}
-             AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0
+             AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0 AND is_pending = 0
            ORDER BY amount_cents {"ASC" if not positive else "DESC"}, id ASC LIMIT 1""",
         (household_id, start, end),
     )
@@ -390,8 +418,8 @@ def month_summary(household_id: int, month: str, group: str = "category",
         "start": start,
         "end": end,
         "income_cents": int(income),
-        "expense_cents": abs(int(expense)),
-        "net_cents": int(income) + int(expense),
+        "expense_cents": int(expense),
+        "net_cents": int(income) - int(expense),
         "rows": rows,
         "pie": pie,
         "sankey": flow,
@@ -565,22 +593,34 @@ def trend(household_id: int, months: int = 12) -> list[dict]:
     keys = [budgets.shift_month(current, -i) for i in range(months - 1, -1, -1)]
     start = keys[0] + "-01"
     end = _month_bounds(keys[-1])[1]
+    where = ("t.household_id = ? AND t.posted_on BETWEEN ? AND ? AND t.deleted_at IS NULL"
+             " AND t.is_transfer = 0 AND t.excluded = 0 AND t.is_pending = 0")
+    # Income is money in an income-kind category; everything else is spend, net of
+    # refunds. A split parent is counted through its lines, never itself.
     rows = db.query_all(
-        """SELECT substr(posted_on, 1, 7) AS m,
-                  SUM(CASE WHEN amount_cents > 0 THEN amount_cents ELSE 0 END) AS income,
-                  SUM(CASE WHEN amount_cents < 0 THEN amount_cents ELSE 0 END) AS expense
-           FROM transactions
-           WHERE household_id = ? AND posted_on BETWEEN ? AND ?
-             AND deleted_at IS NULL AND is_transfer = 0 AND excluded = 0
-           GROUP BY m""",
-        (household_id, start, end),
+        f"""SELECT m, SUM(income) AS income, SUM(expense) AS expense FROM (
+              SELECT substr(t.posted_on, 1, 7) AS m,
+                     CASE WHEN c.kind = 'income' THEN t.amount_cents ELSE 0 END AS income,
+                     CASE WHEN c.kind = 'income' THEN 0 ELSE t.amount_cents END AS expense
+              FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
+              WHERE {where}
+                AND NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id)
+              UNION ALL
+              SELECT substr(t.posted_on, 1, 7) AS m,
+                     CASE WHEN c.kind = 'income' THEN s.amount_cents ELSE 0 END AS income,
+                     CASE WHEN c.kind = 'income' THEN 0 ELSE s.amount_cents END AS expense
+              FROM transaction_splits s JOIN transactions t ON t.id = s.transaction_id
+                LEFT JOIN categories c ON c.id = s.category_id
+              WHERE {where}
+            ) GROUP BY m""",
+        (household_id, start, end, household_id, start, end),
     )
     by_month = {r["m"]: r for r in rows}
     out = []
     for key in keys:
         row = by_month.get(key)
         income = int(row["income"]) if row else 0
-        expense = abs(int(row["expense"])) if row else 0
+        expense = -int(row["expense"]) if row else 0
         out.append({
             "month": key,
             "label": date.fromisoformat(key + "-01").strftime("%b"),

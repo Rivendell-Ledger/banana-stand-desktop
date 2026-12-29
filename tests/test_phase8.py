@@ -82,7 +82,7 @@ def add_txn(hid, account, cents, day, merchant="Test", category_id=None, pending
 
 
 # ---------------------------------------------------------------- reports
-def test_month_summary_counts_pending_and_drops_transfers(client):
+def test_month_summary_drops_pending_transfers_and_excluded(client):
     hid, account = setup_household(client)
     groceries = cat(hid, "groceries")
     paycheck = cat(hid, "paycheck")
@@ -95,11 +95,12 @@ def test_month_summary_counts_pending_and_drops_transfers(client):
 
     summary = reports.month_summary(hid, M)
     assert summary["income_cents"] == 500000
-    # A pending charge has already left the account; only transfers and excluded rows are noise.
-    assert summary["expense_cents"] == 15000 + 9999
-    assert summary["net_cents"] == 500000 - 24999
+    # A pending charge is an authorisation, not a fact: it stays out of report math
+    # until it posts, and so do transfers and excluded rows.
+    assert summary["expense_cents"] == 15000
+    assert summary["net_cents"] == 500000 - 15000
     row = next(r for r in summary["rows"] if r["id"] == groceries)
-    assert row["spent_cents"] == 15000 + 9999
+    assert row["spent_cents"] == 15000
 
 
 def test_category_delta_against_previous_month(client):

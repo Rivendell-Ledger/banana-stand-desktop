@@ -41,8 +41,12 @@
     </div>
     <div class="field">
       <label for="d-amount">Amount</label>
-      <input class="input" id="d-amount" name="amount" value="{{ '%.2f'|format(txn.amount_cents / 100) }}" inputmode="decimal">
+      <input class="input" id="d-amount" name="amount" value="{{ '%.2f'|format(txn.amount_cents / 100) }}" inputmode="decimal" {% if txn.splits %}disabled{% endif %}>
+      {% if txn.splits %}
+      <p class="field-hint">Split across {{ txn.splits|length }} lines — change the total on the split lines below.</p>
+      {% else %}
       <p class="field-hint">Negative is money out. Keep the sign when you edit.</p>
+      {% endif %}
     </div>
     <div class="field">
       <label for="d-category">Category</label>

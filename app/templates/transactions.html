@@ -183,6 +183,12 @@
     <span class="stat-label">Net</span>
     <span class="stat-value {{ 'pos' if net_cents >= 0 else 'neg' }}">{{ net_cents|money(signed=True) }}</span>
   </span>
+  {% if unmatched %}
+  <span class="stat">
+    <span class="stat-label">Unmatched</span>
+    <span class="stat-value">{{ unmatched }} <span class="stat-note">no opposite leg</span></span>
+  </span>
+  {% endif %}
 </section>
 
 {% if spend %}
@@ -224,6 +230,30 @@
 {% endif %}
 
 {% if result.rows %}
+<form class="bulk-bar" id="bulk-form" method="post" action="/transactions/bulk" hidden>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="next" value="/transactions?{{ qs }}">
+  <span class="bulk-count" data-bulk-count>0 selected</span>
+  <select class="input" name="op" id="bulk-op" aria-label="Bulk action">
+    <option value="category">Set category</option>
+    <option value="tag">Add tags</option>
+    <option value="transfer">Mark transfer</option>
+    <option value="untransfer">Not a transfer</option>
+    <option value="exclude">Exclude from reports</option>
+    <option value="include">Include in reports</option>
+    <option value="pending">Mark pending</option>
+    <option value="posted">Mark posted</option>
+    <option value="delete">Delete</option>
+  </select>
+  <select class="input" name="value" id="bulk-category" aria-label="Category">
+    {% for c in categories if c.name != 'Uncategorized' %}
+    <option value="{{ c.id }}">{{ c.name }}</option>
+    {% endfor %}
+  </select>
+  <input class="input" name="value" id="bulk-tags" placeholder="tags, comma separated" aria-label="Tags" disabled hidden>
+  <button class="btn btn-primary btn-sm" type="submit">Apply</button>
+</form>
+
 <ul class="txn-list" id="txn-list">
   <li class="txn-head">
     <span class="txn-date">Date</span>
@@ -235,7 +265,10 @@
   </li>
   {% for t in result.rows %}
   <li class="txn {% if t.is_pending %}is-pending{% endif %} {% if t.excluded %}is-excluded{% endif %}" data-id="{{ t.id }}">
-    <span class="txn-date">{{ t.posted_on|datefmt }}</span>
+    <span class="txn-date">
+      <input class="txn-pick" type="checkbox" name="ids" value="{{ t.id }}" form="bulk-form" aria-label="Select transaction from {{ t.posted_on }}">
+      {{ t.posted_on|datefmt }}
+    </span>
     <span class="txn-merchant">
       <button class="cell" type="button" data-edit="merchant" data-value="{{ t.merchant }}">{{ t.merchant }}</button>
       <span class="txn-badges">

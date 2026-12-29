@@ -98,7 +98,7 @@ def test_spent_reconciles_exactly(client):
     add_txn(hid, account, -10000, groceries, day_in(M, 3))
     add_txn(hid, account, -2500, groceries, day_in(M, 4))
     add_txn(hid, account, 500000, income, day_in(M, 5))          # income: not spend
-    add_txn(hid, account, -9999, groceries, day_in(M, 6), pending=1)   # pending: counted
+    add_txn(hid, account, -9999, groceries, day_in(M, 6), pending=1)   # pending: not spend
     add_txn(hid, account, -8888, groceries, day_in(M, 7), transfer=1)  # transfer: ignored
     add_txn(hid, account, -7777, groceries, day_in(M, 8), excluded=1)  # excluded: ignored
     # split parent: category NULL, 2 lines
@@ -114,9 +114,9 @@ def test_spent_reconciles_exactly(client):
                (parent, dining, -2000))
 
     spent = budgets.spent_map(hid)
-    assert budgets.spent_in(spent, M, groceries) == 10000 + 2500 + 9999 + 4000
+    assert budgets.spent_in(spent, M, groceries) == 10000 + 2500 + 4000
     assert budgets.spent_in(spent, M, dining) == 2000
-    assert sum(v for (m, _c), v in spent.items() if m == M) == 28499
+    assert sum(v for (m, _c), v in spent.items() if m == M) == 18500
 
 
 def test_month_boundaries(client):

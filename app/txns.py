@@ -239,10 +239,16 @@ def create(
         txn_id = cur.lastrowid
         if is_transfer_category(household_id, category_id):
             conn.execute("UPDATE transactions SET is_transfer = 1 WHERE id = ?", (txn_id,))
-        return txn_id
+    # The other leg may already be in the ledger; link the pair while we know the row.
+    if is_transfer_category(household_id, category_id):
+        pair_transfers(household_id, txn_id)
+    return txn_id
 
 
 EDITABLE = {"merchant", "notes", "posted_on", "amount_cents", "category_id", "is_pending", "excluded", "is_transfer"}
+
+# How far apart two legs of one transfer may post, in days.
+PAIR_WINDOW_DAYS = 3
 
 
 def is_transfer_category(household_id: int, category_id: int | None) -> bool:
@@ -254,18 +260,49 @@ def is_transfer_category(household_id: int, category_id: int | None) -> bool:
     return bool(row and row["kind"] == "transfer")
 
 
+def category_owned(household_id: int, category_id) -> bool:
+    """A category id is only usable by the household that owns it."""
+    try:
+        cid = int(category_id)
+    except (TypeError, ValueError):
+        return False
+    return db.query_one("SELECT 1 FROM categories WHERE id = ? AND household_id = ?",
+                        (cid, household_id)) is not None
+
+
+def has_splits(txn_id: int) -> bool:
+    return db.query_one("SELECT 1 FROM transaction_splits WHERE transaction_id = ?", (txn_id,)) is not None
+
+
 def update_field(household_id: int, txn_id: int, field: str, value: Any) -> bool:
     if field not in EDITABLE:
+        return False
+    if field == "amount_cents":
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            return False
+        # A $0.00 ledger row is noise, never a fact.
+        if value == 0:
+            return False
+        # Splits must add up to the parent; changing the parent alone leaves the two
+        # disagreeing forever, so the lines have to be re-saved instead.
+        if has_splits(txn_id):
+            return False
+    if field == "category_id" and value not in (None, "") and not category_owned(household_id, value):
         return False
     db.execute(
         f"UPDATE transactions SET {field} = ?, updated_at = ? WHERE id = ? AND household_id = ?",
         (value, db.utcnow(), txn_id, household_id),
     )
-    # Filing a row under a Transfer category *is* declaring it a transfer; the
-    # reports key off the flag, so keep the two in step.
-    if field == "category_id" and is_transfer_category(household_id, value):
-        db.execute("UPDATE transactions SET is_transfer = 1 WHERE id = ? AND household_id = ?",
-                   (txn_id, household_id))
+    # The flag follows the category in both directions: filing a row under a Transfer
+    # category declares it a transfer, moving it back to an expense category ends that.
+    # Only ever setting 1 silently removed money from every report.
+    if field == "category_id" and value not in (None, ""):
+        db.execute("UPDATE transactions SET is_transfer = ? WHERE id = ? AND household_id = ?",
+                   (1 if is_transfer_category(household_id, value) else 0, txn_id, household_id))
+        if is_transfer_category(household_id, value):
+            pair_transfers(household_id, txn_id)
     return True
 
 
@@ -307,6 +344,92 @@ def list_deleted(household_id: int) -> list[dict]:
         (household_id,),
     )
     return [dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------- transfer pairing
+def _peer_candidates(household_id: int, row: dict, window_days: int = PAIR_WINDOW_DAYS) -> list[dict]:
+    """Transfer rows that could be the other leg of `row`.
+
+    Same magnitude, opposite sign, a different account, posted within the window. Both
+    legs must already be flagged transfers: pairing a transfer with an ordinary purchase
+    would hide that purchase from every report.
+    """
+    rows = db.query_all(
+        """SELECT id, account_id, amount_cents, posted_on FROM transactions
+           WHERE household_id = ? AND deleted_at IS NULL AND is_transfer = 1
+             AND transfer_peer_id IS NULL AND id <> ? AND account_id <> ?
+             AND amount_cents = ?
+             AND posted_on BETWEEN date(?, ?) AND date(?, ?)""",
+        (household_id, row["id"], row["account_id"], -int(row["amount_cents"]),
+         row["posted_on"], f"-{int(window_days)} day", row["posted_on"], f"+{int(window_days)} day"),
+    )
+    return [dict(r) for r in rows]
+
+
+def pair_transfers(household_id: int, txn_id: int | None,
+                   window_days: int = PAIR_WINDOW_DAYS) -> int | None:
+    """Link a transfer to its opposite leg when exactly one candidate exists.
+
+    Unambiguous 1:1 only, checked from both sides. Two candidates means two payments of
+    the same size in the same week — a guess there would be worse than no pair.
+    Returns the peer id, or None.
+    """
+    if not txn_id:
+        return None
+    row = db.query_one(
+        "SELECT id, account_id, amount_cents, posted_on, is_transfer, transfer_peer_id"
+        " FROM transactions WHERE id = ? AND household_id = ? AND deleted_at IS NULL",
+        (int(txn_id), household_id),
+    )
+    if row is None or not row["is_transfer"] or row["transfer_peer_id"]:
+        return row["transfer_peer_id"] if row else None
+    candidates = _peer_candidates(household_id, dict(row), window_days)
+    if len(candidates) != 1:
+        return None
+    peer = candidates[0]
+    back = _peer_candidates(household_id, peer, window_days)
+    if len(back) != 1 or back[0]["id"] != row["id"]:
+        return None
+    now = db.utcnow()
+    with db.session_scope() as conn:
+        conn.execute("UPDATE transactions SET transfer_peer_id = ?, updated_at = ? WHERE id = ?",
+                     (peer["id"], now, row["id"]))
+        conn.execute("UPDATE transactions SET transfer_peer_id = ?, updated_at = ? WHERE id = ?",
+                     (row["id"], now, peer["id"]))
+    return peer["id"]
+
+
+def unmatched_transfers(household_id: int) -> int:
+    """Live transfers with no opposite leg in the ledger — a one-sided money movement."""
+    row = db.query_one(
+        "SELECT COUNT(*) AS n FROM transactions WHERE household_id = ? AND deleted_at IS NULL"
+        " AND is_transfer = 1 AND transfer_peer_id IS NULL",
+        (household_id,),
+    )
+    return int(row["n"]) if row else 0
+
+
+def link_unmatched_transfers(household_id: int, window_days: int = PAIR_WINDOW_DAYS) -> int:
+    """Pair every unpaired transfer that has one unambiguous counterpart. Idempotent.
+
+    Returns the number of pairs written (two rows each), not the number of rows walked:
+    the second leg of a pair is already linked when the loop reaches it.
+    """
+    rows = db.query_all(
+        "SELECT id FROM transactions WHERE household_id = ? AND deleted_at IS NULL"
+        " AND is_transfer = 1 AND transfer_peer_id IS NULL ORDER BY posted_on, id",
+        (household_id,),
+    )
+    pairs = 0
+    paired_ids: set[int] = set()
+    for row in rows:
+        if row["id"] in paired_ids:
+            continue
+        peer = pair_transfers(household_id, row["id"], window_days)
+        if peer:
+            paired_ids.update({row["id"], peer})
+            pairs += 1
+    return pairs
 
 
 # ---------------------------------------------------------------- tags
@@ -357,6 +480,8 @@ def set_splits(household_id: int, txn_id: int, rows: list[dict]) -> int:
     for r in rows:
         if not r.get("category_id"):
             raise SplitError("Every split needs a category.")
+        if not category_owned(household_id, r["category_id"]):
+            raise SplitError("That category is not available.")
         if not r.get("amount_cents"):
             raise SplitError("Every split needs an amount.")
         clean.append((int(r["category_id"]), int(r["amount_cents"]), (r.get("note") or "").strip() or None))
@@ -390,25 +515,29 @@ BULK_ACTIONS = {"category", "tag", "transfer", "untransfer", "exclude", "include
 
 
 def bulk(household_id: int, ids: Iterable[int], action: str, value: str | None = None) -> int:
+    """Apply one action to many rows. Returns the number of rows actually changed."""
     ids = [int(i) for i in ids]
     if not ids or action not in BULK_ACTIONS:
         return 0
     marks = ",".join("?" for _ in ids)
     now = db.utcnow()
+    changed = 0
     with db.session_scope() as conn:
         if action == "category":
-            if not value:
+            if not value or not category_owned(household_id, value):
                 return 0
-            conn.execute(
-                f"UPDATE transactions SET category_id = ?, category_source = 'manual', updated_at = ?"
-                f" WHERE household_id = ? AND id IN ({marks})",
-                tuple([int(value), now, household_id] + ids),
+            # A split parent takes its category from its lines; filing it again would
+            # count the same charge in two places at once.
+            cur = conn.execute(
+                f"""UPDATE transactions SET category_id = ?, category_source = 'manual',
+                        is_transfer = ?, updated_at = ?
+                    WHERE household_id = ? AND id IN ({marks})
+                      AND NOT EXISTS (SELECT 1 FROM transaction_splits s
+                                      WHERE s.transaction_id = transactions.id)""",
+                tuple([int(value), 1 if is_transfer_category(household_id, int(value)) else 0, now,
+                       household_id] + ids),
             )
-            if is_transfer_category(household_id, int(value)):
-                conn.execute(
-                    f"UPDATE transactions SET is_transfer = 1 WHERE household_id = ? AND id IN ({marks})",
-                    tuple([household_id] + ids),
-                )
+            changed = cur.rowcount
         elif action == "tag":
             for name in [v.strip() for v in (value or "").split(",") if v.strip()][:5]:
                 row = conn.execute(
@@ -421,6 +550,10 @@ def bulk(household_id: int, ids: Iterable[int], action: str, value: str | None =
                     conn.execute(
                         "INSERT OR IGNORE INTO transaction_tags(transaction_id, tag_id) VALUES (?,?)", (txn_id, tag_id)
                     )
+            changed = conn.execute(
+                f"SELECT COUNT(*) FROM transactions WHERE household_id = ? AND id IN ({marks})",
+                tuple([household_id] + ids),
+            ).fetchone()[0]
         elif action in {"transfer", "untransfer", "exclude", "include", "pending", "posted"}:
             field, val = {
                 "transfer": ("is_transfer", 1),
@@ -430,21 +563,25 @@ def bulk(household_id: int, ids: Iterable[int], action: str, value: str | None =
                 "pending": ("is_pending", 1),
                 "posted": ("is_pending", 0),
             }[action]
-            conn.execute(
+            changed = conn.execute(
                 f"UPDATE transactions SET {field} = ?, updated_at = ? WHERE household_id = ? AND id IN ({marks})",
                 tuple([val, now, household_id] + ids),
-            )
+            ).rowcount
         elif action == "delete":
-            conn.execute(
+            changed = conn.execute(
                 f"UPDATE transactions SET deleted_at = ?, updated_at = ? WHERE household_id = ? AND id IN ({marks}) AND deleted_at IS NULL",
                 tuple([now, now, household_id] + ids),
-            )
+            ).rowcount
         elif action == "restore":
-            conn.execute(
+            changed = conn.execute(
                 f"UPDATE transactions SET deleted_at = NULL, updated_at = ? WHERE household_id = ? AND id IN ({marks})",
                 tuple([now, household_id] + ids),
-            )
-        return len(ids)
+            ).rowcount
+    if changed and action in {"category", "transfer"}:
+        # A fresh transfer may now have a leg in the ledger; link it while it is hot.
+        for txn_id in ids[:200]:
+            pair_transfers(household_id, txn_id)
+    return changed
 
 
 def summary(household_id: int, filters: dict[str, Any] | None = None) -> dict:

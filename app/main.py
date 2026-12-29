@@ -966,6 +966,9 @@ def transactions_page(request: Request, page: int = 0, added: int = 0):
         filter_categories=txns.categories_in_use(hid),
         accounts=accounts,
         tags=txns.list_tags(hid),
+        # A transfer with no opposite leg is money that moved but has no counterpart here;
+        # say so where the transfers are listed instead of hiding it.
+        unmatched=txns.unmatched_transfers(hid) if filters.get("kind") == "transfer" else None,
         qs=_qs(filters),
         today=txns.today_iso(),
         added=bool(added),
@@ -1024,13 +1027,21 @@ def transactions_bulk(
         return redirect("/transactions?error=csrf")
     clean_ids = [int(i) for i in ids if str(i).isdigit()]
     action = (op or action).strip()
+    undo_ids: list[int] = []
+    if action == "delete" and clean_ids:
+        # Only the rows that are actually live will change; the undo banner must offer
+        # exactly those back, not every id that was posted.
+        marks = ",".join("?" for _ in clean_ids)
+        undo_ids = [r["id"] for r in db.query_all(
+            f"SELECT id FROM transactions WHERE household_id = ? AND id IN ({marks})"
+            " AND deleted_at IS NULL", tuple([user["household_id"]] + clean_ids))]
     count = txns.bulk(user["household_id"], clean_ids, action, value or None)
     audit("txn.bulk", request, user, op=action, count=count)
     target = safe_next(next, "/transactions")
     extra = ""
     if action == "delete" and count:
         # Hand back the ids so the banner can offer a real undo.
-        keep = ",".join(str(i) for i in clean_ids[:200])
+        keep = ",".join(str(i) for i in undo_ids[:200])
         extra = f"&undo={count}&ids={keep}"
     return redirect(f"{target}{'&' if '?' in target else '?'}bulk={count}{extra}")
 
@@ -1095,39 +1106,50 @@ def transaction_update(
     if user is None:
         return redirect("/login")
     hid = user["household_id"]
-    if txns.get_transaction(hid, txn_id) is None:
+    current = txns.get_transaction(hid, txn_id)
+    if current is None:
         raise HTTPException(status_code=404)
     if not csrf_ok(request, csrf):
         return redirect(f"/transactions/{txn_id}")
+    has_splits = bool(current["splits"])
     cents = money.parse_money(amount)
-    if cents is None or not merchant.strip():
+    if has_splits and not (amount or "").strip():
+        # The amount input is disabled on a split transaction, so it posts empty.
+        cents = current["amount_cents"]
+    if cents is None or cents == 0 or not merchant.strip():
         return redirect(f"/transactions/{txn_id}?error=fields")
     try:
         day = date.fromisoformat(posted_on).isoformat()
     except ValueError:
         return redirect(f"/transactions/{txn_id}?error=fields")
-    has_splits = db.query_one(
-        "SELECT COUNT(*) AS n FROM transaction_splits WHERE transaction_id = ?", (txn_id,)
-    )["n"] > 0
+    if has_splits and cents != current["amount_cents"]:
+        # The lines add up to the parent amount; changing the total here would leave the
+        # two disagreeing forever. Re-save the split instead.
+        return redirect(f"/transactions/{txn_id}?splits=This+transaction+is+split.+"
+                        "Change+the+amount+on+the+split+lines+instead.")
+    # Only a category this household owns can be filed.
+    category = int(category_id) if category_id.isdigit() and txns.category_owned(hid, category_id) else None
     db.execute(
         """UPDATE transactions SET merchant = ?, posted_on = ?, amount_cents = ?, category_id = ?,
                notes = ?, is_pending = ?, excluded = ?, is_transfer = ?, updated_at = ?
            WHERE id = ? AND household_id = ?""",
         (merchant.strip()[:120], day, cents,
-         None if has_splits else (int(category_id) if category_id.isdigit() else None),
+         None if has_splits else category,
          notes.strip()[:500] or None, 1 if is_pending else 0, 1 if excluded else 0,
          1 if is_transfer else 0, db.utcnow(), txn_id, hid),
     )
-    if category_id.isdigit() and not has_splits:
+    if not has_splits:
+        # Any category from this form is a human decision — including clearing it back to
+        # Uncategorized, which must survive the next bank sync.
         db.execute("UPDATE transactions SET category_source = 'manual' WHERE id = ? AND household_id = ?",
                    (txn_id, hid))
-        if txns.is_transfer_category(hid, int(category_id)):
-            db.execute("UPDATE transactions SET is_transfer = 1 WHERE id = ? AND household_id = ?",
-                       (txn_id, hid))
+        if category is not None:
+            db.execute("UPDATE transactions SET is_transfer = ? WHERE id = ? AND household_id = ?",
+                       (1 if txns.is_transfer_category(hid, category) else 0, txn_id, hid))
     audit("txn.updated", request, user, txn_id=txn_id)
-    if make_rule and category_id.isdigit() and not has_splits:
+    if make_rule and category is not None and not has_splits:
         try:
-            rule_id, created, swept = rules.learn_merchant_rule(hid, merchant.strip(), int(category_id))
+            rule_id, created, swept = rules.learn_merchant_rule(hid, merchant.strip(), category)
         except ValueError:
             return redirect(f"/transactions/{txn_id}?saved=1")
         audit("rule.learned", request, user, rule=rule_id, swept=swept)
@@ -1194,7 +1216,13 @@ def transaction_field(
     else:
         return JSONResponse({"ok": False, "error": "Field not editable."}, status_code=400)
 
-    txns.update_field(hid, txn_id, field, value)
+    if not txns.update_field(hid, txn_id, field, value):
+        message = ("Change the amount on the split lines instead." if field == "amount_cents"
+                   and txns.has_splits(txn_id)
+                   else "That change is not allowed.")
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": message}, status_code=400)
+        return redirect(f"/transactions/{txn_id}?splits={message.replace(' ', '+')}")
     if field == "category_id":
         db.execute("UPDATE transactions SET category_source = 'manual' WHERE id = ? AND household_id = ?",
                    (txn_id, hid))
@@ -2245,7 +2273,10 @@ async def plaid_review_save(request: Request):
         })
     result = plaid_sync.import_accounts(hid, item["id"], choices)
     summary = plaid_sync.sync_item(hid, dict(item))
-    audit("plaid.synced", request, user, item=item["id"], **summary, **result)
+    # Both dicts carry a "skipped" key (accounts vs transactions); namespace one side.
+    meta = {f"accounts_{k}": v for k, v in result.items()}
+    meta.update(summary)
+    audit("plaid.synced", request, user, item=item["id"], **meta)
     if summary.get("error"):
         return redirect(f"/settings?error={summary['error']}")
     return redirect("/settings?linked=1")

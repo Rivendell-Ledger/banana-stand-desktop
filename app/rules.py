@@ -186,8 +186,11 @@ def delete_rule(household_id: int, rule_id: int) -> None:
 
 # ---------------------------------------------------------------- applying
 def _candidates(household_id: int, apply_to: str) -> list[dict]:
+    # A split parent has no category of its own: its lines carry the attribution, so
+    # filing one would count the same charge twice.
     sql = """SELECT t.* FROM transactions t
-             WHERE t.household_id = ? AND t.deleted_at IS NULL AND t.category_source != 'manual'"""
+             WHERE t.household_id = ? AND t.deleted_at IS NULL AND t.category_source != 'manual'
+               AND NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id)"""
     params: list[Any] = [household_id]
     if apply_to == "uncategorized":
         sql += """ AND (t.category_id IS NULL OR t.category_id IN
@@ -207,12 +210,22 @@ def _apply_action(household_id: int, rule: dict, txn_id: int) -> None:
     value = rule.get("action_value")
     now = db.utcnow()
     if action == "category" and value:
-        # Filing something under the Transfer category *is* declaring it a transfer.
+        # A rule may only file a category this household owns; an imported or stale
+        # rule with another household's id would hide the row from every picker.
+        try:
+            category_id = int(value)
+        except (TypeError, ValueError):
+            return
+        kind = db.query_one("SELECT kind FROM categories WHERE id = ? AND household_id = ?",
+                            (category_id, household_id))
+        if kind is None:
+            return
+        # The flag follows the category kind in both directions: a rule that files a row
+        # out of Transfer must stop excluding it from spend.
         db.execute(
-            "UPDATE transactions SET category_id = ?, category_source = 'rule', is_transfer = CASE"
-            " WHEN (SELECT kind FROM categories WHERE id = ?) = 'transfer' THEN 1 ELSE is_transfer END,"
+            "UPDATE transactions SET category_id = ?, category_source = 'rule', is_transfer = ?,"
             " updated_at = ? WHERE id = ?",
-            (int(value), int(value), now, txn_id),
+            (category_id, 1 if kind["kind"] == "transfer" else 0, now, txn_id),
         )
     elif action == "tag" and value:
         row = db.query_one("SELECT id FROM tags WHERE household_id = ? AND name = ? COLLATE NOCASE",
@@ -228,12 +241,31 @@ def _apply_action(household_id: int, rule: dict, txn_id: int) -> None:
         db.execute("UPDATE transactions SET excluded = 1, updated_at = ? WHERE id = ?", (now, txn_id))
 
 
+def _uncategorized(household_id: int, txn: dict) -> bool:
+    """True when the row carries no category, or the system Uncategorized one."""
+    if txn["category_id"] is None:
+        return True
+    row = db.query_one("SELECT name FROM categories WHERE id = ? AND household_id = ?",
+                       (txn["category_id"], household_id))
+    return bool(row and row["name"] == "Uncategorized")
+
+
 def apply_to_transaction(household_id: int, txn_id: int) -> int | None:
-    """Run the rule list over one transaction. Returns the rule id that fired."""
+    """Run the rule list over one transaction. Returns the rule id that fired.
+
+    The rule's own `apply_to` is honoured here rather than trusted to the caller: a
+    rule scoped to uncategorised rows must not refile a categorised one.
+    """
     txn = db.query_one("SELECT * FROM transactions WHERE id = ? AND household_id = ?", (txn_id, household_id))
     if txn is None or txn["category_source"] == "manual":
         return None
+    # A split parent has no category of its own; its lines already attribute the money.
+    if db.query_one("SELECT 1 FROM transaction_splits WHERE transaction_id = ?", (txn_id,)):
+        return None
+    open_row = _uncategorized(household_id, dict(txn))
     for rule in list_rules(household_id, enabled_only=True):
+        if rule["apply_to"] == "uncategorized" and not open_row:
+            continue
         if matches(rule["conditions"], dict(txn)):
             _apply_action(household_id, rule, txn_id)
             db.execute(

@@ -141,6 +141,31 @@ def create(household_id: int, name: str, kind: str = "expense", parent_id: int |
         return cur.lastrowid
 
 
+def _descendants(household_id: int, category_id: int) -> set[int]:
+    """Every category below `category_id`, so a parent edit cannot create a cycle."""
+    found: set[int] = set()
+    frontier = [category_id]
+    while frontier:
+        marks = ",".join("?" for _ in frontier)
+        rows = db.query_all(
+            f"SELECT id FROM categories WHERE household_id = ? AND parent_id IN ({marks})",
+            tuple([household_id] + frontier),
+        )
+        frontier = [r["id"] for r in rows if r["id"] not in found]
+        found.update(frontier)
+    return found
+
+
+def _reconcile_transfer_flag(household_id: int, category_id: int, kind: str) -> int:
+    """Make `is_transfer` agree with the category's kind for every row filed here."""
+    row = db.query_one("SELECT COUNT(*) AS n FROM transactions WHERE category_id = ?", (category_id,))
+    db.execute(
+        "UPDATE transactions SET is_transfer = ?, updated_at = ? WHERE household_id = ? AND category_id = ?",
+        (1 if kind == "transfer" else 0, db.utcnow(), household_id, category_id),
+    )
+    return int(row["n"]) if row else 0
+
+
 def update(household_id: int, category_id: int, name: str | None = None, kind: str | None = None,
            parent_id: int | None = None, color: str | None = None) -> None:
     row = get_category(household_id, category_id)
@@ -148,10 +173,21 @@ def update(household_id: int, category_id: int, name: str | None = None, kind: s
         raise ValueError("No such category.")
     if row["is_system"] and (name or kind):
         raise ValueError("System categories cannot be renamed or retyped.")
+    if parent_id is not None:
+        parent = get_category(household_id, parent_id)
+        if parent is None:
+            raise ValueError("No such parent category.")
+        if int(parent_id) == category_id or int(parent_id) in _descendants(household_id, category_id):
+            raise ValueError("A category cannot sit inside itself.")
     db.execute(
         "UPDATE categories SET name = ?, kind = ?, parent_id = ?, color = ? WHERE id = ? AND household_id = ?",
         (name or row["name"], kind or row["kind"], parent_id, color, category_id, household_id),
     )
+    new_kind = kind or row["kind"]
+    if new_kind != row["kind"]:
+        # Retyping a category changes what its rows mean to every report; the flag has
+        # to follow, or a retyped transfer silently hides (or surfaces) spend.
+        _reconcile_transfer_flag(household_id, category_id, new_kind)
 
 
 def merge(household_id: int, source_id: int, target_id: int) -> int:
@@ -177,6 +213,11 @@ def merge(household_id: int, source_id: int, target_id: int) -> int:
         )
         conn.execute("UPDATE categories SET parent_id = ? WHERE parent_id = ?", (target_id, source_id))
         conn.execute("UPDATE categories SET archived_at = ?, parent_id = NULL WHERE id = ?", (now, source_id))
+        # Everything now files under the target, so its kind decides the transfer flag.
+        conn.execute(
+            "UPDATE transactions SET is_transfer = ? WHERE household_id = ? AND category_id = ?",
+            (1 if target["kind"] == "transfer" else 0, household_id, target_id),
+        )
     return moved
 
 

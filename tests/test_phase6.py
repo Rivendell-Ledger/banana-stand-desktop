@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+from calendar import monthrange
 from datetime import date, timedelta
 
 import pytest
@@ -13,6 +14,16 @@ from app.main import app
 
 PASSWORD = "correct horse battery staple"
 TODAY = date.today()
+
+
+def due_this_month(days_out: int = 4) -> str:
+    """A due date inside the current month, whatever today is.
+
+    `TODAY + 4` lands in the next month in the last week of a month, and a bill there
+    is not in this month's window — the assertion then fails against correct code.
+    """
+    last = monthrange(TODAY.year, TODAY.month)[1]
+    return date(TODAY.year, TODAY.month, min(TODAY.day + days_out, last)).isoformat()
 
 
 def csrf_of(html: str) -> str:
@@ -184,7 +195,7 @@ def test_next_bill(client):
 # ---------------------------------------------------------------- safe to spend
 def test_safe_to_spend_subtracts_uncovered_bills(client):
     hid, _ = setup_household(client, balance="1000.00", buffer="0.00")
-    recurring.create(hid, "Netflix", 5000, "monthly", (TODAY + timedelta(days=4)).isoformat())
+    recurring.create(hid, "Netflix", 5000, "monthly", due_this_month())
     safe = budgets.safe_to_spend(hid)
     assert safe["bills_uncovered_cents"] == 5000
     assert safe["safe_cents"] == 95000
@@ -194,7 +205,7 @@ def test_safe_to_spend_ignores_bills_already_budgeted(client):
     hid, _ = setup_household(client, balance="1000.00", buffer="0.00")
     groceries = cat(hid, "groceries")
     budgets.set_budget(hid, budgets.month_key(), groceries, 20000)
-    recurring.create(hid, "Groceries box", 15000, "monthly", (TODAY + timedelta(days=4)).isoformat(),
+    recurring.create(hid, "Groceries box", 15000, "monthly", due_this_month(),
                      category_id=groceries)
     safe = budgets.safe_to_spend(hid)
     assert safe["bills_uncovered_cents"] == 0
@@ -205,7 +216,7 @@ def test_safe_to_spend_counts_only_the_shortfall(client):
     hid, _ = setup_household(client, balance="1000.00", buffer="0.00")
     groceries = cat(hid, "groceries")
     budgets.set_budget(hid, budgets.month_key(), groceries, 20000)
-    recurring.create(hid, "Groceries box", 25000, "monthly", (TODAY + timedelta(days=4)).isoformat(),
+    recurring.create(hid, "Groceries box", 25000, "monthly", due_this_month(),
                      category_id=groceries)
     safe = budgets.safe_to_spend(hid)
     assert safe["bills_uncovered_cents"] == 5000

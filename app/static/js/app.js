@@ -1476,3 +1476,54 @@
     });
   }
 })();
+
+// Ledger bulk bar: every row checkbox belongs to one form, and the value control follows
+// the chosen operation (a category picker for "Set category", a text box for tags).
+// CSP-safe: one delegated listener per control, no inline handlers.
+(() => {
+  const form = document.getElementById("bulk-form");
+  if (!form) return;
+  const boxes = Array.from(document.querySelectorAll(".txn-pick"));
+  const count = form.querySelector("[data-bulk-count]");
+  const op = document.getElementById("bulk-op");
+  const category = document.getElementById("bulk-category");
+  const tags = document.getElementById("bulk-tags");
+  if (!boxes.length) return;
+
+  const sync = () => {
+    const picked = boxes.filter((box) => box.checked).length;
+    form.hidden = picked === 0;
+    if (count) count.textContent = `${picked} selected`;
+  };
+
+  const syncValue = () => {
+    const wantsCategory = !op || op.value === "category";
+    const wantsTags = Boolean(op) && op.value === "tag";
+    if (category) {
+      category.hidden = !wantsCategory;
+      category.disabled = !wantsCategory;
+    }
+    if (tags) {
+      tags.hidden = !wantsTags;
+      tags.disabled = !wantsTags;
+    }
+  };
+
+  boxes.forEach((box) => box.addEventListener("change", sync));
+  if (op) op.addEventListener("change", syncValue);
+  form.addEventListener("submit", (event) => {
+    const picked = boxes.filter((box) => box.checked).length;
+    if (!picked) {
+      event.preventDefault();
+      return;
+    }
+    // Delete is the one bulk action with no visible result to check afterwards.
+    if (op && op.value === "delete"
+        && !window.confirm(`Delete ${picked} transaction${picked === 1 ? "" : "s"}?`)) {
+      event.preventDefault();
+    }
+  });
+
+  sync();
+  syncValue();
+})();

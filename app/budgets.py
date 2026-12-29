@@ -87,7 +87,7 @@ def spent_map(household_id: int) -> dict[tuple[str, int], int]:
     base = """SELECT substr(t.posted_on, 1, 7) AS m, %s AS category_id, SUM(%s) AS total
               FROM %s
               WHERE %s AND t.deleted_at IS NULL AND t.excluded = 0
-                AND t.is_transfer = 0 AND %s IS NOT NULL
+                AND t.is_transfer = 0 AND t.is_pending = 0 AND %s IS NOT NULL
               GROUP BY m, %s"""
     own = db.query_all(
         base % ("t.category_id", "t.amount_cents", "transactions t",

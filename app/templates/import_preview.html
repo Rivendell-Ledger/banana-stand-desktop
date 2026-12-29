@@ -12,6 +12,9 @@
       {{ preview.invalid_count }} unreadable
       of {{ preview.total }} rows
     </p>
+    {% if preview.account_connected %}
+    <p class="alert alert-info">This account is connected to the bank feed. Charges the feed already holds are skipped as duplicates, so import only the dates the feed does not cover.</p>
+    {% endif %}
   </div>
 </div>
 

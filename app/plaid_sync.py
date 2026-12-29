@@ -5,7 +5,7 @@ import logging
 import time
 from datetime import date
 
-from . import db, networth, plaid, portfolio, rules, txns
+from . import csv_import, db, networth, plaid, portfolio, rules, txns
 
 logger = logging.getLogger("banana.plaid")
 
@@ -129,11 +129,22 @@ def refresh_balances(household_id: int, access_token: str) -> int:
 
 
 # ---------------------------------------------------------------- transactions
-def _category_for(txn: dict, cats: dict[str, int]) -> tuple[int | None, bool]:
+# Plaid files every movement between the household's own accounts under one of these
+# primaries. `LOAN_PAYMENTS_*` is a card or loan payment, not spending: importing it as
+# an expense counts it on top of the purchases it settles (the classic double count).
+MONEY_MOVEMENT_PFC = ("TRANSFER", "LOAN_PAYMENTS")
+
+
+def _category_for(txn: dict, cats: dict[str, int],
+                  account_type: str | None = None) -> tuple[int | None, bool]:
     pfc = ((txn.get("personal_finance_category") or {}).get("primary") or "").upper()
-    if pfc.startswith("TRANSFER"):
+    if pfc.startswith(MONEY_MOVEMENT_PFC):
         return cats.get("Transfer"), True
     if pfc == "INCOME":
+        # A credit on a card or loan is that account being paid down or a refund of a
+        # purchase — never household income. Leave it for review instead of miscounting it.
+        if (account_type or "") in networth.LIABILITY_TYPES:
+            return cats.get("Uncategorized"), False
         return cats.get("Income"), False
     return cats.get("Uncategorized"), False
 
@@ -141,7 +152,7 @@ def _category_for(txn: dict, cats: dict[str, int]) -> tuple[int | None, bool]:
 def upsert_transaction(household_id: int, item_pk: int, txn: dict, cats: dict[str, int]) -> str:
     external_id = txn.get("transaction_id")
     account = db.query_one(
-        "SELECT id FROM accounts WHERE household_id = ? AND plaid_account_id = ?",
+        "SELECT id, type FROM accounts WHERE household_id = ? AND plaid_account_id = ?",
         (household_id, txn.get("account_id")),
     )
     if not external_id or account is None:
@@ -151,7 +162,7 @@ def upsert_transaction(household_id: int, item_pk: int, txn: dict, cats: dict[st
     amount = -cents(txn.get("amount"))
     merchant = (txn.get("merchant_name") or txn.get("name") or "Unknown").strip()[:120]
     posted_on = txn.get("date") or txn.get("authorized_date") or date.today().isoformat()
-    category_id, is_transfer = _category_for(txn, cats)
+    category_id, is_transfer = _category_for(txn, cats, account["type"])
     now = db.utcnow()
 
     row = db.query_one(
@@ -159,13 +170,32 @@ def upsert_transaction(household_id: int, item_pk: int, txn: dict, cats: dict[st
         (household_id, external_id),
     )
     if row:
+        # A `modified` event updates the bank's facts only. It must never undo a human
+        # decision: a split parent keeps its NULL category, a manual category stands
+        # (including a deliberate "Uncategorized"), a manual row's transfer flag follows
+        # its category kind, and a deletion stays deleted.
         db.execute(
             """UPDATE transactions SET account_id = ?, posted_on = ?, amount_cents = ?, merchant = ?,
-                   category_id = CASE WHEN category_id IS NULL OR category_id = ? THEN ? ELSE category_id END,
-                   is_pending = ?, is_transfer = ?, plaid_item_id = ?, deleted_at = NULL, updated_at = ?
+                   category_id = CASE
+                       WHEN EXISTS (SELECT 1 FROM transaction_splits s
+                                    WHERE s.transaction_id = transactions.id) THEN category_id
+                       WHEN category_source = 'manual' THEN category_id
+                       WHEN category_id IS NULL OR category_id = ? THEN ?
+                       ELSE category_id END,
+                   is_pending = ?,
+                   is_transfer = CASE
+                       WHEN category_source = 'manual' AND (SELECT kind FROM categories
+                            WHERE id = transactions.category_id) IS NOT NULL
+                         THEN CASE WHEN (SELECT kind FROM categories
+                              WHERE id = transactions.category_id) = 'transfer' THEN 1 ELSE 0 END
+                       WHEN is_transfer = 1 THEN 1
+                       WHEN ? = 1 THEN 1
+                       ELSE 0 END,
+                   plaid_item_id = ?, updated_at = ?
                WHERE id = ?""",
             (account["id"], posted_on, amount, merchant, cats.get("Uncategorized"), category_id,
-             1 if txn.get("pending") else 0, 1 if is_transfer else 0, item_pk, now, row["id"]),
+             1 if txn.get("pending") else 0,
+             1 if is_transfer else 0, item_pk, now, row["id"]),
         )
         # A merchant can change on an authorisation that later posts; re-run the
         # rules while the row is still uncategorised.
@@ -173,6 +203,27 @@ def upsert_transaction(household_id: int, item_pk: int, txn: dict, cats: dict[st
                                (row["id"],))["category_id"]
         if current is None or current == cats.get("Uncategorized"):
             rules.apply_to_transaction(household_id, row["id"])
+        return "modified"
+
+    # A statement imported before this account was connected may already hold the same
+    # charge. Adopt that row (it keeps the household's category and notes) instead of
+    # inserting a twin that would double the amount in every report.
+    fp = csv_import.fingerprint(account["id"], posted_on, amount, merchant)
+    twin = db.query_one(
+        "SELECT id, category_source FROM transactions WHERE household_id = ? AND fingerprint = ?"
+        " AND external_id IS NULL AND deleted_at IS NULL",
+        (household_id, fp),
+    )
+    if twin is not None:
+        db.execute(
+            """UPDATE transactions SET external_id = ?, plaid_item_id = ?, is_pending = ?,
+                   is_transfer = CASE WHEN category_source = 'manual' THEN is_transfer ELSE ? END,
+                   updated_at = ? WHERE id = ?""",
+            (external_id, item_pk, 1 if txn.get("pending") else 0,
+             1 if is_transfer else 0, now, twin["id"]),
+        )
+        if txn.get("pending_transaction_id"):
+            mark_removed(household_id, txn["pending_transaction_id"])
         return "modified"
 
     txn_id = db.execute(
@@ -209,10 +260,22 @@ def mark_removed(household_id: int, external_id: str) -> bool:
 
 
 # ---------------------------------------------------------------- item sync
+def _tally(summary: dict, result: str) -> None:
+    """Count what the upsert actually did, not which list the event arrived in.
+
+    A replayed `added` page comes back as "modified"; counting by the source list
+    would report a partial replay as "nothing happened".
+    """
+    if result in ("added", "modified"):
+        summary[result] += 1
+    elif result == "skipped":
+        summary["skipped"] += 1
+
+
 def sync_item(household_id: int, item: dict) -> dict:
     """Run /transactions/sync to exhaustion for one Item. Returns a summary."""
     item_pk = item["id"]
-    summary = {"added": 0, "modified": 0, "removed": 0, "pages": 0, "error": None}
+    summary = {"added": 0, "modified": 0, "removed": 0, "skipped": 0, "pages": 0, "error": None}
     try:
         token = plaid.decrypt_token(item["access_token_enc"])
         cats = txns.ensure_system_categories(household_id)
@@ -221,11 +284,9 @@ def sync_item(household_id: int, item: dict) -> dict:
             page = plaid.transactions_sync(token, cursor)
             summary["pages"] += 1
             for txn in page.get("added", []):
-                if upsert_transaction(household_id, item_pk, txn, cats) == "added":
-                    summary["added"] += 1
+                _tally(summary, upsert_transaction(household_id, item_pk, txn, cats))
             for txn in page.get("modified", []):
-                if upsert_transaction(household_id, item_pk, txn, cats) == "modified":
-                    summary["modified"] += 1
+                _tally(summary, upsert_transaction(household_id, item_pk, txn, cats))
             for txn in page.get("removed", []):
                 if mark_removed(household_id, txn.get("transaction_id", "")):
                     summary["removed"] += 1
@@ -237,13 +298,24 @@ def sync_item(household_id: int, item: dict) -> dict:
         if item.get("holdings_synced_at"):
             # The Item already consented to investments; keep positions fresh too.
             sync_holdings(household_id, item)
-        db.execute(
-            "UPDATE plaid_items SET cursor = ?, status = 'good', error_code = NULL,"
-            " last_sync_at = ?, last_sync_summary = ?, updated_at = ? WHERE id = ?",
-            (cursor, db.utcnow(),
-             f"{summary['added']} new · {summary['modified']} updated · {summary['removed']} removed",
-             db.utcnow(), item_pk),
-        )
+        note = f"{summary['added']} new · {summary['modified']} updated · {summary['removed']} removed"
+        if summary["skipped"]:
+            note += f" · {summary['skipped']} skipped (unmapped accounts)"
+        if summary["skipped"]:
+            # Do not move the cursor past transactions for an account the household has
+            # not mapped: Plaid will not send them again, so the history would be lost.
+            # The next sync replays these pages; the rows already written are idempotent.
+            db.execute(
+                "UPDATE plaid_items SET status = 'good', error_code = NULL,"
+                " last_sync_at = ?, last_sync_summary = ?, updated_at = ? WHERE id = ?",
+                (db.utcnow(), note, db.utcnow(), item_pk),
+            )
+        else:
+            db.execute(
+                "UPDATE plaid_items SET cursor = ?, status = 'good', error_code = NULL,"
+                " last_sync_at = ?, last_sync_summary = ?, updated_at = ? WHERE id = ?",
+                (cursor, db.utcnow(), note, db.utcnow(), item_pk),
+            )
         return summary
     except plaid.PlaidError as exc:
         status = "login_required" if exc.code in {"ITEM_LOGIN_REQUIRED", "INVALID_ACCESS_TOKEN"} else "error"
@@ -253,6 +325,18 @@ def sync_item(household_id: int, item: dict) -> dict:
         )
         summary["error"] = exc.code
         logger.warning("sync failed for item %s: %s", item_pk, exc.code)
+        return summary
+    except Exception as exc:  # noqa: BLE001 — any failure must leave a visible status
+        # A sqlite3.IntegrityError from the unique index or a malformed payload used to
+        # escape here, leaving the Item marked `good` after a failed sync. Record it,
+        # then return the summary: the caller (webhook, timer, CLI) must not 500.
+        code = type(exc).__name__
+        db.execute(
+            "UPDATE plaid_items SET status = 'error', error_code = ?, updated_at = ? WHERE id = ?",
+            (code, db.utcnow(), item_pk),
+        )
+        summary["error"] = code
+        logger.exception("sync failed for item %s", item_pk)
         return summary
 
 
