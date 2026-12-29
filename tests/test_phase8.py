@@ -370,6 +370,13 @@ def test_performance_curve_indexes_investments_against_both_benchmarks(client, m
     monkeypatch.setattr(performance.market, "ensure", lambda symbols, workers=6: None)
     monkeypatch.setattr(performance.market, "bars",
                         lambda s: {"NVDA": nvda, "^GSPC": spx, "^IXIC": ndx}.get(s, {}))
+    # The Investments page renders the Performance tab from the price cache, never by
+    # fetching, so the stub has to cover the cache reader too (P4a).
+    monkeypatch.setattr(performance.market, "cached_bars",
+                        lambda symbols: {s: {"NVDA": nvda, "^GSPC": spx,
+                                             "^IXIC": ndx}.get(s, {})
+                                         for s in ([symbols] if isinstance(symbols, str)
+                                                   else list(symbols))})
 
     curve = performance.curve(hid, days=3650)
     assert curve is not None

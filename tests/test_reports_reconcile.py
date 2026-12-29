@@ -548,3 +548,84 @@ def test_p3_pages_reconcile_on_a_boundary_dated_month(client):
     html = client.get(f"/reports?month={M}").text
     tiles = html.split('class="totals report-totals"', 1)[1][:1200]
     assert money_after(tiles, "Total expenses") == totals["expense_cents"]
+
+
+# ---------------------------------------------------------------- net worth, every surface
+def test_net_worth_is_one_number_on_home_accounts_net_worth_and_the_snapshot(client):
+    """The $ figure on Home, the Accounts hero, the Net worth page and the latest snapshot.
+
+    P4a rebuilt the Accounts page around a hero and type cards. A hero is the easiest place
+    in an app to grow a second definition of net worth: this pins all four surfaces, plus
+    the cards, to one integer.
+    """
+    from app import acctviews, networth, portfolio
+
+    sign_up(client)
+    page = client.get("/accounts/new")
+    client.post("/accounts", data={"csrf": csrf_of(page.text), "type": "checking",
+                                   "name": "Checking", "institution": "Chase", "mask": "4821",
+                                   "balance": "5,000.00", "credit_limit": "",
+                                   "include_net": "on", "include_budget": "on"},
+                follow_redirects=False)
+    page = client.get("/accounts/new")
+    client.post("/accounts", data={"csrf": csrf_of(page.text), "type": "credit_card",
+                                   "name": "Card", "institution": "Chase", "mask": "1111",
+                                   "balance": "1,200.00", "credit_limit": "10,000.00",
+                                   "include_net": "on", "include_budget": "on"},
+                follow_redirects=False)
+    hid = db.query_one("SELECT id FROM households")["id"]
+    brokerage = networth.list_accounts(hid)[0]["id"]
+    db.execute("UPDATE accounts SET type = 'brokerage' WHERE id = ?", (brokerage,))
+    portfolio.add_holding(hid, brokerage, "RECON", 2, 800000, 100000)     # $2,000 at $1,000
+    # A house and a loan, so both sides of the sheet are represented.
+    for kind, name, cents in (("real_estate", "Home", 40000000), ("mortgage", "Mortgage", 25000000)):
+        page = client.get("/accounts/new")
+        client.post("/accounts", data={"csrf": csrf_of(page.text), "type": kind, "name": name,
+                                       "institution": "", "mask": "", "balance": f"{cents / 100:.2f}",
+                                       "credit_limit": "", "include_net": "on",
+                                       "include_budget": ""}, follow_redirects=False)
+    networth.recalc(hid)
+
+    accounts = networth.list_accounts(hid)
+    want = networth.totals(accounts)
+    expected = money.format_money(want["net"])
+
+    for path in ("/", "/accounts", "/net-worth"):
+        html = client.get(path).text
+        assert expected in html, path
+    latest = db.query_one("SELECT net_cents FROM net_worth_snapshots"
+                          " ORDER BY as_of_date DESC LIMIT 1")["net_cents"]
+    assert latest == want["net"]
+
+    # The cards are the sheet: assets add up to the hero's assets, liabilities to its debts.
+    cards = acctviews.group_cards(hid, accounts, None)
+    assert sum(c["total_cents"] for c in cards if c["kind"] == "asset") == want["assets"]
+    assert sum(c["total_cents"] for c in cards if c["kind"] == "liability") == want["liabilities"]
+    # And the summary panel's two bars are the same two numbers.
+    panel = acctviews.summary(accounts, cards)
+    assert panel["asset_total"] == want["assets"] and panel["liability_total"] == want["liabilities"]
+
+
+def test_accounts_investment_groups_equal_the_portfolio_total(client):
+    """The Investments page's total is the Accounts page's investment cards, same inclusion."""
+    from app import acctviews, networth, portfolio
+
+    sign_up(client)
+    page = client.get("/accounts/new")
+    client.post("/accounts", data={"csrf": csrf_of(page.text), "type": "brokerage",
+                                   "name": "Brokerage", "institution": "Fidelity", "mask": "2222",
+                                   "balance": "0.00", "credit_limit": "", "include_net": "on",
+                                   "include_budget": "", "include_portfolio": "on"},
+                follow_redirects=False)
+    hid = db.query_one("SELECT id FROM households")["id"]
+    account_id = db.query_one("SELECT id FROM accounts")["id"]
+    portfolio.add_holding(hid, account_id, "RECON", 3, 250000, 100000)     # $3,000
+    accounts = networth.list_accounts(hid)
+    cards = acctviews.group_cards(hid, accounts, None)
+    invested = sum(c["total_cents"] for c in cards if c["key"] in
+                   ("investments", "retirement", "crypto"))
+
+    rows = portfolio.holdings(hid)
+    rows += portfolio.account_value_rows(hid, rows)
+    assert portfolio.totals(rows)["value_cents"] == invested
+    assert money.format_money(invested) in client.get("/investments").text

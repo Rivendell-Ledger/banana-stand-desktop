@@ -30,11 +30,11 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import (alerts, bitcoin, budgets, cashflow, categories, config, csv_import, db,
-               extensions, forecast, goals, maintenance, market, money, nav, networth,
-               performance, plaid, plaid_sync, portfolio, prefs, quotes, recovery, recurring,
-               reports, retirement, rules, search, security, settings_store, txledger, txns,
-               uistate, updates)
+from . import (acctviews, alerts, bitcoin, budgets, cashflow, categories, config, csv_import,
+               db, extensions, forecast, goals, investing, maintenance, market, money, nav,
+               networth, performance, plaid, plaid_sync, portfolio, prefs, quotes, recovery,
+               recurring, reports, retirement, rules, search, security, settings_store,
+               txledger, txns, uistate, updates)
 
 # ---------------------------------------------------------------- logging
 logger = logging.getLogger("banana")
@@ -797,35 +797,317 @@ def _account_form_error(request, status: int, error: str, form: dict[str, str]):
 
 
 @app.get("/accounts", response_class=HTMLResponse)
-def accounts_page(request: Request, archived: int = 0):
+def accounts_page(request: Request, archived: int = 0, type: str = "", owner: str = "",
+                  status: str = "", sort: str = "order", direction: str = "asc",
+                  edit: int = 0, chart: str = "net", period: str = "", group: str = ""):
+    """The balance sheet: hero, attribution, type cards, summary panel and data health.
+
+    Old parameters still work: `?archived=1` shows archived accounts, and every account
+    detail page is unchanged. New view state rides the URL (`type`, `owner`, `status`,
+    `sort`, `direction`, `edit`, `chart`, `period`) so a filtered sheet is shareable.
+    """
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
-    _refresh_btc(user["household_id"])
-    accounts = networth.list_accounts(user["household_id"], include_archived=bool(archived))
+    hid = user["household_id"]
+    _refresh_btc(hid)
+    accounts = networth.list_accounts(hid, include_archived=bool(archived))
     # Archived accounts stay visible when asked for, but never count toward the balance sheet.
     live = [a for a in accounts if not a["archived_at"]]
-    assets = [a for a in live if not a["is_liability"]]
-    liabilities = [a for a in live if a["is_liability"]]
     archived_accounts = [a for a in accounts if a["archived_at"]]
     archived_total = db.query_one(
         "SELECT COUNT(*) AS n FROM accounts WHERE household_id = ? AND archived_at IS NOT NULL",
-        (user["household_id"],),
+        (hid,),
     )["n"]
+
+    period = acctviews.period_key(period)
+    chart = chart if chart in {key for key, _ in acctviews.CHART_KEYS} else "net"
+    sort = sort if sort in {key for key, _ in acctviews.SORTS} else "order"
+    direction = "desc" if str(direction).lower() == "desc" else "asc"
+    win = acctviews.window(hid, period)
+    members = networth.household_members(hid)
+    freshness = portfolio.account_freshness(hid)
+    totals = networth.totals(live)
+    excluded = networth.excluded(live)
+    series = acctviews.account_series(hid, [int(a["id"]) for a in live])
+
+    # Type/owner narrow the cards (and therefore their totals); the hidden switch only
+    # narrows the rows. Totals always include a hidden account, because hiding is a list
+    # preference and net worth is not.
+    scoped = live
+    if type:
+        scoped = [a for a in scoped if acctviews.group_for(a.get("type")) == type
+                  or a.get("type") == type]
+    if owner not in ("", None):
+        scoped = [a for a in scoped if str(a.get("owner_person") or 0) == str(owner)]
+    cards = acctviews.group_cards(
+        hid, scoped, win, sort=sort, direction=direction,
+        collapsed={key[len("accounts.collapse."):]: value == "1"
+                   for key, value in uistate.all_for(user["id"], "accounts.collapse.").items()},
+        freshness=freshness, series=series,
+    )
+    health = acctviews.health(hid, live, freshness)
+    attention_ids = {r["id"] for r in health["rows"] if r["behind"]
+                     or r["status"] not in (None, "good")}
+    status = (status or "").strip().lower()
+    if status == "hidden":
+        for card in cards:
+            card["hidden_count"] = sum(1 for a in card["accounts"] if a.get("hidden"))
+            card["accounts"] = [a for a in card["accounts"] if a.get("hidden")]
+    elif status == "attention":
+        for card in cards:
+            card["hidden_count"] = sum(1 for a in card["accounts"] if a.get("hidden"))
+            card["accounts"] = [a for a in card["accounts"]
+                                if int(a["id"]) in attention_ids or not a.get("include_in_net_worth")]
+    elif status == "manual":
+        for card in cards:
+            card["hidden_count"] = sum(1 for a in card["accounts"] if a.get("hidden"))
+            card["accounts"] = [a for a in card["accounts"] if not a.get("plaid_item_id")]
+    elif status == "excluded":
+        for card in cards:
+            card["hidden_count"] = sum(1 for a in card["accounts"] if a.get("hidden"))
+            card["accounts"] = [a for a in card["accounts"] if not a.get("include_in_net_worth")]
+    else:
+        for card in cards:
+            card["hidden_count"] = sum(1 for a in card["accounts"] if a.get("hidden"))
+            card["accounts"] = [a for a in card["accounts"] if not a.get("hidden")]
+    # A card with nothing left to list but a real total (all its accounts are hidden)
+    # still shows, with the total and its "N hidden" line. One with no rows and no money
+    # is noise under a filter.
+    cards = [c for c in cards if c["accounts"] or (c["total_cents"] and c["hidden_count"])]
+    if group:
+        cards = [c for c in cards if c["key"] == group]
+
+    perf = None
+    if chart == "performance":
+        try:
+            perf = performance.curve(hid, days=performance.days_for(period))
+        except Exception:  # a price source hiccup must not break the page
+            logger.warning("accounts performance curve failed", exc_info=True)
+            perf = None
+    hero = acctviews.hero(win, totals, chart=chart, perf=perf)
+    base_qs = {"sort": sort, "direction": direction, "period": period, "chart": chart,
+               "type": type, "owner": owner, "status": status,
+               "archived": "1" if archived else ""}
+    chart_links = [{"key": key, "label": label, "active": key == chart,
+                    "href": "/accounts?" + acctviews.view_qs(base_qs, chart=key, edit="")}
+                   for key, label in acctviews.CHART_KEYS]
+    period_links = [{"key": key, "label": label, "active": key == period,
+                     "href": "/accounts?" + acctviews.view_qs(base_qs, period=key, edit="")}
+                    for key, label, _w in acctviews.PERIODS]
+    sort_links = []
+    for key, label in acctviews.SORTS:
+        flip = "desc" if (sort == key and direction == "asc") else "asc"
+        sort_links.append({"key": key, "label": label, "active": key == sort,
+                           "direction": flip,
+                           "href": "/accounts?" + acctviews.view_qs(
+                               base_qs, sort=key, direction=flip, edit="")})
     return render(
         request,
         "accounts.html",
         accounts=accounts,
-        assets=assets,
-        liabilities=liabilities,
-        asset_groups=networth.group_by_institution(assets),
-        liability_groups=networth.group_by_institution(liabilities),
-        totals=networth.totals(live),
-        excluded=networth.excluded(live),
+        live=live,
+        totals=totals,
+        excluded=excluded,
         archived_view=bool(archived),
         archived_accounts=archived_accounts,
         archived_total=archived_total,
+        cards=cards,
+        chart=hero,
+        chart_key=chart,
+        chart_keys=acctviews.CHART_KEYS,
+        chart_links=chart_links,
+        period_links=period_links,
+        sort_links=sort_links,
+        edit_href="/accounts?" + acctviews.view_qs(base_qs, edit="0" if edit else "1"),
+        period=period,
+        periods=acctviews.PERIODS,
+        win=win,
+        attribution=acctviews.attribution(hid, win, live),
+        summary=acctviews.summary(live, cards),
+        health=health,
+        attachment_ids=attention_ids,
+        filters={"type": type, "owner": owner, "status": status},
+        filters_active=bool(type or owner or status),
+        sort=sort,
+        direction=direction,
+        sorts=acctviews.SORTS,
+        edit=bool(edit),
+        members=members,
+        owners=[{"id": 0, "label": "Shared"}] + [
+            {"id": i + 1, "label": name} for i, name in enumerate(members)],
+        types=networth.ACCOUNT_TYPES,
+        type_groups=networth.GROUP_ORDER if False else acctviews.GROUP_ORDER,
+        group_labels=acctviews.GROUP_LABELS,
+        synced=request.query_params.get("synced"),
+        failed=request.query_params.get("failed"),
+        sync_message=request.query_params.get("message", ""),
+        error=request.query_params.get("error", ""),
     )
+
+
+@app.get("/accounts/export.csv")
+def accounts_export(request: Request):
+    """Every balance on the sheet, as a file — the same labels the page prints."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    hid = user["household_id"]
+    accounts = networth.list_accounts(hid)
+
+    def _safe(value) -> str:
+        text = "" if value is None else str(value)
+        return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    for row in acctviews.csv_rows(hid, accounts):
+        writer.writerow([_safe(cell) for cell in row])
+    writer.writerow([])
+    totals = networth.totals(accounts)
+    writer.writerow(["Assets", money.cents_to_decimal(totals["assets"])])
+    writer.writerow(["Liabilities", money.cents_to_decimal(totals["liabilities"])])
+    writer.writerow(["Net worth", money.cents_to_decimal(totals["net"])])
+    audit("accounts.exported", request, user, rows=len(accounts))
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="banana-stand-accounts.csv"'},
+    )
+
+
+@app.post("/accounts/sync-all")
+def accounts_sync_all(request: Request, csrf: str = Form(""), next: str = Form("/accounts")):
+    """Refresh every connection once, stop nothing, and report what came back.
+
+    This is the existing per-Item sync in a loop. It never creates, removes or re-links an
+    Item: a bank that needs a sign-in is counted as failed and the page links to
+    Settings → Institutions, where the household reconnects it in Plaid's update mode.
+    """
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/accounts?error=csrf")
+    hid = user["household_id"]
+    items = db.query_all("SELECT * FROM plaid_items WHERE household_id = ? ORDER BY created_at", (hid,))
+    synced = 0
+    failed = 0
+    messages: list[str] = []
+    for row in items:
+        try:
+            summary = plaid_sync.sync_item(hid, dict(row))
+        except Exception:  # one bank must not stop the rest
+            logger.warning("sync-all failed for item %s", row["id"], exc_info=True)
+            summary = {"error": "unexpected"}
+        if summary.get("error"):
+            failed += 1
+            messages.append(f"{row['institution_name'] or 'Institution'}: {summary['error']}")
+        else:
+            synced += 1
+    audit("plaid.sync_all", request, user, items=len(items), synced=synced, failed=failed)
+    if not items:
+        message = "No bank connections to sync yet."
+    else:
+        message = f"Synced {synced} connection{'' if synced == 1 else 's'}"
+        if failed:
+            message += f" · {failed} need attention"
+    if request.headers.get("x-requested-with") == "fetch":
+        return JSONResponse({"ok": True, "synced": synced, "failed": failed,
+                             "items": len(items), "message": message, "detail": messages[:4]})
+    return redirect(f"/accounts?synced={synced}&failed={failed}&message=" + quote(message))
+
+
+@app.post("/accounts/collapse")
+def accounts_collapse(request: Request, csrf: str = Form(""), group: str = Form(""),
+                      collapsed: str = Form("0")):
+    """Remember a type card's collapsed state — a row, never localStorage."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return JSONResponse({"ok": False}, status_code=401)
+    if not csrf_ok(request, csrf):
+        return JSONResponse({"ok": False, "error": "csrf"}, status_code=400)
+    if group not in acctviews.GROUP_LABELS:
+        return JSONResponse({"ok": False, "error": "group"}, status_code=400)
+    uistate.set(user["id"], "accounts.collapse." + group,
+                str(collapsed) in ("1", "true", "on"))
+    return JSONResponse({"ok": True, "group": group,
+                         "collapsed": uistate.get_bool(user["id"], "accounts.collapse." + group)})
+
+
+@app.post("/accounts/order")
+def accounts_order(request: Request, csrf: str = Form(""), ids: str = Form("")):
+    """Drag-reorder inside a type card. `accounts.display_order` is the only store."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return JSONResponse({"ok": False}, status_code=401)
+    if not csrf_ok(request, csrf):
+        return JSONResponse({"ok": False, "error": "csrf"}, status_code=400)
+    hid = user["household_id"]
+    wanted = []
+    for part in str(ids or "").split(","):
+        part = part.strip()
+        if part.isdigit():
+            wanted.append(int(part))
+    if not wanted:
+        return JSONResponse({"ok": False, "error": "no accounts"}, status_code=400)
+    owned = {r["id"] for r in db.query_all(
+        "SELECT id FROM accounts WHERE household_id = ?", (hid,))}
+    for position, account_id in enumerate(wanted):
+        if account_id in owned:
+            db.execute("UPDATE accounts SET display_order = ? WHERE id = ? AND household_id = ?",
+                       (position, account_id, hid))
+    audit("accounts.reordered", request, user, count=len(wanted))
+    return JSONResponse({"ok": True, "count": len(wanted)})
+
+
+@app.post("/accounts/{account_id}/hidden")
+def account_hidden(request: Request, account_id: int, csrf: str = Form(""),
+                   hidden: str = Form("1"), next: str = Form("/accounts")):
+    """Hide or unhide an account in the list. Net worth is untouched."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    account = networth.get_account(user["household_id"], account_id)
+    if account is None:
+        raise HTTPException(status_code=404)
+    if not csrf_ok(request, csrf):
+        return redirect("/accounts?error=csrf")
+    value = 1 if str(hidden) in ("1", "true", "on", "yes") else 0
+    db.execute("UPDATE accounts SET hidden = ?, updated_at = ? WHERE id = ? AND household_id = ?",
+               (value, db.utcnow(), account_id, user["household_id"]))
+    audit("account.hidden", request, user, account_id=account_id, hidden=bool(value))
+    target = next if str(next).startswith("/accounts") else "/accounts"
+    return redirect(target)
+
+
+@app.post("/accounts/{account_id}/move")
+def account_move(request: Request, account_id: int, csrf: str = Form(""),
+                 direction: str = Form("up"), next: str = Form("/accounts?edit=1")):
+    """Keyboard/no-JS reorder: swap display_order with the neighbour in the same card."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    hid = user["household_id"]
+    account = networth.get_account(hid, account_id)
+    if account is None:
+        raise HTTPException(status_code=404)
+    if not csrf_ok(request, csrf):
+        return redirect("/accounts?error=csrf")
+    peers = [a for a in networth.list_accounts(hid)
+             if acctviews.group_for(a["type"]) == acctviews.group_for(account["type"])]
+    order = [int(a["id"]) for a in peers]
+    if account_id in order:
+        index = order.index(account_id)
+        swap = index - 1 if direction == "up" else index + 1
+        if 0 <= swap < len(order):
+            order[index], order[swap] = order[swap], order[index]
+            for position, aid in enumerate(order):
+                db.execute("UPDATE accounts SET display_order = ? WHERE id = ? AND household_id = ?",
+                           (position, aid, hid))
+            audit("accounts.moved", request, user, account_id=account_id, direction=direction)
+    target = next if str(next).startswith("/accounts") else "/accounts?edit=1"
+    return redirect(target)
 
 
 @app.get("/accounts/new", response_class=HTMLResponse)
@@ -1011,6 +1293,7 @@ def account_edit(
     tax_treatment: str = Form(""),
     owner_person: str = Form("1"),
     display_name: str = Form(""),
+    next: str = Form(""),
 ):
     user = _require_or_redirect(request)
     if user is None:
@@ -1058,7 +1341,10 @@ def account_edit(
     )
     networth.recalc(user["household_id"])
     audit("account.edited", request, user, account_id=account_id)
-    return redirect(f"/accounts/{account_id}")
+    # An inline edit on the sheet posts `next` so the row you just renamed stays in view;
+    # the account's own page is still the default for every other caller.
+    target = next if str(next).startswith("/accounts") and not str(next).startswith("/accounts/") else ""
+    return redirect(target or f"/accounts/{account_id}")
 
 
 @app.post("/accounts/{account_id}/archive")
@@ -2100,7 +2386,21 @@ def _plaid_items(household_id: int) -> list[dict]:
            FROM plaid_items i WHERE i.household_id = ? ORDER BY i.created_at""",
         (household_id,),
     )
-    return [dict(r) for r in rows]
+    items = [dict(r) for r in rows]
+    # Which accounts each connection feeds, by the label every other screen prints. One
+    # query for the whole household, then attached — a card that names its accounts is
+    # the difference between "a bank is broken" and "this bank, these five balances".
+    feeds: dict[str, list[str]] = {}
+    for account in networth.list_accounts(household_id, include_archived=True):
+        key = account.get("plaid_item_id")
+        if key:
+            feeds.setdefault(str(key), []).append(networth.account_label(account))
+    for item in items:
+        names = feeds.get(str(item.get("plaid_item_id")), [])
+        item["account_names"] = names
+        item["accounts_archived"] = max(0, int(item.get("account_count") or 0) - len(names))
+        item["needs_attention"] = item.get("status") != "good"
+    return items
 
 
 @app.get("/setup/connect", response_class=HTMLResponse)
@@ -4467,45 +4767,82 @@ def forecast_page(request: Request, days: str = "90"):
 
 
 
-# ---------------------------------------------------------------- portfolio
-@app.get("/performance", response_class=HTMLResponse)
-def performance_page(request: Request):
-    user = _require_or_redirect(request)
-    if user is None:
-        return redirect("/login")
-    _refresh_btc(user["household_id"])
-    # Like Net worth: a click writes the cookie, ordinary nav reads it back.
-    frame = (request.query_params.get("range") or request.cookies.get("perf_range") or "1y").lower()
-    if frame not in dict(performance.FRAMES):
-        frame = "1y"
-    response = render(request, "performance.html",
-                      perf=performance.curve(user["household_id"],
-                                             days=performance.frame_days(frame)),
-                      ranges=performance.FRAMES, range_key=frame)
-    response.set_cookie("perf_range", frame, max_age=60 * 60 * 24 * 365,
-                        httponly=True, samesite="lax")
-    return response
+# ---------------------------------------------------------------- investments
+INVESTMENT_TABS = (("holdings", "Holdings"), ("performance", "Performance"),
+                   ("allocation", "Allocation"), ("options", "Options desk"),
+                   ("bitcoin", "Bitcoin"))
 
 
-@app.get("/portfolio", response_class=HTMLResponse)
-def portfolio_page(request: Request):
+def _investment_tab(value: str | None) -> str:
+    value = (value or "").strip().lower()
+    return value if value in {key for key, _ in INVESTMENT_TABS} else "holdings"
+
+
+@app.get("/investments", response_class=HTMLResponse)
+def investments_page(request: Request, tab: str = "", group: str = "class",
+                     sort: str = "value", direction: str = "desc", period: str = "",
+                     bench: str | None = None, range: str = "", holding: str = ""):
+    """Investments: holdings, the backtested comparison, allocation, options and bitcoin.
+
+    Every panel is server-rendered and all of them are in the document; `?tab=` decides
+    which one is shown. That keeps a link shareable, keeps every existing control
+    reachable without JavaScript, and means a test can assert on any panel's content.
+    """
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
     hid = user["household_id"]
     _refresh_btc(hid)
+    group = group if group in {key for key, _ in investing.GROUPS} else "class"
+    sort = sort if sort in {key for key, _ in investing.SORTS} else "value"
+    direction = "asc" if str(direction).lower() == "asc" else "desc"
+    period = investing.period_key(period)
+    chosen = investing.bench_keys(request.query_params.get("bench"))
+    active = _investment_tab(tab)
+
     rows = portfolio.holdings(hid)
     rows += portfolio.account_value_rows(hid, rows)
     opts = portfolio.options(hid)
-    return render(
-        request, "portfolio.html",
+    # Performance keeps its own frame (and its cookie) — it is the same chart the old
+    # /performance page drew, now one tab.
+    frame = (range or request.cookies.get("perf_range") or "1y").lower()
+    if frame not in dict(performance.FRAMES):
+        frame = "1y"
+    # Cache-only, always. A render must never wait on a quote source: a slow feed turned
+    # one page load into a two-minute hang and wedged the browser. `investing.warm` fills
+    # the cache in the background and the next load draws the line; until then the card
+    # says the closes are on their way instead of inventing a flat series.
+    perf_curve = performance.curve(hid, days=performance.frame_days(frame), fetch=False)
+    perf_cold = not (market.cached_bars(["^GSPC"]).get("^GSPC") or {})
+    view = investing.holdings_view(hid, rows, group=group, sort=sort, direction=direction)
+    comparison = investing.comparison(hid, period, chosen, fetch=False, rows_for_day=rows)
+    investing.warm(hid, rows)
+    drawer = None
+    if holding.isdigit():
+        wanted = int(holding)
+        drawer = next((r for g in view["groups"] for r in g["rows"] if r.get("id") == wanted), None)
+        if drawer is None:
+            raise HTTPException(status_code=404)
+    response = render(
+        request, "investments.html",
         rows=rows,
+        view=view,
         groups=portfolio.group_by_account(rows),
         freshness=portfolio.account_freshness(hid),
         totals=portfolio.totals(rows),
         manual_count=sum(1 for r in rows if r.get("source") != "plaid"),
         by_kind=portfolio.allocation(rows, "kind"),
-        by_account=portfolio.allocation(rows, "account_name"),
+        allocation=investing.allocation(rows),
+        day=investing.day_change(rows),
+        comparison=comparison,
+        bench_keys=chosen,
+        period=period,
+        inv_periods=investing.PERIODS,
+        group_key=group,
+        group_options=investing.GROUPS,
+        sort=sort,
+        direction=direction,
+        sorts=investing.SORTS,
         accounts=portfolio.investment_accounts(hid),
         all_accounts=networth.list_accounts(hid),
         opts=opts,
@@ -4516,8 +4853,63 @@ def portfolio_page(request: Request):
         flows=portfolio.list_flows(hid),
         kinds=portfolio.KINDS,
         today=db.local_now().date().isoformat(),
+        perf_curve=perf_curve,
+        perf_cold=perf_cold,
+        perf_ranges=performance.FRAMES,
+        perf_range=frame,
+        bitcoin=investing.bitcoin_holdings(hid),
+        drawer=drawer,
+        active_tab=active,
+        inv_tabs=INVESTMENT_TABS,
         saved=request.query_params.get("saved"),
+        synced=request.query_params.get("synced"),
     )
+    response.set_cookie("perf_range", frame, max_age=60 * 60 * 24 * 365,
+                        httponly=True, samesite="lax")
+    return response
+
+
+@app.get("/investments/export.csv")
+def investments_export(request: Request, group: str = "class", sort: str = "value",
+                       direction: str = "desc"):
+    """The holdings table as it stands, for a spreadsheet."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    hid = user["household_id"]
+    rows = portfolio.holdings(hid)
+    rows += portfolio.account_value_rows(hid, rows)
+    view = investing.holdings_view(hid, rows, group=group, sort=sort, direction=direction)
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    for row in investing.csv_rows(rows, view):
+        writer.writerow(row)
+    writer.writerow([])
+    totals = portfolio.totals(rows)
+    writer.writerow(["Total value", money.cents_to_decimal(totals["value_cents"])])
+    writer.writerow(["Cost basis", money.cents_to_decimal(totals["cost_cents"])])
+    writer.writerow(["Unrealised", money.cents_to_decimal(totals["gain_cents"])])
+    return StreamingResponse(
+        iter([buf.getvalue()]), media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="banana-stand-holdings.csv"'},
+    )
+
+
+@app.get("/portfolio")
+def portfolio_alias(request: Request):
+    """`/portfolio` is an alias: every bookmark and POST redirect keeps landing here."""
+    query = str(request.url.query or "")
+    return redirect("/investments" + (f"?{query}" if query else ""), status=301)
+
+
+@app.get("/performance")
+def performance_alias(request: Request):
+    """Performance is a tab of Investments now; the old URL still opens it."""
+    parts = {"tab": "performance"}
+    if request.query_params.get("range"):
+        parts["range"] = request.query_params.get("range")
+    return redirect("/investments?" + urlencode(parts), status=301)
+
 
 
 @app.post("/portfolio/holdings")
@@ -5179,11 +5571,6 @@ def legacy_dashboard():
 @app.get("/recurring")
 def legacy_recurring():
     return redirect("/bills", status=302)
-
-
-@app.get("/investments")
-def legacy_investments():
-    return redirect("/portfolio", status=302)
 
 
 @app.get("/forecasting")

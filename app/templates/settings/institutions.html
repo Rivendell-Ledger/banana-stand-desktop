@@ -68,52 +68,75 @@
   {% if items %}
   <p class="field-hint">A connection keeps the history Plaid pulled when it was created — new ones
   ask for two years. An older connection only reaches further back if you remove it and add it again.</p>
-  <ul class="conn-list">
+    <div class="inst-cards">
     {% for i in items %}
-    <li class="conn-row">
-      <div class="conn-main">
-        <p class="conn-name">{{ i.institution_name or 'Institution' }}</p>
-        <p class="conn-meta">
-          {% if i.status == 'good' %}<span class="chip">connected</span>
-          {% elif i.status == 'login_required' %}<span class="chip chip-pending">reconnect needed</span>
-          {% else %}<span class="chip chip-pending">error</span>{% endif %}
-          {{ i.account_count }} account{{ '' if i.account_count == 1 else 's' }}
-          {% if i.holdings_count %} · {{ i.holdings_count }} holding{{ '' if i.holdings_count == 1 else 's' }}{% endif %}
-          {% if i.last_sync_at %} · synced {{ i.last_sync_at[:16].replace('T', ' ') }}{% else %} · never synced{% endif %}
-          {% if i.last_sync_summary %} · {{ i.last_sync_summary }}{% endif %}
-          {% if i.error_code %} · <code>{{ i.error_code }}</code>{% endif %}
-        </p>
-      </div>
-      <div class="conn-actions">
-        <form method="post" action="/plaid/sync/{{ i.id }}">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <button class="btn btn-ghost btn-sm" type="submit">Sync now</button>
-        </form>
-        <button class="btn btn-ghost btn-sm" type="button" data-plaid-link data-plaid-mode="update"
-                data-plaid-item="{{ i.id }}">Reconnect</button>
-        {% if i.investment_count %}
-          {% if i.holdings_synced_at %}
-          <form method="post" action="/plaid/sync-holdings/{{ i.id }}">
+    <article class="inst-card{% if i.needs_attention %} needs-attention{% endif %}" data-inst-card="{{ i.id }}">
+      <header class="inst-card-head">
+        <div>
+          <h3 class="inst-name">{{ i.institution_name or 'Institution' }}</h3>
+          <p class="inst-meta">
+            {% if i.status == 'good' %}<span class="chip">connected</span>
+            {% elif i.status == 'login_required' %}<span class="chip chip-pending">needs a sign-in</span>
+            {% else %}<span class="chip chip-pending">error</span>{% endif %}
+            {% if i.last_sync_at %}last sync {{ i.last_sync_at[:16].replace('T', ' ') }}{% else %}never synced{% endif %}
+            {% if i.error_code %} · <code>{{ i.error_code }}</code>{% endif %}
+          </p>
+        </div>
+        <div class="inst-actions">
+          <form method="post" action="/plaid/sync/{{ i.id }}">
             <input type="hidden" name="csrf" value="{{ csrf }}">
-            <button class="btn btn-ghost btn-sm" type="submit">Sync holdings</button>
+            <button class="btn btn-ghost btn-sm" type="submit">Refresh</button>
           </form>
-          {% else %}
-          <button class="btn btn-ghost btn-sm" type="button" data-plaid-link data-plaid-mode="consent"
-                  data-plaid-item="{{ i.id }}">Enable holdings</button>
+          <button class="btn btn-ghost btn-sm" type="button" data-plaid-link data-plaid-mode="update"
+                  data-plaid-item="{{ i.id }}">{{ 'Update sign-in' if i.needs_attention else 'Update' }}</button>
+          {% if i.investment_count %}
+            {% if i.holdings_synced_at %}
+            <form method="post" action="/plaid/sync-holdings/{{ i.id }}">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <button class="btn btn-ghost btn-sm" type="submit">Sync holdings</button>
+            </form>
+            {% else %}
+            <button class="btn btn-ghost btn-sm" type="button" data-plaid-link data-plaid-mode="consent"
+                    data-plaid-item="{{ i.id }}">Enable holdings</button>
+            {% endif %}
           {% endif %}
-        {% endif %}
+        </div>
+      </header>
+
+      <p class="inst-feeds-label">{{ i.account_names|length }} account{{ '' if i.account_names|length == 1 else 's' }} fed by this connection{% if i.accounts_archived %} · plus {{ i.accounts_archived }} archived{% endif %}</p>
+      <ul class="inst-feeds">
+        {% for name in i.account_names %}
+        <li>{{ name }}</li>
+        {% else %}
+        <li class="muted">No account rows point at this connection — reconnect to re-link them.</li>
+        {% endfor %}
+      </ul>
+
+      {% if i.needs_attention %}
+      <p class="inst-fix">
+        {% if i.status == 'login_required' %}The bank wants you to sign in again. <strong>Update sign-in</strong> opens
+        Plaid in update mode on this same connection — it never creates a new Item or spends a slot.
+        {% else %}This connection reported <code>{{ i.error_code or i.status }}</code>. Update the sign-in first; if the
+        institution has retired the login, the connection has to be removed and re-added, which does spend a slot.{% endif %}
+        {% if i.last_sync_summary %}<span class="muted">{{ i.last_sync_summary }}</span>{% endif %}
+      </p>
+      {% endif %}
+
+      <footer class="inst-foot">
+        <span class="muted">{% if i.holdings_count %}{{ i.holdings_count }} holding{{ '' if i.holdings_count == 1 else 's' }} synced · {% endif %}Item created {{ i.created_at[:10] }}</span>
         <details class="inline-danger">
-          <summary class="btn btn-ghost btn-sm danger">Remove</summary>
+          <summary class="link-btn danger">Remove this connection</summary>
           <form method="post" action="/plaid/remove/{{ i.id }}" class="confirm-box">
             <input type="hidden" name="csrf" value="{{ csrf }}">
-            <p class="field-hint">Unlinks the Item and stops syncs. Transactions already imported stay in the ledger.</p>
+            <p class="field-hint">Unlinks the Item and stops syncs. Transactions already imported stay in the ledger.
+              Plaid&rsquo;s Trial cap counts Items ever created, so removing one does not free a slot.</p>
             <button class="btn btn-ghost btn-sm danger" type="submit">Yes, remove</button>
           </form>
         </details>
-      </div>
-    </li>
+      </footer>
+    </article>
     {% endfor %}
-  </ul>
+    </div>
   {% else %}
   <p class="sub">No banks connected yet. Connect one to start pulling transactions.</p>
   {% endif %}

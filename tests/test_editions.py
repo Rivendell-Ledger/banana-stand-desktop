@@ -194,7 +194,7 @@ def test_legacy_migration_names_are_recognised_not_rerun():
                 "015_budget_hidden", "016_market_bars", "017_account_tax_treatment",
                 "018_password_hint", "019_ledger_integrity", "020_account_owner",
                 "021_data_truth", "022_user_prefs", "023_transactions_p2",
-                "024_p3_budget_reports")])
+                "024_p3_budget_reports", "025_accounts_investments")])
     applied = db.migrate()
     assert applied == [], "every legacy name maps to a file already in the schema"
     and_again = db.migrate()

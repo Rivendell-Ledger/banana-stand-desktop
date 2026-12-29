@@ -246,6 +246,7 @@
           <div class="bud-cat">
             <span class="bud-emoji" aria-hidden="true">{{ line.emoji }}</span>
             <a class="bud-name" href="{{ line.href }}">{{ line.name }}</a>
+            {% if line.unsorted %}<a class="bud-unsorted" href="{{ line.href }}">categorize →</a>{% endif %}
           </div>
           <div class="bud-progress"><span class="prog"><span class="prog-fill income" data-pct="{{ line.pct }}"></span></span></div>
           <div class="bud-planned"><span class="muted bud-num">—</span></div>

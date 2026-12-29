@@ -2,19 +2,25 @@
 {% block title %}Home · {{ app_name }}{% endblock %}
 
 {% block content %}
-{% if setup_pending %}
-<a class="alert-strip" href="/setup/connect">
-  <span class="alert-strip-dot"></span>
-  <span>Finish setting up: connect a bank and make a recovery kit</span>
-  <span class="alert-strip-go">→</span>
-</a>
-{% endif %}
-{% if alert_counts.total %}
-<a class="alert-strip" href="/alerts">
-  <span class="alert-strip-dot"></span>
-  <span>{{ alert_counts.total }} thing{{ '' if alert_counts.total == 1 else 's' }} {{ 'needs' if alert_counts.total == 1 else 'need' }} a look</span>
-  <span class="alert-strip-go">→</span>
-</a>
+{# One banner stack, one gap. Both strips live in it so the page's sibling rhythm cannot
+   add its 16px on top of each strip's own margin (which read as a doubled gap). #}
+{% if setup_pending or alert_counts.total %}
+<div class="banner-stack">
+  {% if setup_pending %}
+  <a class="alert-strip" href="/setup/connect" data-banner="setup">
+    <span class="alert-strip-dot"></span>
+    <span>Finish setting up: connect a bank and make a recovery kit</span>
+    <span class="alert-strip-go">→</span>
+  </a>
+  {% endif %}
+  {% if alert_counts.total %}
+  <a class="alert-strip" href="/alerts" data-banner="alerts">
+    <span class="alert-strip-dot"></span>
+    <span>{{ alert_counts.total }} thing{{ '' if alert_counts.total == 1 else 's' }} {{ 'needs' if alert_counts.total == 1 else 'need' }} a look</span>
+    <span class="alert-strip-go">→</span>
+  </a>
+  {% endif %}
+</div>
 {% endif %}
 <div class="page-head">
   <div>

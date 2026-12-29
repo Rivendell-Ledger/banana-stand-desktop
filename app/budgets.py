@@ -337,19 +337,27 @@ def income_section(household_id: int, month: str, grid_data: dict | None = None,
     for row in spend.between(household_id, start, end):
         if row["kind"] != "income":
             continue
-        cat = names.get(row["category_id"]) or {"name": "Uncategorized"}
+        cat = names.get(row["category_id"])
+        # An income row with no category is real money: keep it, but "Uncategorized" under
+        # Income reads like a filing mistake. It is money nobody has sorted yet.
+        unsorted = cat is None and row["category_id"] is None
+        cat = cat or {"name": "Unsorted income"}
         bucket = rows.setdefault(row["category_id"], {
             "id": row["category_id"], "name": cat["name"],
             "group": cat.get("group_name") or "Income",
-            "emoji": _emoji(cat["name"], "income"), "spent_cents": 0, "count": 0})
+            "emoji": "📥" if unsorted else _emoji(cat["name"], "income"),
+            "unsorted": unsorted,
+            "spent_cents": 0, "count": 0})
         bucket["spent_cents"] += int(row["amount_cents"])
         bucket["count"] += 1
     lines = sorted(rows.values(), key=lambda r: -r["spent_cents"])
     planned = int(grid_data["expected_income_cents"] or 0)
     actual = int(grid_data["actual_income_cents"] or 0)
     for line in lines:
-        line["href"] = "/transactions?" + urlencode({"category_id": line["id"], "from": start,
-                                                    "to": end, "kind": "income"})
+        # A null category is the ledger's `category_id=none` filter, not the string "None".
+        line["href"] = "/transactions?" + urlencode({
+            "category_id": line["id"] if line["id"] is not None else "none",
+            "from": start, "to": end, "kind": "income"})
         line["pct"] = round(line["spent_cents"] / actual * 100, 1) if actual else 0.0
     return {
         "planned_cents": planned,

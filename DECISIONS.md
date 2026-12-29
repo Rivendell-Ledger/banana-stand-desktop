@@ -4,6 +4,70 @@ One line per judgment call. The desktop tree gained this file at Stand 2.0.1 P0 
 server tree's log is the long one (`/root/banana-stand/DECISIONS.md`); everything that touches
 shared code is recorded in both.
 
+## Accounts and Investments (P4a, Stand 2.0.1) — 2026-12-29
+
+- **The Accounts sheet groups by account TYPE, not by bank.** Monarch's card is the type
+  (Cash, Credit cards, Loans & mortgage, Investments, Retirement, Crypto, Real estate,
+  Other), and the summary panel and the hero are built from those same buckets. The
+  institution did not disappear — it is the row's subtitle and the letter badge — but a
+  balance sheet that lumped a checking account and a mortgage under one bank could not
+  answer "how much cash do we have". `acctviews.group_for` is the one mapping, so a type
+  can never sit in two cards or silently vanish; a type nobody mapped lands in "Other".
+- **The cards partition the hero.** `total_cents` counts only the accounts in net worth, so
+  the asset cards add up to the hero's assets and the liability cards to its liabilities.
+  An excluded account still appears in its card (that is where you go to put it back) and
+  its money is reported separately as `excluded_cents`, never folded into the total.
+- **Hiding is not archiving.** `accounts.hidden` (migration 025) takes an account out of
+  the list; `archived_at` takes it out of net worth. Conflating them would mean a hidden
+  credit card silently stopped counting — the two words promise different things.
+- **The net-worth attribution is anchored on the snapshot and states its residual.**
+  Market moves (balance change on investment/retirement/crypto accounts), contributions &
+  paydown (the period's transactions on cash/card/loan accounts), new accounts, removed
+  accounts, then **adjustments = the snapshot delta minus everything above**. The last row
+  is the point: a manual revaluation, an archived account or a feed that missed rows has to
+  land somewhere, and the card says so instead of scaling the other lines to fit. Market
+  and cash-flow rows carry an `estimated` chip because a contribution made inside a
+  brokerage is not separable from price.
+- **A baseline needs a balance recorded near it.** `acctviews.base_balances` ignores rows
+  older than three days. The nightly job writes one row per account per day, so a stale row
+  means the account had already left the sheet; without the window an archived duplicate
+  came back as "closed account −$238k" *and* "adjustments +$235k" — two big bars that
+  cancelled out and explained nothing. New accounts are decided the same way: the books had
+  never seen a balance before the window (`MIN(as_of_date)`), not by `created_at`.
+- **The hero's "Performance" line is the portfolio's own backtest, and it is optional.**
+  Net worth / Assets / Liabilities come from the snapshot series; Performance is
+  `performance.curve` — the same line the Performance tab draws — and with no cached closes
+  the card says so instead of drawing a flat line. That fetch happens only on an explicit
+  request (the Performance tab); every other load reads the cache and warms it in a
+  background thread (`investing.warm`). A page that is opened all day must not block on a
+  quote request per symbol.
+- **The comparison chips never invent a benchmark.** SPY (S&P 500), the Nasdaq Composite
+  (US stocks) and BND (US bonds) are read from `market_bars`; a symbol with no cached
+  closes renders "no data", and a series older than a week says which date it closes to.
+  The card is labelled "backtested with today's holdings, priced backwards" in the same
+  words the Performance tab uses.
+- **The allocation ring shows long value only.** A short position is a negative slice, and
+  a negative `stroke-dasharray` is invalid CSS — Chrome painted a full ring in the last
+  segment's colour. The ring is long positions, the short total is a labelled line under
+  it, and the page's total above still includes it. A bucket with no sector data is
+  "Unclassified", stated with the count, rather than a guessed sector from a ticker.
+- **`/investments` is the page; `/portfolio` and `/performance` are aliases.** Both redirect
+  (301) and keep their query string, so bookmarks, Plaid's post-link redirects and every
+  POST endpoint under `/portfolio/*` still work. Performance, the Options desk and Bitcoin
+  are in-page tabs; every panel is server-rendered in the document (the retirement page's
+  pattern) so a tab link works with no JavaScript and a test can assert any panel.
+- **Institutions is one card per connection.** Status, last sync, the accounts it feeds by
+  name, Refresh (the existing per-Item sync) and Update (Plaid update mode, which never
+  spends an Item slot). Nothing on the page re-links automatically; the fix path is a
+  button, not a background job.
+- **"Unsorted income" is money, not an error.** An income row with no category used to
+  print "Uncategorized" with a question-mark emoji under the Income section, which read as
+  a filing mistake. It keeps its rows and its total and gains a name that says what it is,
+  plus a link into the ledger filtered to `category_id=none&kind=income`.
+- **The Dashboard's banners are one stack.** Each `.alert-strip` carried its own bottom
+  margin *and* the page's sibling rhythm, so two strips sat 28px apart and read as a
+  doubled gap. They live in `.banner-stack` (one 8px gap) now.
+
 ## Budget, Cash Flow and Reports (P3, Stand 2.0.1) — 2026-12-29
 
 - **One definition of money, three new screens.** Cash Flow and Reports read

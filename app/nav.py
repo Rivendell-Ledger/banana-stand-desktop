@@ -69,10 +69,13 @@ SETTINGS_ALIASES = {
 }
 
 # Old top-level URLs → their new home. P1 renames screens; it never removes a URL.
+# P4a made Investments the real page at `/investments`, so the alias flipped: `/portfolio`
+# and `/performance` now point *at* it.
 PAGE_REDIRECTS = {
     "/dashboard": "/",
     "/recurring": "/bills",
-    "/investments": "/portfolio",
+    "/portfolio": "/investments",
+    "/performance": "/investments?tab=performance",
     "/forecasting": "/retirement",
     "/budget/plan": "/budget",
 }

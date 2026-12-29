@@ -221,6 +221,9 @@ RANGES: list[tuple[str, str]] = [("30d", "30D"), ("ytd", "YTD"), ("1y", "1Y"), (
 CHART_POINTS = 720
 RANGE_LABELS = {
     "30d": "over the last 30 days",
+    "1m": "over the last month",
+    "3m": "over the last 3 months",
+    "6m": "over the last 6 months",
     "ytd": "year to date",
     "1y": "over the last year",
     "3y": "over the last 3 years",
@@ -235,8 +238,12 @@ def _range_start(key: str, latest: date) -> date | None:
         return latest - timedelta(days=365)
     if key == "3y":
         return latest - timedelta(days=1095)
-    if key == "30d":
+    if key == "30d" or key == "1m":
         return latest - timedelta(days=30)
+    if key == "3m":
+        return latest - timedelta(days=91)
+    if key == "6m":
+        return latest - timedelta(days=182)
     return None
 
 

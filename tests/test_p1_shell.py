@@ -105,16 +105,19 @@ def test_old_urls_redirect_to_their_new_home(client):
     cases = {
         "/dashboard": "/",
         "/recurring": "/bills",
-        "/investments": "/portfolio",
+        "/portfolio": "/investments",
+        "/performance": "/investments?tab=performance",
         "/forecasting": "/retirement",
         "/budget/plan": "/budget",
     }
     for old, new in cases.items():
         response = client.get(old, follow_redirects=False)
-        assert response.status_code == 302, old
+        assert response.status_code in (301, 302), old
         assert response.headers["location"] == new, old
-    # P3 built the screen, so /cash-flow is no longer a redirect: it renders its own page.
-    # The old placeholder URL still resolves — to the real page, not to a copy of Reports.
+    # P4a built Investments, so /investments is no longer a redirect: it renders its page.
+    response = client.get("/investments", follow_redirects=False)
+    assert response.status_code == 200
+    assert "Holdings" in response.text
     response = client.get("/cash-flow", follow_redirects=False)
     assert response.status_code == 200
     page = client.get("/reports?from=cash-flow", follow_redirects=False)

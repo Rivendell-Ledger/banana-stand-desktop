@@ -183,12 +183,26 @@ class Page:
             pass
 
     def eval(self, expression: str, await_promise: bool = True):
-        result = self.call(
-            "Runtime.evaluate",
-            expression=expression,
-            returnByValue=True,
-            awaitPromise=await_promise,
-        )
+        try:
+            result = self.call(
+                "Runtime.evaluate",
+                expression=expression,
+                returnByValue=True,
+                awaitPromise=await_promise,
+            )
+        except CDPError as exc:
+            # A form submit that redirects while an expression is in flight is a race, not
+            # a UI bug: the target is replaced mid-call. Re-asking the new document is what
+            # a person would do; one retry keeps the suite from failing on the timing.
+            if "navigated or closed" not in str(exc):
+                raise
+            time.sleep(0.15)
+            result = self.call(
+                "Runtime.evaluate",
+                expression=expression,
+                returnByValue=True,
+                awaitPromise=await_promise,
+            )
         if "exceptionDetails" in result:
             detail = result["exceptionDetails"]
             raise CDPError(f"JS error: {detail.get('text')} "

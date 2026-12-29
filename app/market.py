@@ -36,6 +36,11 @@ TIMEOUT = 25.0
 SENTINEL = "1900-01-01"   # "we tried" marker, never a market day
 
 BENCHMARKS = (("^GSPC", "S&P 500"), ("^IXIC", "Nasdaq"))
+# The Investments page's comparison chips. SPY is the tradable S&P 500 the household can
+# actually own; the Nasdaq Composite stands in for "US stocks" because it is the same
+# source the Performance tab already trusts; BND is the US bond market. A symbol with no
+# cached bars prints "no data" — the page never invents a series to fill the gap.
+P4_BENCHMARKS = (("SPY", "S&P 500 (SPY)"), ("^IXIC", "US stocks (Nasdaq)"), ("BND", "US bonds (BND)"))
 FRED_SERIES = {"^GSPC": "SP500", "^IXIC": "NASDAQCOM"}
 
 FRED = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}"
@@ -199,3 +204,26 @@ def bars(symbol: str) -> dict[str, int]:
         (symbol,),
     )
     return {r["as_of_date"]: int(r["close_cents"]) for r in rows}
+
+
+def cached_bars(symbols: str | list[str]) -> dict[str, dict[str, int]]:
+    """Read closes without ever touching the network.
+
+    A page that renders twenty holdings must not wait on twenty quote fetches; the
+    hourly job and the Performance tab already fill `market_bars`. A symbol with no
+    cached history comes back missing, and the caller says so instead of guessing.
+    """
+    names = [symbols] if isinstance(symbols, str) else list(symbols)
+    names = [s for s in dict.fromkeys(names) if s]
+    out: dict[str, dict[str, int]] = {name: {} for name in names}
+    if not names:
+        return out
+    marks = ",".join("?" for _ in names)
+    rows = db.query_all(
+        f"SELECT symbol, as_of_date, close_cents FROM market_bars"
+        f" WHERE symbol IN ({marks}) AND as_of_date > '1990-01-01' ORDER BY as_of_date",
+        tuple(names),
+    )
+    for row in rows:
+        out.setdefault(row["symbol"], {})[row["as_of_date"]] = int(row["close_cents"])
+    return out

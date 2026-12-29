@@ -1,132 +1,543 @@
 {% extends "base.html" %}
+{% from "_charts.html" import sparkline %}
 {% block title %}Accounts · {{ app_name }}{% endblock %}
 
 {% block content %}
-{% include "_acct_nav.html" %}
-
-<div class="page-head">
+<div class="page-head" data-head="accounts">
+  <input type="hidden" id="acct-csrf" value="{{ csrf }}">
   <div>
     <p class="eyebrow">Balance sheet</p>
     <h1>Accounts</h1>
+    <p class="sub">
+      {{ summary.count }} account{{ '' if summary.count == 1 else 's' }} counted
+      {%- if summary.excluded_count %} · {{ summary.excluded_count }} not in net worth{% endif %}
+      {%- if health.needs_attention %} · {{ health.needs_attention }} connection{{ '' if health.needs_attention == 1 else 's' }} need{{ 's' if health.needs_attention == 1 else '' }} attention{% endif %}
+    </p>
   </div>
-  <a class="btn btn-primary" href="/accounts/new">Add account</a>
+  <div class="head-actions">
+    <details class="acct-filter" data-acct-filter>
+      <summary class="btn btn-ghost">
+        Filters{% if filters_active %} <span class="count">{{ (1 if filters.type else 0) + (1 if filters.owner else 0) + (1 if filters.status else 0) }}</span>{% endif %}
+      </summary>
+      <form class="acct-filter-panel" method="get" action="/accounts" data-no-swipe>
+        <input type="hidden" name="sort" value="{{ sort }}">
+        <input type="hidden" name="direction" value="{{ direction }}">
+        <input type="hidden" name="period" value="{{ period }}">
+        <input type="hidden" name="chart" value="{{ chart_key }}">
+        {% if archived_view %}<input type="hidden" name="archived" value="1">{% endif %}
+        <div class="field">
+          <label for="f-type">Type</label>
+          <span class="select-wrap">
+            <select class="input" id="f-type" name="type">
+              <option value="">All types</option>
+              {% for key, label, kind in type_groups %}
+              <option value="{{ key }}" {% if filters.type == key %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </span>
+        </div>
+        <div class="field">
+          <label for="f-owner">Owner</label>
+          <span class="select-wrap">
+            <select class="input" id="f-owner" name="owner">
+              <option value="">Anyone</option>
+              {% for o in owners %}
+              <option value="{{ o.id }}" {% if filters.owner == o.id|string %}selected{% endif %}>{{ o.label }}</option>
+              {% endfor %}
+            </select>
+          </span>
+        </div>
+        <div class="field">
+          <label for="f-status">Status</label>
+          <span class="select-wrap">
+            <select class="input" id="f-status" name="status">
+              <option value="">Everything visible</option>
+              <option value="attention" {% if filters.status == 'attention' %}selected{% endif %}>Needs attention</option>
+              <option value="manual" {% if filters.status == 'manual' %}selected{% endif %}>Manual only</option>
+              <option value="hidden" {% if filters.status == 'hidden' %}selected{% endif %}>Hidden only</option>
+              <option value="excluded" {% if filters.status == 'excluded' %}selected{% endif %}>Not in net worth</option>
+            </select>
+          </span>
+        </div>
+        <div class="acct-filter-foot">
+          <a class="link-btn" href="/accounts">Clear all</a>
+          <button class="btn btn-primary btn-sm" type="submit">Apply</button>
+        </div>
+      </form>
+    </details>
+
+    <form method="post" action="/accounts/sync-all" data-sync-all data-no-swipe>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn btn-ghost" type="submit" data-busy="Syncing…">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>
+        </svg>
+        Refresh
+      </button>
+    </form>
+
+    <a class="btn btn-primary" href="/accounts/new">Add account</a>
+  </div>
 </div>
 
-<section class="totals">
-  <div class="total">
-    <p class="label">Assets</p>
-    <p class="total-figure">{{ totals.assets|money }}</p>
-  </div>
-  <div class="total">
-    <p class="label">Liabilities</p>
-    <p class="total-figure">{{ totals.liabilities|money }}</p>
-  </div>
-  <div class="total total-net">
-    <p class="label">Net worth</p>
-    <p class="total-figure">{{ totals.net|money }}</p>
-  </div>
-</section>
-
-{% if excluded.count %}
-<p class="sub acct-excluded-note">
-  Not counted in the totals above: <strong>{{ excluded.count }}</strong>
-  account{{ '' if excluded.count == 1 else 's' }} worth
-  <strong>{{ (excluded.assets - excluded.liabilities)|money }}</strong>.
-  They are listed below with a “Not in net worth” chip — tick <em>Include in net worth</em> on an
-  account to count it.
-</p>
+{% if synced is not none %}
+<div class="alert {{ 'alert-error' if failed and failed != '0' else 'alert-ok' }}" role="status">
+  {% if sync_message %}{{ sync_message }}{% else %}Synced {{ synced }} connection{{ '' if synced == '1' else 's' }}.{% endif %}
+  {% if failed and failed != '0' %} Fix them in <a href="/settings/institutions">Settings → Institutions</a>.{% endif %}
+</div>
 {% endif %}
+{% if error == 'csrf' %}<div class="alert alert-error" role="alert">Session expired. Try again.</div>{% endif %}
 
-{% if not accounts %}
-<section class="card empty-card">
-  <h2>No accounts yet</h2>
-  <p class="sub">Add a checking account, a card, a mortgage, or a manual brokerage balance. Everything else builds on this.</p>
-  <p class="hero-actions"><a class="btn btn-primary" href="/accounts/new">Add the first account</a></p>
-</section>
-{% else %}
-
-<section class="acct-section">
-  <h2 class="section-title">Assets <span class="count">{{ assets|length }}</span></h2>
-  {% if assets %}
-  <div class="acct-list">
-    {% for group in asset_groups %}
-    <details class="acct-group" open>
-    <summary class="group-head">{{ group.name }}</summary>
-    {% for a in group.accounts %}
-    <a class="acct-row" href="/accounts/{{ a.id }}">
-      <span class="acct-main">
-        <span class="acct-name">{{ a.label }}</span>
-        <span class="acct-meta">{{ 'Manual' if not a.institution }}{% if a.mask %} · ••{{ a.mask }}{% endif %} · {{ a.owner_label }}{% if a.renamed %} · {{ a.name }}{% endif %}{% if a.units_sats is not none %} · {{ a.units_sats|btc }} BTC{% endif %}</span>
-      </span>
-      <span class="chip">{{ a.type_label }}</span>
-      {% if not a.include_in_net_worth %}<span class="chip chip-muted" title="This balance is not part of assets, liabilities or net worth">Not in net worth</span>{% endif %}
-      <span class="acct-balance">{{ a.current_balance_cents|money }}</span>
-    </a>
-    {% endfor %}
-    </details>
-    {% endfor %}
-  </div>
-  {% else %}
-  <p class="sub">No asset accounts yet.</p>
-  {% endif %}
-</section>
-
-<section class="acct-section">
-  <h2 class="section-title">Liabilities <span class="count">{{ liabilities|length }}</span></h2>
-  {% if liabilities %}
-  <div class="acct-list">
-    {% for group in liability_groups %}
-    <details class="acct-group" open>
-    <summary class="group-head">{{ group.name }}</summary>
-    {% for a in group.accounts %}
-    <a class="acct-row" href="/accounts/{{ a.id }}">
-      <span class="acct-main">
-        <span class="acct-name">{{ a.label }}</span>
-        <span class="acct-meta">{{ 'Manual' if not a.institution }}{% if a.mask %} · ••{{ a.mask }}{% endif %} · {{ a.owner_label }}{% if a.renamed %} · {{ a.name }}{% endif %}{% if a.units_sats is not none %} · {{ a.units_sats|btc }} BTC{% endif %}</span>
-      </span>
-      <span class="chip">{{ a.type_label }}</span>
-      {% if not a.include_in_net_worth %}<span class="chip chip-muted" title="This balance is not part of assets, liabilities or net worth">Not in net worth</span>{% endif %}
-      <span class="acct-balance">{{ a.current_balance_cents|money }}</span>
-    </a>
-    {% endfor %}
-    </details>
-    {% endfor %}
-  </div>
-  {% else %}
-  <p class="sub">No liabilities yet.</p>
-  {% endif %}
-</section>
-
-{% if archived_accounts %}
-<section class="acct-section">
-  <h2 class="section-title">Archived <span class="count">{{ archived_accounts|length }}</span></h2>
-  <div class="acct-list">
-    {% for a in archived_accounts %}
-    <div class="acct-row is-archived">
-      <span class="acct-main">
-        <span class="acct-name">{{ a.label }} <span class="chip chip-muted">archived</span></span>
-        <span class="acct-meta">{{ a.institution or 'Manual' }}{% if a.mask %} · ••{{ a.mask }}{% endif %} · excluded from totals</span>
-      </span>
-      <span class="acct-balance">{{ a.current_balance_cents|money }}</span>
-      <form method="post" action="/accounts/{{ a.id }}/restore">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="btn btn-ghost btn-sm" type="submit">Restore</button>
-      </form>
+{# ---------------------------------------------------------------- net-worth hero #}
+<section class="card nw-hero" data-chart data-keys="{{ chart.key }}"
+         data-series='{{ {"labels": chart.labels, "series": chart.series}|tojson }}'
+         data-unit="{{ chart.unit }}">
+  <div class="nw-hero-head">
+    <div class="nw-hero-figure">
+      <p class="tile-label">Net worth</p>
+      <p class="nw-figure">{{ totals.net|money }}</p>
+      <p class="nw-delta">
+        {% if win %}
+          <span class="delta {{ 'pos' if win.delta >= 0 else 'neg' }}">{{ win.delta|money(signed=True) }}</span>
+          {% if win.pct is not none %}<span class="delta {{ 'pos' if win.delta >= 0 else 'neg' }}">{{ win.pct|pct }}</span>{% endif %}
+          {% if win.partial %}
+          <span class="muted">since {{ win.from.as_of_date|datefmt }} · {{ win.days }} day{{ '' if win.days == 1 else 's' }} of history, not the whole {{ period|upper }} frame</span>
+          {% else %}
+          <span class="muted">{{ win.label }}</span>
+          {% endif %}
+        {% elif live %}
+          <span class="muted">First snapshot today — the trend appears with the next one.</span>
+        {% else %}
+          <span class="muted">Add an account to start the trend.</span>
+        {% endif %}
+      </p>
     </div>
-    {% endfor %}
+    <div class="nw-hero-controls">
+      <div class="seg seg-chart" role="tablist" aria-label="Chart series">
+        {% for link in chart_links %}
+        <a class="seg-item{% if link.active %} is-active{% endif %}" role="tab"
+           aria-selected="{{ 'true' if link.active else 'false' }}"
+           href="{{ link.href }}">{{ link.label }}</a>
+        {% endfor %}
+      </div>
+      <div class="seg seg-period" role="tablist" aria-label="Period">
+        {% for link in period_links %}
+        <a class="seg-item{% if link.active %} is-active{% endif %}" role="tab"
+           aria-selected="{{ 'true' if link.active else 'false' }}"
+           href="{{ link.href }}">{{ link.label }}</a>
+        {% endfor %}
+      </div>
+    </div>
   </div>
-</section>
-{% endif %}
 
-{% endif %}
-
-{% if accounts or archived_total %}
-<p class="foot-link">
-  {% if archived_view %}
-  <a href="/accounts">Hide archived</a>
+  {% if chart.has_data %}
+  <div class="chart-plot nw-plot">
+    <svg class="chart nw-chart" viewBox="0 0 1100 260" preserveAspectRatio="none" role="img"
+         aria-label="{{ chart_key|capitalize }} over {{ period|upper }}">
+      <polygon points="{{ chart.area }}" class="chart-area"/>
+      <polyline points="{{ chart.points }}" class="chart-line" vector-effect="non-scaling-stroke"/>
+    </svg>
+    <div class="chart-cursor" data-cursor hidden></div>
+  </div>
+  <div class="nw-foot">
+    <p class="chart-readout" data-readout>Drag the line to read a day</p>
+    <div class="chart-axis">
+      <span>{{ chart.start|datefmt }}</span>
+      <span>{{ chart.end|datefmt }}</span>
+    </div>
+  </div>
+  {% elif chart_key == 'performance' %}
+  <div class="empty nw-empty">
+    <span class="empty-ico" aria-hidden="true">∑</span>
+    <p class="empty-title">No price history for a performance line</p>
+    <p class="empty-body">The performance line is the portfolio's own backtest. It needs cached closes for the holdings and at least two sessions in this period — open <a href="/investments?tab=performance">Investments → Performance</a> to see what is priced.</p>
+  </div>
   {% else %}
-  <a href="/accounts?archived=1">Show archived</a>
+  <div class="empty nw-empty">
+    <span class="empty-ico" aria-hidden="true">∿</span>
+    <p class="empty-title">Not enough history for a {{ period|upper }} line</p>
+    <p class="empty-body">
+      {% if win %}History starts {{ win.history_start|datefmt }} — one snapshot is written every night and whenever a balance changes.{% else %}Snapshots start the day the first account is added.{% endif %}
+      The totals above are today's; the line draws once a second snapshot lands.
+    </p>
+  </div>
   {% endif %}
-</p>
-{% endif %}
+</section>
+
+{# ---------------------------------------------------------------- attribution #}
+<section class="card attrib">
+  <div class="card-title-row">
+    <h2 class="card-title">What moved net worth</h2>
+    <span class="muted">
+      {% if attribution.available %}{{ attribution.from|datefmt }} → {{ attribution.to|datefmt }}{% endif %}
+    </span>
+  </div>
+  {% if attribution.available %}
+  <ul class="attrib-list">
+    {% for row in attribution.rows %}
+    <li class="attrib-row">
+      <span class="attrib-label">
+        {{ row.label }}
+        {% if row.estimated %}<span class="chip chip-muted" title="{{ row.hint }}">estimated</span>{% endif %}
+      </span>
+      <span class="attrib-bar" aria-hidden="true"><span class="attrib-fill {{ 'pos' if row.cents >= 0 else 'neg' }}" data-pct="{{ row.pct }}"></span></span>
+      <span class="attrib-amt {{ 'pos' if row.cents >= 0 else 'neg' }}">{{ row.cents|money(signed=True) }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="attrib-foot {{ '' if attribution.balanced else 'is-broken' }}">
+    {% if attribution.balanced %}These five lines add up to the {{ attribution.delta|money(signed=True) }} change.{% else %}These lines do not add up to the {{ attribution.delta|money(signed=True) }} change — the snapshot pair is inconsistent; nothing was hidden to make it fit.{% endif %}
+    Estimated lines come from recorded balances and transactions; adjustments is what the books cannot attribute.
+  </p>
+  {% else %}
+  <p class="sub">{{ attribution.reason }}</p>
+  {% endif %}
+</section>
+
+{# ---------------------------------------------------------------- sheet + panel #}
+<div class="acct-layout">
+  <div class="acct-main">
+    <div class="acct-bar">
+      <p class="acct-bar-title">
+        {{ cards|sum(attribute='count') }} account{{ '' if cards|sum(attribute='count') == 1 else 's' }}
+        {% if filters_active %}<span class="chip chip-muted">{{ cards|sum(attribute='count') }} of {{ summary.count }} shown</span>{% endif %}
+      </p>
+      <div class="acct-bar-tools">
+        <details class="acct-menu-wrap">
+          <summary class="btn btn-ghost btn-sm">Sort <span class="dd-caret" aria-hidden="true">▾</span></summary>
+          <div class="acct-menu-panel">
+            {% for link in sort_links %}
+            <a class="acct-menu-item {% if link.active %}is-on{% endif %}" href="{{ link.href }}">
+              {{ link.label }}
+              <span class="muted">{{ '↓' if link.active and direction == 'desc' else ('↑' if link.active else '') }}</span>
+            </a>
+            {% endfor %}
+          </div>
+        </details>
+        <a class="btn btn-ghost btn-sm{% if edit %} is-active{% endif %}"
+           href="{{ edit_href }}">{{ 'Done editing' if edit else 'Edit' }}</a>
+      </div>
+    </div>
+
+    {% if not cards and not live %}
+    <section class="card empty-card">
+      <h2>No accounts yet</h2>
+      <p class="sub">Add a checking account, a card, a mortgage, or a manual brokerage balance. Everything else builds on this.</p>
+      <p class="hero-actions"><a class="btn btn-primary" href="/accounts/new">Add the first account</a></p>
+    </section>
+    {% elif not cards %}
+    <section class="card empty-card">
+      <h2>Nothing matches these filters</h2>
+      <p class="sub">Clear the filters to see every account again.</p>
+      <p class="hero-actions"><a class="btn btn-ghost" href="/accounts">Clear filters</a></p>
+    </section>
+    {% endif %}
+
+    {% for card in cards %}
+    <details class="acct-card" data-acct-card="{{ card.key }}" {% if not card.collapsed %}open{% endif %}>
+      <summary class="acct-card-head">
+        <span class="acct-card-name">
+          {{ card.label }}
+          <span class="acct-card-n">{{ card.count }}</span>
+          {% if card.has_attention %}<span class="dot-attention" title="An account in this group needs attention" aria-label="needs attention"></span>{% endif %}
+        </span>
+        <span class="acct-card-change">
+          {% if card.change_cents is not none %}
+          <span class="delta {{ 'pos' if card.change_cents >= 0 else 'neg' }}" title="{{ 'Partial: some accounts have no balance this far back' if card.partial_change else 'Recorded balances at both ends of the period' }}">
+            {{ card.change_cents|money(signed=True) }}{% if card.change_pct is not none %} · {{ card.change_pct|pct }}{% endif %}
+          </span>
+          {% else %}
+          <span class="muted">no history in this period</span>
+          {% endif %}
+        </span>
+        <span class="acct-card-total">{{ card.total_cents|money }}</span>
+      </summary>
+
+      <div class="acct-rows" data-acct-rows="{{ card.key }}">
+        {% for a in card.accounts %}
+        <div class="acct-row2{% if a.hidden %} is-hidden{% endif %}{% if not a.include_in_net_worth %} is-excluded{% endif %}"
+             data-account="{{ a.id }}" {% if edit %}draggable="true"{% endif %}>
+          {% if edit %}
+          <span class="acct-drag" data-drag-handle title="Drag to reorder" aria-hidden="true">
+            <svg width="12" height="16" viewBox="0 0 12 16" fill="currentColor"><circle cx="4" cy="3" r="1.4"/><circle cx="8" cy="3" r="1.4"/><circle cx="4" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="4" cy="13" r="1.4"/><circle cx="8" cy="13" r="1.4"/></svg>
+          </span>
+          {% endif %}
+          <span class="acct-badge" aria-hidden="true">{{ a.initial }}</span>
+          <span class="acct-id">
+            <span class="acct-name"><a href="/accounts/{{ a.id }}">{{ a.label }}</a></span>
+            <span class="acct-sub">
+              {{ a.institution or 'Manual' }}
+              {%- if a.renamed %} · {{ a.name }}{% endif %}
+              {%- if a.mask %} · ••{{ a.mask }}{% endif %}
+              {%- if a.units_sats is not none %} · {{ a.units_sats|btc }} BTC{% endif %}
+              <span class="acct-owner-inline"> · {{ a.owner_label }}</span>
+            </span>
+          </span>
+          <span class="acct-type">
+            <span class="chip">{{ a.type_label }}</span>
+            <span class="acct-owner">{{ a.owner_label }}</span>
+          </span>
+          <span class="acct-spark" aria-hidden="true">
+            {{ sparkline(a.spark|reject('none')|list) }}
+          </span>
+          <span class="acct-money">
+            <span class="acct-balance">{{ a.current_balance_cents|money }}</span>
+            {% if a.change_cents is not none and a.change_cents != 0 %}
+            <span class="acct-change {{ 'pos' if a.change_cents >= 0 else 'neg' }}">{{ a.change_cents|money(signed=True) }}</span>
+            {% endif %}
+            {% if a.utilization %}
+            <span class="acct-util {{ 'is-high' if a.utilization.over }}"
+                  title="{{ a.current_balance_cents|money_plain }} of {{ a.utilization.limit_cents|money_plain }} limit">{{ a.utilization.label }}</span>
+            {% endif %}
+          </span>
+          <span class="acct-sync">
+            <span class="acct-sync-text">{{ 'synced ' if a.plaid_item_id else 'updated ' }}{{ a.sync.text }}</span>
+            {% for chip in a.sync.chips %}
+            <span class="chip {{ chip.cls }}" title="{{ chip.title }}">{{ chip.label }}</span>
+            {% endfor %}
+          </span>
+          <span class="acct-tools">
+            {% if edit %}
+            <form method="post" action="/accounts/{{ a.id }}/move" data-no-swipe>
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="direction" value="up">
+              <input type="hidden" name="next" value="/accounts?edit=1">
+              <button class="icon-btn acct-move" type="submit" aria-label="Move {{ a.label }} up" title="Move up">↑</button>
+            </form>
+            <form method="post" action="/accounts/{{ a.id }}/move" data-no-swipe>
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="direction" value="down">
+              <input type="hidden" name="next" value="/accounts?edit=1">
+              <button class="icon-btn acct-move" type="submit" aria-label="Move {{ a.label }} down" title="Move down">↓</button>
+            </form>
+            {% endif %}
+            <details class="acct-menu" data-acct-menu>
+              <summary class="icon-btn acct-more" aria-label="Actions for {{ a.label }}" title="Actions">⋯</summary>
+              <div class="acct-menu-panel acct-menu-actions">
+                <form method="post" action="/accounts/{{ a.id }}/edit" data-no-swipe>
+                  <input type="hidden" name="csrf" value="{{ csrf }}">
+                  <input type="hidden" name="name" value="{{ a.name }}">
+                  <input type="hidden" name="institution" value="{{ a.institution or '' }}">
+                  <input type="hidden" name="mask" value="{{ a.mask or '' }}">
+                  <input type="hidden" name="type" value="{{ a.type }}">
+                  <input type="hidden" name="credit_limit" value="{{ a.credit_limit_cents|money_input if a.credit_limit_cents is not none else '' }}">
+                  <input type="hidden" name="tax_treatment" value="{{ a.tax_treatment or '' }}">
+                  <input type="hidden" name="display_name" value="{{ a.display_name or '' }}">
+                  <input type="hidden" name="owner_person" value="{{ a.owner_person or 0 }}">
+                  {% if a.include_in_budget %}<input type="hidden" name="include_budget" value="1">{% endif %}
+                  {% if a.include_in_portfolio %}<input type="hidden" name="include_portfolio" value="1">{% endif %}
+                  {% if not a.include_in_net_worth %}<input type="hidden" name="include_net" value="1">{% endif %}
+                  <button class="link-btn" type="submit">{{ 'Remove from net worth' if a.include_in_net_worth else 'Include in net worth' }}</button>
+                </form>
+                <form method="post" action="/accounts/{{ a.id }}/hidden" data-no-swipe>
+                  <input type="hidden" name="csrf" value="{{ csrf }}">
+                  <input type="hidden" name="hidden" value="{{ '0' if a.hidden else '1' }}">
+                  <input type="hidden" name="next" value="{{ '/accounts?status=hidden' if a.hidden else '/accounts' }}">
+                  <button class="link-btn" type="submit">{{ 'Unhide' if a.hidden else 'Hide from this list' }}</button>
+                </form>
+                <a class="link-btn" href="/accounts/{{ a.id }}">Open account</a>
+                <details class="acct-inline-edit">
+                  <summary class="link-btn">Rename &amp; owner</summary>
+                  <form method="post" action="/accounts/{{ a.id }}/edit" class="acct-edit-form" data-no-swipe>
+                    <input type="hidden" name="csrf" value="{{ csrf }}">
+                    <input type="hidden" name="next" value="/accounts">
+                    <input type="hidden" name="name" value="{{ a.name }}">
+                    <input type="hidden" name="institution" value="{{ a.institution or '' }}">
+                    <input type="hidden" name="mask" value="{{ a.mask or '' }}">
+                    <input type="hidden" name="credit_limit" value="{{ a.credit_limit_cents|money_input if a.credit_limit_cents is not none else '' }}">
+                    <input type="hidden" name="tax_treatment" value="{{ a.tax_treatment or '' }}">
+                    {% if a.include_in_net_worth %}<input type="hidden" name="include_net" value="1">{% endif %}
+                    {% if a.include_in_budget %}<input type="hidden" name="include_budget" value="1">{% endif %}
+                    {% if a.include_in_portfolio %}<input type="hidden" name="include_portfolio" value="1">{% endif %}
+                    <label class="acct-edit-label" for="dn-{{ a.id }}">Name</label>
+                    <input class="input" id="dn-{{ a.id }}" name="display_name" value="{{ a.display_name or '' }}"
+                           placeholder="{{ a.name }}" maxlength="60">
+                    <label class="acct-edit-label" for="ow-{{ a.id }}">Owner</label>
+                    <span class="select-wrap">
+                      <select class="input" id="ow-{{ a.id }}" name="owner_person">
+                        {% for o in owners %}
+                        <option value="{{ o.id }}" {% if (a.owner_person or 0) == o.id %}selected{% endif %}>{{ o.label }}</option>
+                        {% endfor %}
+                      </select>
+                    </span>
+                    <label class="acct-edit-label" for="ty-{{ a.id }}">Type</label>
+                    <span class="select-wrap">
+                      <select class="input" id="ty-{{ a.id }}" name="type">
+                        {% for value, label, group in types %}
+                        <option value="{{ value }}" {% if a.type == value %}selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                      </select>
+                    </span>
+                    <button class="btn btn-primary btn-sm" type="submit">Save</button>
+                  </form>
+                </details>
+              </div>
+            </details>
+          </span>
+        </div>
+        {% endfor %}
+      </div>
+
+      {% if card.hidden_count %}
+      <p class="acct-card-note">
+        {{ card.hidden_count }} hidden account{{ '' if card.hidden_count == 1 else 's' }} in this group
+        {%- if filters.status != 'hidden' %} · <a href="/accounts?status=hidden&amp;type={{ card.key }}">Show them</a>{% endif %}.
+        Hidden accounts still count in the totals above.
+      </p>
+      {% endif %}
+      {% if card.excluded_cents %}
+      <p class="acct-card-note">
+        {{ card.excluded_cents|money }} in this group is not counted in net worth — the “not in net worth” rows above.
+      </p>
+      {% endif %}
+    </details>
+    {% endfor %}
+
+    {% if excluded.count and not filters_active %}
+    <p class="sub acct-excluded-note">
+      Not counted in the totals above: <strong>{{ excluded.count }}</strong>
+      account{{ '' if excluded.count == 1 else 's' }} worth
+      <strong>{{ (excluded.assets - excluded.liabilities)|money }}</strong>.
+      They stay on the sheet with a “not in net worth” chip — use <em>Include in net worth</em> in a row’s ⋯ menu to count one.
+    </p>
+    {% endif %}
+
+    {% if archived_accounts %}
+    <details class="acct-card is-archived" {% if archived_view %}open{% endif %}>
+      <summary class="acct-card-head">
+        <span class="acct-card-name">Archived <span class="acct-card-n">{{ archived_accounts|length }}</span></span>
+        <span class="acct-card-change"><span class="muted">excluded from totals</span></span>
+        <span class="acct-card-total">{{ (archived_accounts|sum(attribute='current_balance_cents'))|money }}</span>
+      </summary>
+      <div class="acct-rows">
+        {% for a in archived_accounts %}
+        <div class="acct-row2 is-archived">
+          <span class="acct-badge" aria-hidden="true">{{ a.initial }}</span>
+          <span class="acct-id">
+            <span class="acct-name">{{ a.label }} <span class="chip chip-muted">archived</span></span>
+            <span class="acct-sub">{{ a.institution or 'Manual' }}{% if a.mask %} · ••{{ a.mask }}{% endif %}</span>
+          </span>
+          <span class="acct-type"><span class="chip">{{ a.type_label }}</span></span>
+          <span class="acct-money"><span class="acct-balance">{{ a.current_balance_cents|money }}</span></span>
+          <span class="acct-sync"></span>
+          <span class="acct-tools">
+            <form method="post" action="/accounts/{{ a.id }}/restore" data-no-swipe>
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <button class="btn btn-ghost btn-sm" type="submit">Restore</button>
+            </form>
+          </span>
+        </div>
+        {% endfor %}
+      </div>
+    </details>
+    {% endif %}
+
+    <p class="foot-link">
+      {% if archived_view %}
+      <a href="/accounts">Hide archived</a>
+      {% elif archived_total %}
+      <a href="/accounts?archived=1">Show archived ({{ archived_total }})</a>
+      {% endif %}
+    </p>
+  </div>
+
+  <aside class="acct-side">
+    <section class="card acct-summary">
+      <h2 class="card-title">Summary</h2>
+      <div class="acct-sum-block">
+        <p class="acct-sum-head"><span>Assets</span><span class="acct-sum-total">{{ summary.asset_total|money }}</span></p>
+        <div class="alloc-bar" role="img" aria-label="Assets split by type">
+          {% for c in summary.assets %}<span class="alloc-seg" data-pct="{{ c.share_pct }}" title="{{ c.label }} {{ c.share_pct }}%"></span>{% endfor %}
+        </div>
+        <ul class="alloc-legend">
+          {% for c in summary.assets %}
+          <li><span class="alloc-dot"></span>{{ c.label }}<span class="muted">{{ c.share_pct }}% · {{ c.total_cents|money }}</span></li>
+          {% endfor %}
+        </ul>
+      </div>
+      <div class="acct-sum-block">
+        <p class="acct-sum-head"><span>Liabilities</span><span class="acct-sum-total">{{ summary.liability_total|money }}</span></p>
+        {% if summary.liabilities %}
+        <div class="alloc-bar" role="img" aria-label="Liabilities split by type">
+          {% for c in summary.liabilities %}<span class="alloc-seg" data-pct="{{ c.share_pct }}" title="{{ c.label }} {{ c.share_pct }}%"></span>{% endfor %}
+        </div>
+        <ul class="alloc-legend">
+          {% for c in summary.liabilities %}
+          <li><span class="alloc-dot"></span>{{ c.label }}<span class="muted">{{ c.share_pct }}% · {{ c.total_cents|money }}</span></li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="muted acct-sum-none">No liabilities on file.</p>
+        {% endif %}
+      </div>
+      <a class="btn btn-ghost acct-csv" href="/accounts/export.csv">Download accounts CSV</a>
+      <a class="link-btn acct-payoff" href="/accounts/credit-cards">Credit-card payoff history →</a>
+    </section>
+
+    <section class="card acct-health" data-health>
+      <h2 class="card-title">Data health</h2>
+      <p class="sub acct-health-lead">
+        {% if health.needs_attention %}
+        {{ health.needs_attention }} connection{{ '' if health.needs_attention == 1 else 's' }} need{{ 's' if health.needs_attention == 1 else '' }} you.
+        A bank that is asked to sign in again is fixed in
+        <a href="/settings/institutions">Settings → Institutions</a> — reconnecting there never spends a new slot.
+        {% else %}
+        Every connection is reporting. {{ health.manual_count }} account{{ '' if health.manual_count == 1 else 's' }} {{ 'is' if health.manual_count == 1 else 'are' }} hand-kept.
+        {% endif %}
+      </p>
+
+      {% if health.attention %}
+      <ul class="health-conns">
+        {% for c in health.attention %}
+        <li class="health-conn">
+          <span class="health-conn-main">
+            <strong>
+              {{ c.institution }}
+              <span class="chip chip-pending">{{ 'needs login' if c.status == 'login_required' else 'error' }}</span>
+            </strong>
+            <span class="muted">{{ c.account_count }} account{{ '' if c.account_count == 1 else 's' }} · last sync {{ c.last_sync }}{% if c.error_code %} · <code>{{ c.error_code }}</code>{% endif %}</span>
+          </span>
+          <a class="link-btn" href="/settings/institutions">Fix</a>
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+
+      {% if health.behind %}
+      <div class="health-behind">
+        <p class="health-behind-title">Transactions behind balance</p>
+        <ul class="health-list">
+          {% for r in health.behind %}
+          <li>
+            <span>{{ r.label }}</span>
+            <span class="muted">balance moved, no new transactions for {{ r.lag_days if r.lag_days is not none else health.lag_days }}+ days</span>
+          </li>
+          {% endfor %}
+        </ul>
+        <p class="field-hint">A balance that updates while the transaction feed stays quiet is exactly how one bank hid two months of spending. It is upstream, not in this app.</p>
+      </div>
+      {% endif %}
+
+      <p class="health-manage">
+        <a class="link-btn" href="/settings/institutions">Manage connections in Settings → Institutions</a>
+      </p>
+
+      <details class="health-all">
+        <summary class="link-btn">Every account’s last sync</summary>
+        <p class="muted health-manual">{{ health.manual_count }} hand-kept account{{ '' if health.manual_count == 1 else 's' }} of {{ health.account_count }}</p>
+        <ul class="health-list">
+          {% for r in health.rows %}
+          <li>
+            <span>{{ r.label }}</span>
+            <span class="muted">{{ 'manual' if r.manual else (r.status or 'connected') }} · {{ r.synced }}{% if r.last_transaction %} · last txn {{ r.last_transaction|datefmt }}{% endif %}</span>
+          </li>
+          {% endfor %}
+        </ul>
+      </details>
+    </section>
+  </aside>
+</div>
 {% endblock %}
+
+{% block scripts %}<script src="/static/js/accounts.js?v={{ asset_v }}" defer></script>{% endblock %}

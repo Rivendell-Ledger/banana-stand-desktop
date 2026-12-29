@@ -42,8 +42,8 @@ def ensure_security(household_id: int, symbol: str, name: str | None = None, kin
 
 def holdings(household_id: int) -> list[dict]:
     rows = db.query_all(
-        """SELECT h.*, s.symbol, s.name AS security_name, s.kind, a.name AS account_name,
-                  a.type AS account_type, a.plaid_item_id
+        """SELECT h.*, s.symbol, s.name AS security_name, s.kind, s.sector,
+                  a.name AS account_name, a.type AS account_type, a.plaid_item_id
            FROM holdings h
            JOIN securities s ON s.id = h.security_id
            JOIN accounts a ON a.id = h.account_id

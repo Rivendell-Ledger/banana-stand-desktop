@@ -275,12 +275,19 @@ def test_z3_10_performance_and_portfolio_quote_one_total(client, monkeypatch):
     acct = make_account(hid, "Brokerage", "brokerage", cents=0)
     portfolio.add_holding(hid, acct, "NVDA", 2.0, 20000, 10000)
     days = ["2026-11-17", "2026-11-18"]
-    monkeypatch.setattr(performance.market, "ensure", lambda symbols, workers=6: None)
-    monkeypatch.setattr(performance.market, "bars", lambda s: {
+    bars_map = {
         "NVDA": {days[0]: 10000, days[1]: 12100},
         "^GSPC": {days[0]: 500000, days[1]: 510000},
         "^IXIC": {days[0]: 1800000, days[1]: 1854000},
-    }.get(s, {}))
+    }
+    monkeypatch.setattr(performance.market, "ensure", lambda symbols, workers=6: None)
+    monkeypatch.setattr(performance.market, "bars", lambda s: bars_map.get(s, {}))
+    # The Performance tab is drawn from the cache (P4a): the page never fetches, so the
+    # stub must answer the cache reader as well as the fetching one.
+    monkeypatch.setattr(performance.market, "cached_bars",
+                        lambda symbols: {s: bars_map.get(s, {})
+                                         for s in ([symbols] if isinstance(symbols, str)
+                                                   else list(symbols))})
 
     rows = portfolio.holdings(hid) + portfolio.account_value_rows(hid, portfolio.holdings(hid))
     curve = performance.curve(hid, days=3650)

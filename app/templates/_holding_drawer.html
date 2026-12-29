@@ -1,0 +1,76 @@
+{# One holding's detail, server-rendered at ?holding=<id>. Same drawer kit the ledger uses,
+   so a row opens the same way everywhere. #}
+<div class="drawer-scrim inv-scrim" data-holding-close></div>
+<aside class="drawer" data-holding-drawer role="dialog" aria-modal="true" aria-labelledby="holding-title">
+  <div class="drawer-head">
+    <div>
+      <p class="drawer-title" id="holding-title">
+        {%- if drawer.symbol.startswith('CUR:') %}Cash ({{ drawer.symbol[4:] }})
+        {%- else %}{{ drawer.symbol }}{% endif %} · {{ drawer.security_name }}
+      </p>
+      <p class="muted">{{ drawer.class_label }} · {{ drawer.account_label }}</p>
+    </div>
+    <a class="icon-btn" href="/investments?tab=holdings&amp;group={{ group_key }}&amp;period={{ period }}"
+       aria-label="Close" title="Close" data-holding-close>✕</a>
+  </div>
+  <div class="drawer-body">
+    <div class="drawer-figure">
+      <p class="tile-label">Value</p>
+      <p class="drawer-big">{{ drawer.value_cents|money }}</p>
+      <p class="inv-note">
+        <span class="{{ 'pos' if drawer.gain_cents >= 0 else 'neg' }}">{{ drawer.gain_cents|money(signed=True) }}</span>
+        {% if drawer.gain_pct is not none %}<span class="muted">{{ '%+.1f%%'|format(drawer.gain_pct) }} on cost</span>{% endif %}
+      </p>
+    </div>
+
+    <dl class="kv">
+      <dt>Quantity</dt>
+      <dd>{% if drawer.quantity is not none %}{{ '%.6g'|format(drawer.quantity) }}{% else %}<span class="muted">—</span>{% endif %}</dd>
+      <dt>Price</dt>
+      <dd>{% if drawer.price_cents is not none %}<span class="mny">{{ drawer.price_cents|money_plain }}</span>{% else %}<span class="muted">—</span>{% endif %}</dd>
+      <dt>Priced on</dt>
+      <dd>{{ drawer.price_as_of|datefmt if drawer.price_as_of else 'not priced yet' }}</dd>
+      <dt>Cost basis</dt>
+      <dd>{{ drawer.cost_basis_cents|money }}{% if drawer.is_short %} <span class="muted">(premium received)</span>{% endif %}</dd>
+      <dt>Weight</dt>
+      <dd>{{ drawer.weight_pct }}% of the portfolio</dd>
+      <dt>Past 3 months</dt>
+      <dd>{% if drawer.change_3m_pct is not none %}<span class="{{ 'pos' if drawer.change_3m_pct >= 0 else 'neg' }}">{{ '%+.1f%%'|format(drawer.change_3m_pct) }}</span>{% else %}<span class="muted" title="No cached closes for this symbol">no price history</span>{% endif %}</dd>
+      <dt>Account</dt>
+      <dd><a href="/accounts/{{ drawer.account_id }}">{{ drawer.account_label }}</a></dd>
+      <dt>Owner</dt>
+      <dd>{{ drawer.owner_label }}</dd>
+      <dt>Source</dt>
+      <dd>{{ 'Brokerage feed (read-only)' if drawer.source == 'plaid' else 'Manual position' }}{% if drawer.informational %} · tracking only{% endif %}</dd>
+      <dt>Sector</dt>
+      <dd>{{ drawer.sector or 'Not classified' }}</dd>
+    </dl>
+
+    <div class="drawer-note">
+      <p class="drawer-note-title">Lots</p>
+      <p class="sub">
+        This position is one lot: {{ '%.6g'|format(drawer.quantity or 0) }} shares at a
+        {{ drawer.cost_basis_cents|money }} total cost. The Stand stores a position's total basis, not a lot
+        history, so a second purchase of the same symbol is added to this row — it is not listed separately.
+      </p>
+    </div>
+
+    <div class="drawer-note">
+      <p class="drawer-note-title">Transactions</p>
+      <p class="sub">
+        {% if drawer.source == 'plaid' %}
+        Investment activity is not imported (the bank link carries the transactions product, not investment
+        transactions), so there is no per-trade list to show. The price and quantity above are what the
+        brokerage last reported.
+        {% else %}
+        Manual positions have no transaction history in the Stand — the value is quantity × price, and the
+        basis is what you entered.
+        {% endif %}
+      </p>
+    </div>
+  </div>
+  <div class="drawer-foot">
+    <a class="btn btn-ghost" href="/investments?tab=holdings&amp;group={{ group_key }}&amp;period={{ period }}">Close</a>
+    <a class="btn btn-primary" href="/accounts/{{ drawer.account_id }}">Open account</a>
+  </div>
+</aside>

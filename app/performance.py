@@ -62,21 +62,30 @@ def _positions(household_id: int) -> tuple[list[tuple[str | None, float, int]], 
     return positions, prices, total
 
 
-def curve(household_id: int, days: int = 365) -> dict | None:
+def curve(household_id: int, days: int = 365, fetch: bool = True) -> dict | None:
     """Index today's holdings and both benchmarks to 100 at the window's first day.
 
     The series is anchored to the total the Portfolio page prints, so the two pages
     cannot quote two different numbers for the same word. The shape comes from the
     cached closes; the last point is today's valuation, and `as_of` says which close
     the chart drew.
+
+    `fetch=False` reads only what is already cached. A page opened all day must not
+    block on a quote fetch per symbol; `investing.warm()` refreshes the cache in the
+    background and the next load draws the line.
     """
     positions, prices, total = _positions(household_id)
     if not positions:
         return None
     symbols = sorted({s for s, _, _ in positions if s})
-    market.ensure(symbols + [sym for sym, _ in market.BENCHMARKS])
-    closes = {symbol: market.bars(symbol) for symbol in symbols}
-    bench = {symbol: market.bars(symbol) for symbol, _ in market.BENCHMARKS}
+    if fetch:
+        market.ensure(symbols + [sym for sym, _ in market.BENCHMARKS])
+        closes = {symbol: market.bars(symbol) for symbol in symbols}
+        bench = {sym: market.bars(sym) for sym, _ in market.BENCHMARKS}
+    else:
+        cached = market.cached_bars(symbols + [sym for sym, _ in market.BENCHMARKS])
+        closes = {symbol: cached.get(symbol, {}) for symbol in symbols}
+        bench = {sym: cached.get(sym, {}) for sym, _ in market.BENCHMARKS}
     if not bench.get("^GSPC"):
         return None
 
@@ -176,6 +185,25 @@ def curve(household_id: int, days: int = 365) -> dict | None:
         "pick": [{"key": line["key"], "label": line["label"],
                   "values": [round(v, 2) for v in line["values"]]} for line in lines],
     }
+
+
+def positions(household_id: int) -> tuple[list[tuple[str | None, float, int]], dict[str, int], int]:
+    """Public name for the portfolio's (symbol, quantity, fixed value) list.
+
+    The Investments page's benchmark comparison needs the same positions the Performance
+    tab backtests, so it reads them from here rather than growing a second notion of what
+    the household owns.
+    """
+    return _positions(household_id)
+
+
+def days_for(period: str | None, today: date | None = None) -> int:
+    """The Investments page's period selector, in days. Same frames `curve()` uses."""
+    today = today or db.local_today()
+    key = (period or "3m").lower()
+    if key == "ytd":
+        return (today - date(today.year, 1, 1)).days + 1
+    return {"1m": 30, "3m": 91, "6m": 182, "1y": 365, "all": 3650}.get(key, 91)
 
 
 def credit_cards(household_id: int, days: int = 180) -> dict | None:

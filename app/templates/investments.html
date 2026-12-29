@@ -1,0 +1,685 @@
+{% extends "base.html" %}
+{% block title %}Investments · {{ app_name }}{% endblock %}
+
+{% block content %}
+{% set qs = {'group': group_key, 'sort': sort, 'direction': direction, 'period': period} %}
+{% set tab_href = '/investments?tab=' %}
+
+<div class="page-head" data-head="investments">
+  <div>
+    <h1>Investments</h1>
+    {% set plaid_rows = rows|selectattr('source', 'equalto', 'plaid')|list|length %}
+    <p class="sub">
+      {{ view.count }} holding{{ '' if view.count == 1 else 's' }} ·
+      {{ accounts|length }} investment account{{ '' if accounts|length == 1 else 's' }} ·
+      {% if plaid_rows %}{{ plaid_rows }} priced by your brokerage{% else %}manual prices{% endif %}
+    </p>
+  </div>
+  <div class="head-actions">
+    <a class="btn btn-ghost" href="/investments/export.csv?group={{ group_key }}&amp;sort={{ sort }}&amp;direction={{ direction }}">Export CSV</a>
+    <details class="add-holding-dd" data-add-holding>
+      <summary class="btn btn-primary">Add holding <span class="dd-caret" aria-hidden="true">▾</span></summary>
+      <div class="dd-panel">
+        <form method="post" action="/portfolio/holdings" class="form-grid" data-symbol-form autocomplete="off">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <div class="field">
+            <label for="h-acct">Account</label>
+            <span class="select-wrap">
+              <select class="input" id="h-acct" name="account_id" required>
+                {% for a in all_accounts %}
+                <option value="{{ a.id }}" {% if a.type in ['brokerage','retirement','hsa','crypto'] %}data-investment="1"{% endif %}>{{ a.label }} · {{ a.type_label }}{% if a.plaid_item_id %} · connected{% endif %}</option>
+                {% endfor %}
+              </select>
+            </span>
+          </div>
+          <div class="field symbol-field">
+            <label for="h-sym">Symbol</label>
+            <input class="input upper" id="h-sym" name="symbol" required placeholder="SCHG"
+                   data-symbol-input role="combobox" aria-autocomplete="list" aria-controls="symbol-menu"
+                   aria-expanded="false">
+            <div class="symbol-menu" id="symbol-menu" data-symbol-menu role="listbox" hidden></div>
+            <p class="symbol-status" data-symbol-status aria-live="polite"></p>
+          </div>
+          <div class="field">
+            <label for="h-name">Name <span class="optional">optional</span></label>
+            <input class="input" id="h-name" name="name" placeholder="Filled from the symbol" data-name-input>
+          </div>
+          <div class="field">
+            <label for="h-kind">Type</label>
+            <span class="select-wrap">
+              <select class="input" id="h-kind" name="kind" data-kind-input>
+                {% for key, label in kinds %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+              </select>
+            </span>
+          </div>
+          <div class="field">
+            <label for="h-qty">Shares</label>
+            <input class="input" id="h-qty" name="quantity" inputmode="decimal" required placeholder="10">
+          </div>
+          <div class="field">
+            <label for="h-cost">Total paid</label>
+            <input class="input" id="h-cost" name="cost_basis" inputmode="decimal" required placeholder="1,250.00">
+          </div>
+          <div class="field">
+            <label for="h-price">Price now</label>
+            <input class="input" id="h-price" name="price" inputmode="decimal" required placeholder="Auto-filled" data-price-input>
+          </div>
+          <div class="form-actions"><button class="btn btn-primary" type="submit">Add holding</button></div>
+          <p class="field-hint dd-hint">A connected account keeps the broker's balance — a holding added there is tracked for information only and doesn't change the account's value.</p>
+        </form>
+      </div>
+    </details>
+  </div>
+</div>
+
+{% if saved %}<div class="alert alert-ok">Saved.</div>{% endif %}
+{% if synced and not saved %}<div class="alert alert-ok">Holdings synced from your brokerage.</div>{% endif %}
+{% if request.query_params.get('error') %}<div class="alert alert-error" role="alert">{{ request.query_params.get('error')|replace('+', ' ') }}</div>{% endif %}
+
+{# ---------------------------------------------------------------- header stats #}
+<section class="inv-stats">
+  <div class="inv-value">
+    <p class="tile-label">Total value</p>
+    <p class="inv-figure">{{ totals.value_cents|money }}</p>
+    <p class="inv-note">
+      {% if day.pct is not none %}
+      <span class="delta {{ 'pos' if day.cents >= 0 else 'neg' }}">{{ day.cents|money(signed=True) }} · {{ '%+.2f%%'|format(day.pct) }}</span>
+      <span class="muted">today{% if day.as_of %} · closes to {{ day.as_of|datefmt }}{% endif %}{% if not day.complete %} · priced slice only ({{ day.covered_cents|money }} of {{ day.total_cents|money }}){% endif %}</span>
+      {% else %}
+      <span class="muted">No day move yet — it needs two cached closes for the holdings that have prices.</span>
+      {% endif %}
+    </p>
+  </div>
+  <div class="inv-mini">
+    <p class="tile-label">Net cost basis</p>
+    <p class="inv-mini-figure">{{ totals.cost_cents|money }}</p>
+    {% if totals.has_shorts %}
+    <p class="field-hint">Long {{ totals.long_cost_cents|money }}, short {{ totals.short_cost_cents|money }} — a short's basis is the premium received.</p>
+    {% endif %}
+  </div>
+  <div class="inv-mini">
+    <p class="tile-label">Unrealised</p>
+    <p class="inv-mini-figure {{ 'pos' if totals.gain_cents >= 0 else 'neg' }}">{{ totals.gain_cents|money(signed=True) }}</p>
+    {% if totals.gain_pct is not none %}<p class="field-hint">{{ '%.1f'|format(totals.gain_pct) }}% on the counted rows</p>{% endif %}
+  </div>
+</section>
+
+{# ---------------------------------------------------------------- tabs #}
+<nav class="page-tabs inv-tabs" role="tablist" aria-label="Investments sections">
+  {% for key, label in inv_tabs %}
+  <a class="page-tab{% if active_tab == key %} is-active{% endif %}" role="tab"
+     aria-selected="{{ 'true' if active_tab == key else 'false' }}"
+     data-inv-tab="{{ key }}" href="/investments?tab={{ key }}&amp;group={{ group_key }}&amp;period={{ period }}">{{ label }}</a>
+  {% endfor %}
+</nav>
+
+{# ---------------------------------------------------------------- holdings #}
+<div class="tab-panel" id="tab-holdings" data-panel="holdings" role="tabpanel"{% if active_tab != 'holdings' %} hidden{% endif %}>
+
+  <section class="card bt-card" data-backtest>
+    <div class="card-title-row">
+      <h2 class="card-title">Backtested performance</h2>
+      <div class="bt-controls">
+        <div class="seg seg-sm" role="tablist" aria-label="Benchmark view">
+          <a class="seg-item{% if not request.query_params.get('view') or request.query_params.get('view') == 'market' %} is-active{% endif %}"
+             href="/investments?tab=holdings&amp;group={{ group_key }}&amp;period={{ period }}&amp;bench={{ bench_keys|join(',') }}">Market</a>
+          <a class="seg-item{% if request.query_params.get('view') == 'allocation' %} is-active{% endif %}"
+             href="/investments?tab=holdings&amp;group={{ group_key }}&amp;period={{ period }}&amp;view=allocation">Allocation</a>
+        </div>
+        <div class="seg seg-sm" role="tablist" aria-label="Period">
+          {% for key, label in inv_periods %}
+          <a class="seg-item{% if period == key %} is-active{% endif %}" role="tab"
+             aria-selected="{{ 'true' if period == key else 'false' }}"
+             href="/investments?tab=holdings&amp;group={{ group_key }}&amp;bench={{ bench_keys|join(',') }}&amp;period={{ key }}">{{ label }}</a>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+
+    {% if request.query_params.get('view') == 'allocation' %}
+    <p class="sub">
+      An allocation benchmark would index a target mix of stocks and bonds the same way.
+      This household has no target weights on file, so the card shows the portfolio's own
+      backtest and the <a href="/investments?tab=allocation">Allocation tab</a> instead of
+      inventing a benchmark.
+    </p>
+    {% endif %}
+
+    <div class="bt-chips">
+      {% for chip in comparison.chips %}
+      {% set toggled = (bench_keys|reject('equalto', chip.key)|list) if chip.on else (bench_keys + [chip.key]) %}
+      <a class="bt-chip{% if chip.on %} is-on{% endif %}{% if not chip.has_data %} is-empty{% endif %}"
+         href="/investments?tab=holdings&amp;group={{ group_key }}&amp;period={{ period }}&amp;bench={{ toggled|join(',') }}"
+         aria-pressed="{{ 'true' if chip.on else 'false' }}">
+        <span class="bt-chip-name">{{ chip.label }} <span class="muted">{{ chip.detail }}</span></span>
+        <span class="bt-chip-stats">
+          <span><span class="bt-stat-label">{{ comparison.period_label }}</span>
+            <b class="{{ 'pos' if chip.period_pct is not none and chip.period_pct >= 0 else ('neg' if chip.period_pct is not none else '') }}">
+              {% if chip.period_pct is not none %}{{ '%+.2f%%'|format(chip.period_pct) }}{% else %}no data{% endif %}
+            </b>
+          </span>
+          <span><span class="bt-stat-label">Today</span>
+            <b class="{{ 'pos' if chip.today_pct is not none and chip.today_pct >= 0 else ('neg' if chip.today_pct is not none else '') }}">
+              {% if chip.today_pct is not none %}{{ '%+.2f%%'|format(chip.today_pct) }}{% else %}—{% endif %}
+            </b>
+          </span>
+        </span>
+        {% if chip.stale and chip.has_data %}<span class="chip chip-muted" title="The last cached close is older than a week">as of {{ chip.as_of|datefmt }}</span>
+        {% elif not chip.has_data %}<span class="chip chip-muted">no data</span>{% endif %}
+      </a>
+      {% endfor %}
+    </div>
+
+    {% if comparison.available %}
+    <div class="chart-wrap bt-wrap">
+      <div class="chart-yaxis" aria-hidden="true">
+        {% for t in comparison.ticks|reverse %}<span>{{ t.label }}</span>{% endfor %}
+      </div>
+      <div class="chart-scroll">
+        <svg class="perf-chart bt-chart" viewBox="0 0 {{ comparison.width }} {{ comparison.height }}" preserveAspectRatio="none"
+             role="img" aria-label="Portfolio and benchmarks indexed to 100 at {{ comparison.start }}"
+             data-scrub
+             data-dates='{{ comparison.dates|tojson }}'
+             data-series='{{ comparison.pick|tojson }}'
+             data-geom='{{ {"lo": comparison.lo, "hi": comparison.hi, "w": comparison.width, "h": comparison.height, "pad": comparison.pad}|tojson }}'>
+          {% for line in comparison.lines %}
+          <polyline class="perf-line bt-{{ line.key }}" points="{{ line.points }}" vector-effect="non-scaling-stroke"></polyline>
+          {% endfor %}
+          <g class="perf-pick" aria-hidden="true">
+            <line class="perf-rule" x1="0" x2="0" y1="0" y2="{{ comparison.height }}" vector-effect="non-scaling-stroke"></line>
+            {% for line in comparison.lines %}
+            <circle class="perf-pdot bt-{{ line.key }}" r="4.5" cx="-20" cy="-20"></circle>
+            {% endfor %}
+          </g>
+        </svg>
+        <div class="chart-axis" aria-hidden="true">
+          <span>{{ comparison.start|datefmt_year }}</span><span>{{ comparison.end|datefmt_year }}</span>
+        </div>
+      </div>
+    </div>
+    <div class="flow-legend perf-legend">
+      <span class="perf-day" data-chart-day>{{ comparison.start|datefmt_year }} – {{ comparison.end|datefmt_year }}</span>
+      {% for line in comparison.lines %}
+      <span><i class="perf-dot bt-{{ line.key }}"></i>{{ line.label }}
+        <b class="perf-value" data-chart-value="{{ line.key }}">{{ '%+.1f%%'|format(line.change_pct) }}</b></span>
+      {% endfor %}
+    </div>
+    <p class="field-hint bt-note">
+      Backtested with today's holdings, priced backwards{% if comparison.basis_note %} — {{ comparison.basis_note }}{% endif %}.
+      Benchmark closes are real market data from the cached feed and each chip says how old its last close is;
+      a benchmark with no history reads “no data” rather than being drawn.
+    </p>
+    {% else %}
+    <div class="empty">
+      <span class="empty-ico" aria-hidden="true">∑</span>
+      <p class="empty-title">No comparison to draw yet</p>
+      <p class="empty-body">{{ comparison.reason }}</p>
+    </div>
+    {% endif %}
+  </section>
+
+  <section class="card hold-card">
+    <div class="card-title-row">
+      <h2 class="card-title">Holdings</h2>
+      <div class="seg seg-sm" role="tablist" aria-label="Group holdings">
+        {% for key, label in group_options %}
+        <a class="seg-item{% if group_key == key %} is-active{% endif %}" role="tab"
+           aria-selected="{{ 'true' if group_key == key else 'false' }}"
+           href="/investments?tab=holdings&amp;group={{ key }}&amp;sort={{ sort }}&amp;direction={{ direction }}&amp;period={{ period }}&amp;bench={{ bench_keys|join(',') }}">{{ label }}</a>
+        {% endfor %}
+      </div>
+    </div>
+
+    {% if not rows %}
+    <div class="empty">
+      <span class="empty-ico" aria-hidden="true">▤</span>
+      <p class="empty-title">No holdings yet</p>
+      <p class="empty-body">Add what you own — symbol, shares, what you paid, what it is worth today. A manual account's balance follows its holdings, so nothing gets counted twice.</p>
+    </div>
+    {% else %}
+    <div class="tbl-wrap hold-wrap">
+      <table class="tbl hold-table">
+        <thead>
+          <tr>
+            <th scope="col">Security</th>
+            <th scope="col" class="num">{% for key, label in sorts if key == 'price' %}<a class="th-sort{% if sort == 'price' %} is-on{% endif %}" href="/investments?tab=holdings&amp;group={{ group_key }}&amp;sort=price&amp;direction={{ 'asc' if sort == 'price' and direction == 'desc' else 'desc' }}&amp;period={{ period }}">Price{% if sort == 'price' %}<span>{{ '↓' if direction == 'desc' else '↑' }}</span>{% endif %}</a>{% endfor %}</th>
+            <th scope="col" class="num">{% for key, label in sorts if key == 'quantity' %}<a class="th-sort{% if sort == 'quantity' %} is-on{% endif %}" href="/investments?tab=holdings&amp;group={{ group_key }}&amp;sort=quantity&amp;direction={{ 'asc' if sort == 'quantity' and direction == 'desc' else 'desc' }}&amp;period={{ period }}">Quantity{% if sort == 'quantity' %}<span>{{ '↓' if direction == 'desc' else '↑' }}</span>{% endif %}</a>{% endfor %}</th>
+            <th scope="col" class="num">{% for key, label in sorts if key == 'value' %}<a class="th-sort{% if sort == 'value' %} is-on{% endif %}" href="/investments?tab=holdings&amp;group={{ group_key }}&amp;sort=value&amp;direction={{ 'asc' if sort == 'value' and direction == 'desc' else 'desc' }}&amp;period={{ period }}">Value{% if sort == 'value' %}<span>{{ '↓' if direction == 'desc' else '↑' }}</span>{% endif %}</a>{% endfor %}</th>
+            <th scope="col" class="num">{% for key, label in sorts if key == 'weight' %}<a class="th-sort{% if sort == 'weight' %} is-on{% endif %}" href="/investments?tab=holdings&amp;group={{ group_key }}&amp;sort=weight&amp;direction={{ 'asc' if sort == 'weight' and direction == 'desc' else 'desc' }}&amp;period={{ period }}">Weight{% if sort == 'weight' %}<span>{{ '↓' if direction == 'desc' else '↑' }}</span>{% endif %}</a>{% endfor %}</th>
+            <th scope="col" class="num">{% for key, label in sorts if key == 'change' %}<a class="th-sort{% if sort == 'change' %} is-on{% endif %}" href="/investments?tab=holdings&amp;group={{ group_key }}&amp;sort=change&amp;direction={{ 'asc' if sort == 'change' and direction == 'desc' else 'desc' }}&amp;period={{ period }}">Past 3 months{% if sort == 'change' %}<span>{{ '↓' if direction == 'desc' else '↑' }}</span>{% endif %}</a>{% endfor %}</th>
+            <th scope="col" class="num">Cost basis</th>
+            <th scope="col" class="num">Gain</th>
+          </tr>
+        </thead>
+        {% for group in view.groups %}
+        <tbody class="hold-group-body">
+          <tr class="hold-group-row">
+            <th scope="colgroup" colspan="3">
+              {{ group.name }} <span class="muted">{{ group.count }} position{{ '' if group.count == 1 else 's' }}</span>
+            </th>
+            <td class="num"><strong>{{ group.value_cents|money }}</strong></td>
+            <td class="num muted">{{ group.weight_pct }}%</td>
+            <td colspan="3"></td>
+          </tr>
+          {% for r in group.rows %}
+          <tr class="hold-row2{% if r.informational %} is-info{% endif %}">
+            <td>
+              <span class="hold-sec">
+                {% if r.id %}<a href="/investments?tab=holdings&amp;group={{ group_key }}&amp;period={{ period }}&amp;holding={{ r.id }}"><strong>{{ r.symbol }}</strong></a>
+                {% else %}<strong>{{ r.symbol }}</strong>{% endif %}
+                <span class="muted">{{ r.security_name }}{% if r.informational %} · tracking only{% endif %}</span>
+              </span>
+            </td>
+            <td class="num">{% if r.price_cents is not none %}<span class="mny">{{ r.price_cents|money_plain }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+            <td class="num">{% if r.quantity is not none %}{{ '%.6g'|format(r.quantity) }}{% else %}<span class="muted">—</span>{% endif %}</td>
+            <td class="num">{{ r.value_cents|money }}</td>
+            <td class="num">{{ r.weight_pct }}%</td>
+            <td class="num">
+              {% if r.change_3m_pct is not none %}
+              <span class="{{ 'pos' if r.change_3m_pct >= 0 else 'neg' }}">{{ '%+.1f%%'|format(r.change_3m_pct) }}</span>
+              {% else %}<span class="muted" title="No cached closes for this symbol">—</span>{% endif %}
+            </td>
+            <td class="num">{% if r.is_account_value %}<span class="muted">—</span>{% else %}{{ r.cost_basis_cents|money }}{% endif %}</td>
+            <td class="num">
+              {% if r.is_account_value %}<span class="muted">—</span>
+              {% else %}<span class="{{ 'pos' if r.gain_cents >= 0 else 'neg' }}">{{ r.gain_cents|money(signed=True) }}{% if r.gain_pct is not none %}<span class="muted"> · {{ '%+.1f%%'|format(r.gain_pct) }}</span>{% endif %}</span>{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        {% endfor %}
+        <tfoot>
+          <tr class="hold-total">
+            <th scope="row" colspan="3">Total · {{ view.count }} row{{ '' if view.count == 1 else 's' }}</th>
+            <td class="num"><strong>{{ totals.value_cents|money }}</strong></td>
+            <td class="num">100%</td>
+            <td colspan="3" class="num muted">{% if view.unpriced %}{{ view.unpriced }} without 3-month history{% endif %}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    {% if manual_count %}
+    <p class="field-hint">Manual holdings save as you edit on the account's page. Synced holdings come from your brokerage and stay read-only.</p>
+    {% endif %}
+    {% if rows | selectattr("informational") | list %}
+    <p class="field-hint">“Tracking only” rows sit in a connected account: they show that position's performance but do not change the account's value.</p>
+    {% endif %}
+    {% endif %}
+  </section>
+</div>
+
+{# ---------------------------------------------------------------- performance #}
+<div class="tab-panel" id="tab-performance" data-panel="performance" role="tabpanel"{% if active_tab != 'performance' %} hidden{% endif %}>
+  {% if perf_curve %}
+  <div class="chart-tabs perf-tabs">
+    {% for key, label in perf_ranges %}
+    <a class="chart-tab{% if key == perf_range %} is-active{% endif %}"
+       href="/investments?tab=performance&amp;range={{ key }}">{{ label }}</a>
+    {% endfor %}
+  </div>
+  {% set invest = perf_curve.lines[0] %}
+  <section class="totals report-totals">
+    <div class="total">
+      <p class="label">Investments</p>
+      <p class="total-figure">{{ perf_curve.value_cents|money }}</p>
+      <p class="field-hint">Same total as Portfolio, today</p>
+    </div>
+    <div class="total">
+      <p class="label">Investments return</p>
+      <p class="total-figure {{ 'pos' if invest.change_pct >= 0 else 'neg' }}">{{ '%+.1f%%'|format(invest.change_pct) }}</p>
+      <p class="field-hint">Since {{ perf_curve.start|datefmt }} · {{ perf_curve.basis_note }}</p>
+    </div>
+    {% for line in perf_curve.lines[1:] %}
+    <div class="total">
+      <p class="label">{{ line.label }}</p>
+      <p class="total-figure {{ 'pos' if line.change_pct >= 0 else 'neg' }}">{{ '%+.1f%%'|format(line.change_pct) }}</p>
+    </div>
+    {% endfor %}
+  </section>
+
+  <section class="card">
+    <h2 class="card-title">Investments vs the market</h2>
+    <p class="sub">
+      {{ perf_curve.start|datefmt_year }} → {{ perf_curve.end|datefmt_year }} · {{ perf_curve.days }} sessions ·
+      {{ perf_curve.symbols }} symbols · closes to {{ perf_curve.as_of|datefmt_year }}
+    </p>
+    <div class="chart-wrap">
+      <div class="chart-yaxis" aria-hidden="true">
+        {% for t in perf_curve.ticks|reverse %}<span>{{ t.label }}</span>{% endfor %}
+      </div>
+      <div class="chart-scroll">
+        <svg class="perf-chart" viewBox="0 0 {{ perf_curve.width }} {{ perf_curve.height }}" preserveAspectRatio="none"
+             role="img" aria-label="Investments, S&amp;P 500 and Nasdaq indexed to 100 at {{ perf_curve.start }}"
+             data-scrub
+             data-dates='{{ perf_curve.dates|tojson }}'
+             data-series='{{ perf_curve.pick|tojson }}'
+             data-geom='{{ {"lo": perf_curve.lo, "hi": perf_curve.hi, "w": perf_curve.width, "h": perf_curve.height, "pad": perf_curve.pad}|tojson }}'>
+          {% for line in perf_curve.lines %}
+          <polyline class="perf-line perf-{{ line.key }}" points="{{ line.points }}"
+                    vector-effect="non-scaling-stroke"></polyline>
+          {% endfor %}
+          <g class="perf-pick" aria-hidden="true">
+            <line class="perf-rule" x1="0" x2="0" y1="0" y2="{{ perf_curve.height }}" vector-effect="non-scaling-stroke"></line>
+            {% for line in perf_curve.lines %}
+            <circle class="perf-pdot perf-{{ line.key }}" r="4.5" cx="-20" cy="-20"></circle>
+            {% endfor %}
+          </g>
+        </svg>
+        <div class="chart-axis" aria-hidden="true">
+          <span>{{ perf_curve.start|datefmt_year }}</span><span>{{ perf_curve.end|datefmt_year }}</span>
+        </div>
+      </div>
+    </div>
+    <div class="flow-legend perf-legend">
+      <span class="perf-day" data-chart-day>{{ perf_curve.start|datefmt_year }} – {{ perf_curve.end|datefmt_year }}</span>
+      {% for line in perf_curve.lines %}
+      <span><i class="perf-dot perf-{{ line.key }}"></i>{{ line.label }}
+        <b class="perf-value" data-chart-value="{{ line.key }}">{{ line.last }}</b></span>
+      {% endfor %}
+    </div>
+  </section>
+  {% elif perf_cold %}
+  <section class="card empty-card">
+    <h2>Waiting on market closes</h2>
+    <p class="sub">
+      This chart is today's holdings priced backwards, so it needs cached daily closes and
+      there are none yet. The price feed refreshes in the background — reload in a moment
+      and the line appears. Nothing is estimated in the meantime.
+    </p>
+  </section>
+  {% else %}
+  <section class="card empty-card">
+    <h2>No investments to measure yet</h2>
+    <p class="sub">Add holdings on the Holdings tab, or mark an account for the portfolio on its account page.</p>
+  </section>
+  {% endif %}
+</div>
+
+{# ---------------------------------------------------------------- allocation #}
+<div class="tab-panel" id="tab-allocation" data-panel="allocation" role="tabpanel"{% if active_tab != 'allocation' %} hidden{% endif %}>
+  <section class="card alloc-card">
+    <div class="card-title-row">
+      <h2 class="card-title">By asset class</h2>
+      <span class="muted">{{ allocation.total_cents|money }} in long positions</span>
+    </div>
+    {% if allocation.classes %}
+    <div class="breakdown viz-pie">
+      <div class="breakdown-visual">
+        <div class="donut-wrap">
+          <svg class="donut" viewBox="0 0 42 42" role="img" aria-label="Holdings by asset class">
+            <circle class="donut-track" cx="21" cy="21" r="15.915"></circle>
+            {% for s in allocation.classes %}
+            <circle class="donut-seg seg-{{ s.cls }}" cx="21" cy="21" r="15.915"
+                    stroke-dasharray="{{ s.dash }} {{ s.rest }}" stroke-dashoffset="{{ s.offset }}">
+              <title>{{ s.label }} · {{ s.value_cents|money_plain }} · {{ s.pct }}%</title></circle>
+            {% endfor %}
+          </svg>
+          <div class="donut-center">
+            <strong>{{ allocation.long_cents|money }}</strong>
+            <span>Long value</span>
+          </div>
+        </div>
+      </div>
+      <div class="breakdown-body">
+        <div class="report-head" aria-hidden="true"><span>Asset class</span><span>Value</span><span>Share</span></div>
+        <ul class="report-list">
+          {% for s in allocation.classes %}
+          <li class="report-row has-fill">
+            <span class="report-fill report-row-fill seg-{{ s.cls }}" data-pct="{{ s.pct }}" aria-hidden="true"></span>
+            <span class="report-name"><span class="dot seg-{{ s.cls }}"></span>{{ s.label }}</span>
+            <span class="report-spent">{{ s.value_cents|money }}</span>
+            <span class="report-share">{{ s.pct }}%</span>
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+    {% if allocation.has_shorts %}
+    <p class="field-hint">
+      Short positions ({{ allocation.shorts_cents|money(signed=True) }}) are not a slice — a negative arc
+      cannot be drawn honestly — so the ring shows long value only. The total at the top of the page
+      includes them.
+    </p>
+    {% endif %}
+    {% else %}
+    <div class="empty">
+      <span class="empty-ico" aria-hidden="true">◔</span>
+      <p class="empty-title">Nothing to allocate yet</p>
+      <p class="empty-body">Add a holding and its class (stock, fund, bond, crypto) becomes the first slice.</p>
+    </div>
+    {% endif %}
+  </section>
+
+  <section class="card alloc-card">
+    <div class="card-title-row">
+      <h2 class="card-title">By sector</h2>
+      <span class="muted">{{ allocation.classified }} classified · {{ allocation.unclassified }} not</span>
+    </div>
+    {% if allocation.sector_known %}
+    <div class="alloc-bar" role="img" aria-label="Holdings by sector">
+      {% for s in allocation.sectors %}<span class="alloc-seg" data-pct="{{ s.pct }}" title="{{ s.label }} {{ s.pct }}%"></span>{% endfor %}
+    </div>
+    <ul class="alloc-legend">
+      {% for s in allocation.sectors %}<li><span class="alloc-dot"></span>{{ s.label }}<span class="muted">{{ s.pct }}% · {{ s.value_cents|money }}</span></li>{% endfor %}
+    </ul>
+    {% else %}
+    <div class="empty">
+      <span class="empty-ico" aria-hidden="true">⊞</span>
+      <p class="empty-title">No sector classification on file</p>
+      <p class="empty-body">
+        Neither the bank feed nor the manual add form carries a sector, so every holding sits in
+        <strong>Unclassified</strong> ({{ allocation.unclassified }} position{{ '' if allocation.unclassified == 1 else 's' }}).
+        The asset-class split above is real; a sector split appears here the day the data does.
+      </p>
+    </div>
+    <ul class="alloc-legend">
+      {% for s in allocation.sectors %}<li><span class="alloc-dot"></span>{{ s.label }}<span class="muted">{{ s.pct }}% · {{ s.value_cents|money }}</span></li>{% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+</div>
+
+{# ---------------------------------------------------------------- options #}
+<div class="tab-panel" id="tab-options" data-panel="options" role="tabpanel"{% if active_tab != 'options' %} hidden{% endif %}>
+  <section class="card" data-options>
+    <div class="card-title-row">
+      <h2 class="card-title">Options desk</h2>
+      <span class="muted">{{ opt_summary.open_count }} open · {{ opt_summary.premium_cents|money }} premium collected</span>
+    </div>
+    {% if opts %}
+    <ul class="opt-list">
+      {% for o in opts %}
+      <li class="opt-row {% if o.status != 'open' %}is-closed{% endif %}">
+        <div class="opt-main">
+          <p class="opt-name">
+            {{ o.underlying }} {{ o.strike_cents|money }} {{ o.option_type }}
+            <span class="chip chip-muted">{{ o.position_label }}</span>
+            <span class="chip chip-muted">{{ o.expiry_on|datefmt }}</span>
+            {% if o.status != 'open' %}<span class="chip chip-muted">{{ o.status }}</span>{% endif %}
+          </p>
+          <p class="opt-meta">
+            {{ o.contracts }}× · premium {{ o.premium_total_cents|money }} received · breakeven {{ o.breakeven_cents|money }}
+            {% if o.collateral_cents %} · secured by {{ o.collateral_cents|money }} in cash{% else %} · covered by shares{% endif %}
+            {% if o.status == 'open' %} · {{ o.dte }} days left{% endif %}
+          </p>
+        </div>
+        {% if o.status == 'open' %}
+        <div class="opt-actions">
+          <form method="post" action="/portfolio/options/{{ o.id }}/close">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="status" value="closed">
+            <button class="btn btn-ghost btn-sm" type="submit">Close</button>
+          </form>
+          <form method="post" action="/portfolio/options/{{ o.id }}/close">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="status" value="expired">
+            <button class="btn btn-ghost btn-sm" type="submit">Expired</button>
+          </form>
+        </div>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="sub">No option positions. Sold puts show the cash securing them; covered calls show breakeven.</p>
+    {% endif %}
+
+    {% if opt_summary.open_count %}
+    <p class="field-hint hold-note">
+      Premium is cash you have already received, not a value to add. An open sold option is a liability at
+      its market price; there is no option price feed here, so it is <strong>not carried in net worth</strong> —
+      at the sale price, buying the {{ opt_summary.open_count }} open position{{ '' if opt_summary.open_count == 1 else 's' }}
+      back would cost {{ opt_summary.obligation_cents|money }}.
+    </p>
+    {% endif %}
+
+    <details class="opt-add">
+      <summary class="quick-add-summary">Add an option position</summary>
+      <form method="post" action="/portfolio/options" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="field">
+          <label for="o-und">Underlying</label>
+          <input class="input upper" id="o-und" name="underlying" required placeholder="SCHW">
+        </div>
+        <div class="field">
+          <label for="o-type">Type</label>
+          <span class="select-wrap">
+            <select class="input" id="o-type" name="option_type">
+              <option value="put">Put (sold)</option>
+              <option value="call">Call (sold)</option>
+            </select>
+          </span>
+        </div>
+        <div class="field">
+          <label for="o-strike">Strike</label>
+          <input class="input" id="o-strike" name="strike" inputmode="decimal" required placeholder="75.00">
+        </div>
+        <div class="field">
+          <label for="o-exp">Expiry</label>
+          <input class="input" id="o-exp" name="expiry_on" type="date" required>
+        </div>
+        <div class="field">
+          <label for="o-qty">Contracts</label>
+          <input class="input" id="o-qty" name="contracts" inputmode="numeric" value="1" required>
+        </div>
+        <div class="field">
+          <label for="o-prem">Premium / share</label>
+          <input class="input" id="o-prem" name="premium" inputmode="decimal" required placeholder="1.35">
+        </div>
+        <div class="field">
+          <label for="o-open">Opened</label>
+          <input class="input" id="o-open" name="opened_on" type="date" value="{{ today }}" required>
+        </div>
+        <div class="form-actions"><button class="btn btn-primary" type="submit">Add option</button></div>
+      </form>
+      <p class="field-hint">Every position here is one you sold: a put is secured by cash (strike × 100 per
+        contract), a covered call by the shares. Premium is per share, so the credit is premium × contracts × 100.</p>
+    </details>
+  </section>
+
+  <section class="card" data-contributions>
+    <div class="card-title-row">
+      <h2 class="card-title">Contributions &amp; return</h2>
+      <span class="muted">{{ perf.flows }} recorded
+        {%- if perf.has_flows and perf.xirr is not none and perf.flows_cover_cost %} · {{ '%+.1f%%'|format(perf.xirr * 100) }} a year{% endif %}</span>
+    </div>
+    {% if perf.has_flows %}
+    <p class="sub">Contributed {{ perf.contributed_cents|money }} against a net cost basis of {{ perf.cost_cents|money }}.</p>
+    {% if perf.xirr is not none and perf.flows_cover_cost %}
+    <p class="figure">{{ '%+.1f%%'|format(perf.xirr * 100) }}</p>
+    <p class="sub">Money-weighted return (XIRR) on dated contributions and today's value.
+      {% if perf.flows_used < perf.flows %}A contribution dated today is held back until tomorrow, so it cannot read as a loss.{% endif %}</p>
+    {% elif not perf.flows_cover_cost %}
+    <p class="sub">No return is shown: the recorded contributions cover less than 90% of the cost basis, so a
+      money-weighted return would be a guess. Add the missing deposits and withdrawals.</p>
+    {% else %}
+    <p class="sub">No return yet — XIRR needs at least one contribution dated before today.</p>
+    {% endif %}
+    <ul class="history">
+      {% for f in flows %}
+      <li>
+        <span>{{ f.occurred_on|datefmt }}</span>
+        <span>{{ f.amount_cents|money(signed=True) }}{% if f.note %} · {{ f.note }}{% endif %}</span>
+        <form method="post" action="/portfolio/flows/{{ f.id }}/delete">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn btn-ghost btn-sm" type="submit" data-confirm="Remove this contribution?">Remove</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="sub">No contributions recorded. A money-weighted return needs the dated deposits and
+      withdrawals; without them this page does not print a return for investments.</p>
+    {% endif %}
+    <details class="opt-add">
+      <summary class="quick-add-summary">Record a contribution</summary>
+      <form method="post" action="/portfolio/flows" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="field">
+          <label for="f-date">Date</label>
+          <input class="input" id="f-date" name="occurred_on" type="date" value="{{ today }}" required>
+        </div>
+        <div class="field">
+          <label for="f-amount">Amount <span class="optional">+ in, − out</span></label>
+          <input class="input" id="f-amount" name="amount" inputmode="decimal" required placeholder="1000.00">
+        </div>
+        <div class="field">
+          <label for="f-note">Note <span class="optional">optional</span></label>
+          <input class="input" id="f-note" name="note" maxlength="80" placeholder="Monthly transfer">
+        </div>
+        <div class="form-actions"><button class="btn btn-primary" type="submit">Record</button></div>
+      </form>
+    </details>
+  </section>
+</div>
+
+{# ---------------------------------------------------------------- bitcoin #}
+<div class="tab-panel" id="tab-bitcoin" data-panel="bitcoin" role="tabpanel"{% if active_tab != 'bitcoin' %} hidden{% endif %}>
+  <section class="card btc-card">
+    <div class="card-title-row">
+      <h2 class="card-title">Bitcoin</h2>
+      <span class="muted">{{ bitcoin.count }} account{{ '' if bitcoin.count == 1 else 's' }}</span>
+    </div>
+    {% if bitcoin.accounts %}
+    <div class="btc-total">
+      <p class="tile-label">Held</p>
+      <p class="inv-figure">{{ bitcoin.total_cents|money }}</p>
+      <p class="inv-note">
+        <strong>{{ bitcoin.total_sats|btc }} BTC</strong>
+        {% if bitcoin.price_cents %} · {{ bitcoin.price_cents|money }} per coin{% endif %}
+      </p>
+    </div>
+    <div class="tbl-wrap">
+      <table class="tbl">
+        <thead><tr><th scope="col">Account</th><th scope="col" class="num">Bitcoin</th><th scope="col" class="num">Value</th><th scope="col" class="num">Share</th></tr></thead>
+        <tbody>
+          {% for a in bitcoin.accounts %}
+          <tr>
+            <td><a href="/accounts/{{ a.id }}">{{ a.label }}</a> <span class="muted">{{ a.owner_label }}</span></td>
+            <td class="num">{{ a.units_sats|btc if a.units_sats is not none else '—' }}</td>
+            <td class="num">{{ a.current_balance_cents|money }}</td>
+            <td class="num muted">{{ '%.1f'|format(a.current_balance_cents / bitcoin.total_cents * 100) if bitcoin.total_cents else '—' }}%</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="field-hint">
+      A bitcoin account holds a quantity, not a dollar figure: the satoshi balance is the truth and the
+      dollars follow the live price (refreshed every five minutes). Entering or editing the amount is done
+      on the account's own page, in BTC.
+    </p>
+    {% else %}
+    <div class="empty">
+      <span class="empty-ico" aria-hidden="true">₿</span>
+      <p class="empty-title">No bitcoin accounts</p>
+      <p class="empty-body">Add an account of type <strong>Bitcoin</strong> on the Accounts page and enter its amount in BTC — the dollar value follows the price.</p>
+    </div>
+    {% endif %}
+  </section>
+</div>
+
+{% if drawer %}{% include "_holding_drawer.html" %}{% endif %}
+{% endblock %}
+
+{% block scripts %}<script src="/static/js/investments.js?v={{ asset_v }}" defer></script>{% endblock %}

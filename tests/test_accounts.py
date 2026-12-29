@@ -157,27 +157,45 @@ def test_net_worth_page_renders(client):
     assert "Assets vs liabilities" in r.text or "Not enough history" in r.text
 
 
-def test_accounts_are_grouped_by_institution(client):
+def test_accounts_are_grouped_by_type_with_totals_that_add_up(client):
+    """The sheet groups by account TYPE card now (Monarch's structure), not by bank.
+
+    The institution did not disappear — it is the row's subtitle — but the card is the
+    type, because that is what the summary panel and the hero are built from. The cards
+    must partition the balance sheet: their totals add up to the hero.
+    """
     sign_up(client)
     add_account(client, name="Everyday checking", institution="Chase", balance="100.00")
-    add_account(client, name="Savings", institution="Chase", balance="200.00")
-    add_account(client, name="Brokerage", institution="Fidelity", balance="300.00")
-    add_account(client, name="Cash in a drawer", institution="", balance="5.00")
+    add_account(client, name="Savings", institution="Chase", type="savings", balance="200.00")
+    add_account(client, name="Brokerage", institution="Fidelity", type="brokerage", balance="300.00")
+    add_account(client, name="Cash in a drawer", institution="", type="cash", balance="5.00")
+    add_account(client, name="Blue card", institution="Fidelity", type="credit_card", balance="50.00")
 
     page = client.get("/accounts").text
-    # Institution headers are collapsible <summary> rows.
-    assert '<summary class="group-head">Chase</summary>' in page
-    assert '<summary class="group-head">Fidelity</summary>' in page
-    assert '<summary class="group-head">No institution</summary>' in page
-    assert page.count('<details class="acct-group" open>') == 3
-    # Sections are alphabetical, unassigned last, and each header precedes its rows.
-    chase = page.index('class="group-head">Chase')
-    fidelity = page.index('class="group-head">Fidelity')
-    other = page.index('class="group-head">No institution')
-    assert chase < fidelity < other
-    assert chase < page.index("Everyday checking") < fidelity
-    assert fidelity < page.index("Brokerage") < other
-    assert other < page.index("Cash in a drawer")
+    # One collapsible card per type, in the fixed order.
+    assert 'data-acct-card="cash"' in page
+    assert 'data-acct-card="credit_card"' in page
+    assert 'data-acct-card="investments"' in page
+    assert 'data-acct-card="loans"' not in page
+    cash = page.index('data-acct-card="cash"')
+    credit = page.index('data-acct-card="credit_card"')
+    invest = page.index('data-acct-card="investments"')
+    assert cash < credit < invest, "cards follow the household's type order"
+    # Each account sits inside its own card.
+    assert cash < page.index("Everyday checking") < credit
+    assert cash < page.index("Cash in a drawer") < credit
+    assert credit < page.index("Blue card") < invest
+    assert invest < page.index(">Brokerage</a>")
+    # The card totals are the balance sheet: assets 605.00, liabilities 50.00, net 555.00.
+    assert "$605.00" in page and "$50.00" in page and "$555.00" in page
+    from app import acctviews, networth
+    accounts = networth.list_accounts(db.query_one("SELECT id FROM households")["id"])
+    cards = acctviews.group_cards(db.query_one("SELECT id FROM households")["id"], accounts, None)
+    counted = networth.totals(accounts)
+    assert sum(c["total_cents"] for c in cards if c["kind"] == "asset") == counted["assets"]
+    assert sum(c["total_cents"] for c in cards if c["kind"] == "liability") == counted["liabilities"]
+    # The institution is still printed, as the row's subtitle.
+    assert "Chase" in page and "Fidelity" in page
 
 
 def test_real_estate_is_an_asset_type():
