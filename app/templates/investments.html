@@ -219,7 +219,7 @@
       {% endfor %}
     </div>
     <p class="field-hint bt-note">
-      {% if comparison.basis_note %}Backtested: {{ comparison.basis_note }}{% else %}Backtested with today's holdings, priced backwards{% endif %}.
+      Backtested with today’s holdings, priced backwards — contributions, sales and option marks are not modelled.
       Benchmark closes are real market data from the cached feed and each chip says how old its last close is;
       a benchmark with no history reads “no data” rather than being drawn.
     </p>
