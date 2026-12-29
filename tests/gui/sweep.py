@@ -108,6 +108,18 @@ PAGES: list[tuple[str, str]] = [
     ("What's new", "/whats-new"),
 ]
 
+# Two settings screens exist only in the desktop product: the bank-keys form
+# (`features.bank_keys_screen`) and the desktop LAN card (`features.desktop_lan`). The
+# home edition answers 404 for both on purpose, so a static page list has to gate them
+# or the home run reports its own design as a failure.
+DESKTOP_ONLY = {"/settings/plaid", "/settings/desktop"}
+
+
+def pages_for(edition: str) -> list[tuple[str, str]]:
+    if edition == "desktop":
+        return list(PAGES)
+    return [p for p in PAGES if p[1] not in DESKTOP_ONLY]
+
 OLD_URLS = ["/dashboard", "/portfolio", "/performance", "/retirement", "/forecast",
             "/networth", "/cash-flow", "/budget/plan", "/categories", "/rules",
             "/import", "/bills", "/settings?tab=bank", "/settings?tab=manage",
@@ -391,7 +403,7 @@ def main() -> int:
                     page.call("Network.setCookie", name="bs_session", value=token,
                               url=server.url + "/", path="/", httpOnly=True)
                     page.call("Network.deleteCookies", name="bs_privacy", url=server.url + "/")
-                    for label, template in PAGES:
+                    for label, template in pages_for(args.edition):
                         path = template.format(**fills)
                         url = server.url + path
                         record = {"page": label, "path": path, "width": width, "theme": theme}
@@ -433,7 +445,7 @@ def main() -> int:
                 page.call("Emulation.setDeviceMetricsOverride", width=1440, height=900,
                           deviceScaleFactor=1, mobile=False)
                 page.call("Emulation.setTouchEmulationEnabled", enabled=False)
-                for label, template in PAGES:
+                for label, template in pages_for(args.edition):
                     path = template.format(**fills)
                     try:
                         page.goto(server.url + path, timeout=25)
@@ -455,13 +467,13 @@ def main() -> int:
                 r = client.get(path)
                 old.append({"path": path, "status": r.status_code,
                             "location": r.headers.get("location", "")})
-            for label, template in PAGES:
+            for label, template in pages_for(args.edition):
                 path = template.format(**fills)
                 r = client.get(path)
                 statuses.append({"page": label, "path": path, "status": r.status_code})
         summary = {
             "edition": args.edition,
-            "pages": len(PAGES),
+            "pages": len(pages_for(args.edition)),
             "loads": len(results),
             "failed": [r for r in results if r.get("status") not in (200, "skipped-empty")],
             "skipped_empty": [r for r in results if r.get("status") == "skipped-empty"],
