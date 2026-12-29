@@ -20,6 +20,9 @@
 {% if request.query_params.get('error') == 'balance' %}
 <div class="alert alert-error" role="alert">That balance doesn't look like a number.</div>
 {% endif %}
+{% if request.query_params.get('error') == 'price' %}
+<div class="alert alert-error" role="alert">The bitcoin price feed is unavailable, so the dollar value could not be worked out. Nothing changed — try again in a minute.</div>
+{% endif %}
 {% if request.query_params.get('error') == 'fields' %}
 <div class="alert alert-error" role="alert">Name and type are required.</div>
 {% endif %}
@@ -37,6 +40,12 @@
     {% if account.manual_balance_as_of %}Updated {{ account.manual_balance_as_of }}{% else %}No balance set yet{% endif %}
     {% if not account.include_in_net_worth %} · excluded from net worth{% endif %}
   </p>
+
+  {% if account.plaid_item_id %}
+  <p class="sub"><span class="chip chip-muted">Connected</span>
+    This balance comes from {{ account.institution or 'your institution' }}. A figure you type here is a
+    temporary override: <strong>the next sync replaces it</strong> with the institution's balance.</p>
+  {% endif %}
 
   <form method="post" action="/accounts/{{ account.id }}/balance" class="inline-edit">
     <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -85,6 +94,13 @@
         <option value="roth" {% if account.tax_treatment == 'roth' %}selected{% endif %}>Roth — tax free</option>
         <option value="hsa" {% if account.tax_treatment == 'hsa' %}selected{% endif %}>HSA</option>
         <option value="cash" {% if account.tax_treatment == 'cash' %}selected{% endif %}>Cash</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="eowner">Person</label>
+      <select class="input" id="eowner" name="owner_person">
+        <option value="1" {% if (account.owner_person or 1) == 1 %}selected{% endif %}>Person 1</option>
+        <option value="2" {% if account.owner_person == 2 %}selected{% endif %}>Person 2</option>
       </select>
     </div>
     <div class="field">

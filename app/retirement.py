@@ -30,6 +30,8 @@ from . import alerts, db, money, networth, portfolio, reports
 
 ZERO = Decimal("0")
 HALF = Decimal("0.5")
+# IRC §72(t): an additional 10% on taxable pre-tax withdrawals before age 59½.
+EARLY_PENALTY = Decimal("0.10")
 
 PLAN_KEY = "retirement_plan"
 
@@ -176,7 +178,7 @@ def _sanitize(plan: dict) -> dict:
     birth year of 1800 must never reach the engine — the loop would either crash or
     run for centuries.
     """
-    this_year = date.today().year
+    this_year = db.local_today().year
     plan["spending"] = _num(plan.get("spending"), 0.0, 0, 1e9)
     plan["return_pct"] = _num(plan.get("return_pct"), 6.0, -50, 30)
     plan["return_volatility_pct"] = _num(plan.get("return_volatility_pct"), 15.0, 0, 80)
@@ -371,6 +373,9 @@ def plan_accounts(household_id: int, plan: dict | None = None) -> list[dict]:
             "value_cents": value,
             "basis_cents": max(0, min(basis, value)),
             "tax_class": TAX_CLASS[ptype],
+            # Whose money it is decides whose RMD age applies. Accounts default to the
+            # first person; the account form can name the other owner.
+            "person": int(account.get("owner_person") or 1),
         })
     out.sort(key=lambda a: (WITHDRAWAL_ORDER.index(a["type"]), -a["value_cents"]))
     return out
@@ -485,7 +490,7 @@ def project(household_id: int, plan: dict | None = None, today: date | None = No
     """Run the plan once. `return_overrides` swaps the flat return for a per-year path,
     which is what the Monte Carlo harness uses; `rows` skips re-reading the accounts."""
     plan = plan or load_plan(household_id)
-    today = today or date.today()
+    today = today or db.local_today()
     # Keep each person welded to their own income and Social Security: filtering the
     # people alone would slide person 2's salary onto person 1 when only one has a birth year.
     pairs = [(person, plan["income"][i], plan["ss"][i])
@@ -500,8 +505,13 @@ def project(household_id: int, plan: dict | None = None, today: date | None = No
         return {"ready": False, "reason": "No investable accounts found yet.", "accounts": []}
 
     births = [int(p["birth_year"]) for p in people]
+    slots = [i + 1 for i, person in enumerate(plan["people"]) if person.get("birth_year")]
+    birth_by_slot = dict(zip(slots, births))
     retire_years = [int(p["birth_year"]) + int(p.get("retire_age") or 65) for p in people]
-    sim = [SimAccount(row, 0, births[0]) for row in rows]   # household accounts, primary owner
+    # An account belongs to a person; its RMD start age comes from that person's birth
+    # year, not from whoever happens to be first in the plan.
+    sim = [SimAccount(row, int(row.get("person") or 1),
+                      birth_by_slot.get(int(row.get("person") or 1), births[0])) for row in rows]
 
     incomes = [income for _, income, _ in pairs]
     ss = [benefit for _, _, benefit in pairs]
@@ -564,10 +574,11 @@ def project(household_id: int, plan: dict | None = None, today: date | None = No
         row = {"year": year, "age1": ages[0], "age2": ages[-1] if len(ages) > 1 else None,
                "employment": ZERO, "ss": ZERO, "pension": ZERO, "spending": ZERO,
                "withdrawn": ZERO, "tax": ZERO, "retired": all(retired),
-               "rmd": ZERO, "conversion": ZERO, "early": False}
+               "rmd": ZERO, "conversion": ZERO, "early": False, "penalty": ZERO}
 
         # 1. Salary while working (401(k) employee + match flows into the same account)
         deferrals = ZERO
+        saved = ZERO
         for i, person in enumerate(people):
             if retired[i]:
                 continue
@@ -589,6 +600,8 @@ def project(household_id: int, plan: dict | None = None, today: date | None = No
                 target.value += contribution + match
                 flows[target.id] += contribution + match
             # Post-tax savings land in the account you name, else the first brokerage.
+            # The money is a transfer out of the paycheck, so the surplus below must not
+            # count it a second time.
             savings = Decimal(str(incomes[i].get("savings_monthly") or 0)) * 12
             if savings > 0:
                 dest = next((a for a in sim if a.id == savings_ids[i]), None) or \
@@ -596,12 +609,14 @@ def project(household_id: int, plan: dict | None = None, today: date | None = No
                 if dest:
                     dest.value += savings
                     flows[dest.id] += savings
+                    saved += savings
 
-        # 2. Social Security + pension
+        # 2. Social Security + pension. The plan stores the PIA as a *monthly* benefit
+        # (the statement figure); the year's row is annual, so it is ×12 like the pension.
         for i, person in enumerate(people):
             claim = int(ss[i].get("claim_age") or 67)
             if ages[i] >= claim:
-                row["ss"] += ss_benefit(Decimal(str(ss[i].get("pia") or 0)), claim, year)
+                row["ss"] += ss_benefit(Decimal(str(ss[i].get("pia") or 0)), claim, year) * 12
         if pension_monthly > 0 and any(age >= pension_age for age in ages):
             row["pension"] = pension_monthly * 12
 
@@ -647,43 +662,52 @@ def project(household_id: int, plan: dict | None = None, today: date | None = No
 
         # 6. Shortfall + taxes
         def drain(amount_needed: Decimal):
-            gains = pretax = ZERO
+            """Pull from the accounts in withdrawal order; 10% on pre-59½ pretax money."""
+            gains = pretax = penalty = ZERO
             for account in sorted(sim, key=lambda a: WITHDRAWAL_ORDER.index(a.type)):
                 if amount_needed <= 0:
                     break
                 actual, gain, px = account.withdraw(amount_needed)
                 if px > 0 and (year - account.birth_year) < 60:
+                    # 59½ is the line; a whole-year age below 60 covers the gap year.
                     row["early"] = True
+                    penalty += px * EARLY_PENALTY
                 if actual > 0:
                     flows[account.id] -= actual
                     amount_needed -= actual
                     gains += gain
                     pretax += px
-            return gains, pretax
+            return gains, pretax, penalty
 
         external = row["employment"] + row["ss"] + row["pension"]
-        gains = pretax = ZERO
+        gains = pretax = penalty = ZERO
         if spending - external > 0:
-            gains, pretax = drain(spending - external)
+            gains, pretax, penalty = drain(spending - external)
         tax = household_tax(row["employment"], pretax + taxable_rmd, row["conversion"],
                             row["pension"], row["ss"], gains, deferrals,
                             sum(1 for a in ages if a >= 65), state_pct)
+        tax_total = tax["total"] + penalty
         surplus = max(ZERO, external - spending)
-        shortfall = tax["total"] - surplus
+        shortfall = tax_total - surplus
         if shortfall > 0:
-            g2, p2 = drain(shortfall)
+            g2, p2, pen2 = drain(shortfall)
             gains += g2
             pretax += p2
+            penalty += pen2
             tax = household_tax(row["employment"], pretax + taxable_rmd, row["conversion"],
                                 row["pension"], row["ss"], gains, deferrals,
                                 sum(1 for a in ages if a >= 65), state_pct)
+            tax_total = tax["total"] + penalty
         row["withdrawn"] = gains + pretax
-        row["tax"] = tax["total"]
+        row["tax"] = tax_total
+        row["penalty"] = penalty
 
         # Money you earn but don't spend has to go somewhere — it used to evaporate,
         # which understated every plan where income outruns spending.
-        # A 401(k) deferral is already in the account, not in the checking account.
-        leftover = external - spending - row["tax"] - deferrals
+        # A 401(k) deferral is already in the account, not in the checking account, and
+        # post-tax savings have already been deposited above: both are transfers, so
+        # neither is surplus.
+        leftover = external - spending - row["tax"] - deferrals - saved
         if leftover > 0:
             dest = next((a for a in sim if a.id == savings_ids[0]), None) or \
                    next((a for a in sim if a.type == "brokerage"), None) or \
@@ -715,7 +739,8 @@ def project(household_id: int, plan: dict | None = None, today: date | None = No
         years.append(row)
 
     for row in years:
-        for key in ("employment", "ss", "pension", "rmd", "conversion", "spending", "withdrawn", "tax"):
+        for key in ("employment", "ss", "pension", "rmd", "conversion", "spending", "withdrawn", "tax",
+                    "penalty"):
             row[f"{key}_cents"] = int(round(row.pop(key) * 100))
 
     values = [row["portfolio_cents"] for row in years] or [0]
@@ -771,7 +796,7 @@ def cached_monte_carlo(household_id: int, plan: dict | None = None, runs: int = 
     plan = plan or load_plan(household_id)
     rows = plan_accounts(household_id, plan)
     payload = json.dumps({"hid": household_id, "plan": plan, "rows": rows, "runs": runs,
-                          "day": date.today().isoformat()}, sort_keys=True, default=str)
+                          "day": db.local_today().isoformat()}, sort_keys=True, default=str)
     key = hashlib.sha256(payload.encode()).hexdigest()
     now = time.time()
     hit = _MC_CACHE.get(key)
@@ -848,7 +873,9 @@ def monte_carlo(household_id: int, plan: dict | None = None, runs: int = 1000,
     rows = rows if rows is not None else plan_accounts(household_id, plan)
     years = [row["year"] for row in base["years"]]
     mean = max(float(plan["return_pct"]) / 100, -0.99)
-    vol = float(plan.get("return_volatility_pct") or 15) / 100
+    # Zero is a real answer: `or 15` here made a 0% volatility plan draw 15% shocks.
+    _vol = plan.get("return_volatility_pct")
+    vol = float(15 if _vol is None or _vol == "" else _vol) / 100
     if vol > 0:
         sigma = math.sqrt(math.log(1 + (vol / (1 + mean)) ** 2))
         mu = math.log(1 + mean) - sigma * sigma / 2

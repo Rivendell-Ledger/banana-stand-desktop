@@ -67,33 +67,50 @@ def get_account(household_id: int, account_id: int) -> dict | None:
 
 
 def totals(accounts: list[dict]) -> dict:
-    assets = sum(a["current_balance_cents"] for a in accounts if not a["is_liability"] and a["include_in_net_worth"])
-    liabilities = sum(a["current_balance_cents"] for a in accounts if a["is_liability"] and a["include_in_net_worth"])
+    counted = [a for a in accounts if a["include_in_net_worth"]]
+    assets = sum(a["current_balance_cents"] for a in counted if not a["is_liability"])
+    liabilities = sum(a["current_balance_cents"] for a in counted if a["is_liability"])
     return {
         "assets": assets,
         "liabilities": liabilities,
         "net": assets - liabilities,
-        "asset_count": sum(1 for a in accounts if not a["is_liability"]),
-        "liability_count": sum(1 for a in accounts if a["is_liability"]),
+        # The counts describe the summed set: an account excluded from net worth is
+        # not one of the accounts the totals are built from.
+        "asset_count": sum(1 for a in counted if not a["is_liability"]),
+        "liability_count": sum(1 for a in counted if a["is_liability"]),
     }
 
 
-def record_balance(account_id: int, balance_cents: int, as_of: str | None = None, source: str = "manual") -> None:
-    as_of = as_of or date.today().isoformat()
+def excluded(accounts: list[dict]) -> dict:
+    """Live accounts the balance sheet shows but the totals leave out."""
+    rows = [a for a in accounts if not a["include_in_net_worth"]]
+    return {
+        "count": len(rows),
+        "assets": sum(a["current_balance_cents"] for a in rows if not a["is_liability"]),
+        "liabilities": sum(a["current_balance_cents"] for a in rows if a["is_liability"]),
+        "accounts": rows,
+    }
+
+
+def record_balance(account_id: int, balance_cents: int, as_of: str | None = None, source: str = "manual",
+                   available_cents: int | None = None) -> None:
+    as_of = as_of or db.local_today().isoformat()
     db.execute(
         """
         INSERT INTO account_balances(account_id, as_of_date, balance_cents, available_cents, source, created_at)
         VALUES (?,?,?,?,?,?)
         ON CONFLICT(account_id, as_of_date)
-        DO UPDATE SET balance_cents = excluded.balance_cents, source = excluded.source
+        DO UPDATE SET balance_cents = excluded.balance_cents,
+                      available_cents = excluded.available_cents,
+                      source = excluded.source
         """,
-        (account_id, as_of, balance_cents, None, source, db.utcnow()),
+        (account_id, as_of, balance_cents, available_cents, source, db.utcnow()),
     )
 
 
 def recalc(household_id: int, as_of: str | None = None) -> dict:
     """Recompute the household net worth snapshot for a date. Idempotent."""
-    as_of = as_of or date.today().isoformat()
+    as_of = as_of or db.local_today().isoformat()
     accounts = list_accounts(household_id)
     t = totals(accounts)
     db.execute(
@@ -117,29 +134,49 @@ def snapshot(household_id: int, as_of: str | None = None) -> dict:
     moments someone happened to look, and an evening's balance updates can land after one.
     Idempotent — re-running for the same date updates the row in place.
     """
-    as_of = as_of or date.today().isoformat()
+    as_of = as_of or db.local_today().isoformat()
     accounts = list_accounts(household_id)
     for account in accounts:
-        record_balance(account["id"], account["current_balance_cents"], as_of=as_of, source="nightly")
+        record_balance(account["id"], account["current_balance_cents"], as_of=as_of, source="nightly",
+                       available_cents=account.get("available_balance_cents"))
     result = recalc(household_id, as_of)
     result["accounts"] = len(accounts)
     result["as_of"] = as_of
     return result
 
 
-def series(household_id: int, limit: int = 400) -> list[dict]:
+def series(household_id: int, limit: int | None = None) -> list[dict]:
+    """Every snapshot, oldest first. `limit` decimates for drawing, never for math."""
     rows = db.query_all(
         "SELECT as_of_date, assets_cents, liabilities_cents, net_cents FROM net_worth_snapshots"
-        " WHERE household_id = ? ORDER BY as_of_date DESC LIMIT ?",
-        (household_id, limit),
+        " WHERE household_id = ? ORDER BY as_of_date",
+        (household_id,),
     )
     # A snapshot taken before the household had any accounts is not history: an
     # all-zero row would draw every chart up from the origin.
-    return [dict(r) for r in reversed(rows)
-            if r["assets_cents"] or r["liabilities_cents"]]
+    kept = [dict(r) for r in rows if r["assets_cents"] or r["liabilities_cents"]]
+    return decimate(kept, limit) if limit else kept
+
+
+def decimate(rows: list[dict], limit: int) -> list[dict]:
+    """Thin a series for the chart, keeping the first and last point.
+
+    "All time" must never quietly lose its oldest snapshot, so the whole history is
+    read and the *drawing* is sampled — every figure the page states still comes
+    from the full series.
+    """
+    if limit <= 2 or len(rows) <= limit:
+        return rows
+    step = (len(rows) - 1) / (limit - 1)
+    picks = {round(i * step) for i in range(limit)}
+    picks.add(len(rows) - 1)
+    return [rows[i] for i in sorted(picks)]
 
 
 RANGES: list[tuple[str, str]] = [("30d", "30D"), ("ytd", "YTD"), ("1y", "1Y"), ("3y", "3Y"), ("all", "All")]
+# Enough points for a 1100px chart; more snapshots than this are sampled, never dropped
+# from the figures.
+CHART_POINTS = 720
 RANGE_LABELS = {
     "30d": "over the last 30 days",
     "ytd": "year to date",
@@ -164,8 +201,9 @@ def _range_start(key: str, latest: date) -> date | None:
 def window(household_id: int, key: str = "30d") -> dict | None:
     """The series clipped to a standard frame, plus the change across that frame.
 
-    `partial` is true when history does not reach back to the frame's start yet, so
-    the UI can say "since Nov 21" instead of pretending to a full 30 days.
+    `partial` is true when history does not reach back to the frame's start, so
+    the UI can say "since Nov 21" instead of pretending to a full 30 days. The
+    change is always computed from the full series; only the drawing is sampled.
     """
     if key not in RANGE_LABELS:
         key = "30d"
@@ -190,11 +228,34 @@ def window(household_id: int, key: str = "30d") -> dict | None:
     # does, name the real date rather than claiming a full 30 days.
     gap = (base_date - start).days if start else 0
     return {
-        "key": key, "label": RANGE_LABELS[key], "rows": clipped,
+        "key": key, "label": RANGE_LABELS[key], "rows": decimate(clipped, CHART_POINTS),
         "from": base, "to": latest, "delta": delta, "pct": pct, "days": span,
         "partial": bool(start) and gap > 0,
         "approx": bool(start) and abs(gap) > 2,
+        # What the caption must say when the frame cannot be honoured.
+        "since": base["as_of_date"],
+        "frame_start": start.isoformat() if start else rows[0]["as_of_date"],
+        "history_start": rows[0]["as_of_date"],
+        "points": len(clipped),
     }
+
+
+def range_tabs(household_id: int, active: str) -> list[dict]:
+    """The range tabs, with the ones the history cannot honour marked unavailable.
+
+    Three tabs showing one identical number under three labels is worse than a
+    disabled tab: `available` is false whenever the frame starts before the first
+    snapshot, and the template renders those as plain text, not links.
+    """
+    tabs = []
+    for key, label in RANGES:
+        win = window(household_id, key)
+        tabs.append({
+            "key": key, "label": label,
+            "available": bool(win) and (key == "all" or not win["partial"]),
+            "active": key == active,
+        })
+    return tabs
 
 
 def change_since(household_id: int, days: int = 30) -> dict | None:

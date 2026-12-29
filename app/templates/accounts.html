@@ -27,6 +27,16 @@
   </div>
 </section>
 
+{% if excluded.count %}
+<p class="sub acct-excluded-note">
+  Not counted in the totals above: <strong>{{ excluded.count }}</strong>
+  account{{ '' if excluded.count == 1 else 's' }} worth
+  <strong>{{ (excluded.assets - excluded.liabilities)|money }}</strong>.
+  They are listed below with a “Not in net worth” chip — tick <em>Include in net worth</em> on an
+  account to count it.
+</p>
+{% endif %}
+
 {% if not accounts %}
 <section class="card empty-card">
   <h2>No accounts yet</h2>
@@ -49,6 +59,7 @@
         <span class="acct-meta">{{ 'Manual' if not a.institution }}{% if a.mask %} · ••{{ a.mask }}{% endif %}{% if a.units_sats is not none %} · {{ a.units_sats|btc }} BTC{% endif %}</span>
       </span>
       <span class="chip">{{ a.type_label }}</span>
+      {% if not a.include_in_net_worth %}<span class="chip chip-muted" title="This balance is not part of assets, liabilities or net worth">Not in net worth</span>{% endif %}
       <span class="acct-balance">{{ a.current_balance_cents|money }}</span>
     </a>
     {% endfor %}
@@ -74,6 +85,7 @@
         <span class="acct-meta">{{ 'Manual' if not a.institution }}{% if a.mask %} · ••{{ a.mask }}{% endif %}{% if a.units_sats is not none %} · {{ a.units_sats|btc }} BTC{% endif %}</span>
       </span>
       <span class="chip">{{ a.type_label }}</span>
+      {% if not a.include_in_net_worth %}<span class="chip chip-muted" title="This balance is not part of assets, liabilities or net worth">Not in net worth</span>{% endif %}
       <span class="acct-balance">{{ a.current_balance_cents|money }}</span>
     </a>
     {% endfor %}

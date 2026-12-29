@@ -80,8 +80,9 @@ def import_accounts(household_id: int, item_pk: int, choices: list[dict]) -> dic
             continue
 
         balance = cents((acct.get("balances") or {}).get("current"))
-        if local_type(acct) in networth.LIABILITY_TYPES:
-            balance = abs(balance)
+        # A liability is stored as a positive magnitude when money is owed, but an
+        # overpaid card reports a negative balance — that is a credit, not $200 more debt.
+        # Never abs() it.
         cur = db.execute(
             """INSERT INTO accounts(household_id, institution, name, mask, type, currency,
                    current_balance_cents, available_balance_cents, include_in_net_worth,
@@ -114,8 +115,7 @@ def refresh_balances(household_id: int, access_token: str) -> int:
         if row is None:
             continue
         balance = cents((acct.get("balances") or {}).get("current"))
-        if row["type"] in networth.LIABILITY_TYPES:
-            balance = abs(balance)
+        # Same rule as the link path: a negative balance on a liability is a credit.
         db.execute(
             "UPDATE accounts SET current_balance_cents = ?, available_balance_cents = ?,"
             " manual_balance_as_of = ?, updated_at = ? WHERE id = ?",

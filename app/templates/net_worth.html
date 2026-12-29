@@ -17,7 +17,11 @@
   <p class="sub">
     {% if change %}
       <span class="{{ 'up' if change.delta >= 0 else 'down' }}">{{ change.delta|money(signed=True) }} · {{ change.pct|pct }}</span>
+      {% if change.partial %}
+      <span class="muted">since {{ change.from.as_of_date|datefmt }} · {{ change.days }} day{{ '' if change.days == 1 else 's' }} of history (not {{ change.label }})</span>
+      {% else %}
       <span class="muted">{{ change.label }}</span>
+      {% endif %}
     {% elif series|length == 1 %}
       First snapshot today. The trend builds as balances change.
     {% else %}
@@ -25,9 +29,14 @@
     {% endif %}
   </p>
   <div class="chart-tabs range-tabs">
-    {% for key, label in ranges %}
-    <a class="chart-tab{% if key == range_key %} is-active{% endif %}"
-       href="/net-worth?range={{ key }}">{{ label }}</a>
+    {% for tab in range_tabs %}
+    {% if tab.available %}
+    <a class="chart-tab{% if tab.active %} is-active{% endif %}"
+       href="/net-worth?range={{ tab.key }}">{{ tab.label }}</a>
+    {% else %}
+    <span class="chart-tab is-disabled{% if tab.active %} is-active{% endif %}"
+          title="History starts {{ change.history_start|datefmt if change else 'today' }} — this range cannot be shown yet">{{ tab.label }}</span>
+    {% endif %}
     {% endfor %}
   </div>
 </section>

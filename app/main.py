@@ -643,6 +643,7 @@ def accounts_page(request: Request, archived: int = 0):
         asset_groups=networth.group_by_institution(assets),
         liability_groups=networth.group_by_institution(liabilities),
         totals=networth.totals(live),
+        excluded=networth.excluded(live),
         archived_view=bool(archived),
         archived_accounts=archived_accounts,
         archived_total=archived_total,
@@ -690,7 +691,12 @@ def account_create(
         if units_sats is None:
             return _account_form_error(request, 400, "Enter a bitcoin amount, like 0.125.", form)
         price = bitcoin.price_cents()
-        cents = bitcoin.usd_cents(units_sats, price) if price else 0
+        if not price:
+            return _account_form_error(
+                request, 503,
+                "The bitcoin price feed is unavailable, so the dollar value cannot be set. "
+                "Nothing was saved — try again in a minute.", form)
+        cents = bitcoin.usd_cents(units_sats, price)
     else:
         cents = money.parse_money(balance)
         if cents is None:
@@ -779,13 +785,17 @@ def account_set_balance(
         raise HTTPException(status_code=404)
     if not csrf_ok(request, csrf):
         return redirect(f"/accounts/{account_id}?error=balance")
-    today = date.today().isoformat()
+    today = db.local_today().isoformat()
     if networth.is_bitcoin(account["type"]):
         units_sats = money.parse_btc(balance)
         if units_sats is None:
             return redirect(f"/accounts/{account_id}?error=balance")
         price = bitcoin.price_cents()
-        cents = bitcoin.usd_cents(units_sats, price) if price else 0
+        if not price:
+            # Writing $0 here would value the position at nothing until the next good
+            # fetch; refuse the edit instead and leave the last good balance alone.
+            return redirect(f"/accounts/{account_id}?error=price")
+        cents = bitcoin.usd_cents(units_sats, price)
         db.execute(
             "UPDATE accounts SET current_balance_cents = ?, units_sats = ?, manual_balance_as_of = ?,"
             " updated_at = ? WHERE id = ?",
@@ -820,6 +830,7 @@ def account_edit(
     include_budget: str = Form(""),
     include_portfolio: str = Form(""),
     tax_treatment: str = Form(""),
+    owner_person: str = Form("1"),
 ):
     user = _require_or_redirect(request)
     if user is None:
@@ -847,17 +858,19 @@ def account_edit(
     else:
         units_sats = None
     tax = tax_treatment if tax_treatment in retirement.TAX_TREATMENTS else ""
+    owner = int(owner_person) if owner_person in ("1", "2") else 1
     db.execute(
         """UPDATE accounts SET name = ?, institution = ?, mask = ?, type = ?, credit_limit_cents = ?,
                include_in_net_worth = ?, include_in_budget = ?, include_in_portfolio = ?,
-               current_balance_cents = ?, units_sats = ?, tax_treatment = ?, updated_at = ?
+               current_balance_cents = ?, units_sats = ?, tax_treatment = ?, owner_person = ?,
+               updated_at = ?
                WHERE id = ?""",
         (name.strip(), institution.strip() or None,
          ("".join(ch for ch in mask if ch.isdigit())[-4:] or None), type, limit_cents,
          1 if include_net else 0,
          1 if include_budget else 0,
          1 if include_portfolio and networth.TYPE_GROUPS[type] == "asset" else 0,
-         cents, units_sats, tax, db.utcnow(), account_id),
+         cents, units_sats, tax, owner, db.utcnow(), account_id),
     )
     networth.recalc(user["household_id"])
     audit("account.edited", request, user, account_id=account_id)
@@ -912,6 +925,7 @@ def net_worth_page(request: Request):
         series=rows,
         change=win,
         ranges=networth.RANGES,
+        range_tabs=networth.range_tabs(user["household_id"], win["key"] if win else "30d"),
         range_key=win["key"] if win else "30d",
         chart=networth.sparkline_points(rows),
         charts=networth.chart_geometry(rows) if len(rows) > 1 else {},
@@ -3212,6 +3226,7 @@ def portfolio_page(request: Request):
     _refresh_btc(hid)
     rows = portfolio.holdings(hid)
     rows += portfolio.account_value_rows(hid, rows)
+    opts = portfolio.options(hid)
     return render(
         request, "portfolio.html",
         rows=rows,
@@ -3222,8 +3237,12 @@ def portfolio_page(request: Request):
         by_account=portfolio.allocation(rows, "account_name"),
         accounts=portfolio.investment_accounts(hid),
         all_accounts=networth.list_accounts(hid),
-        opts=portfolio.options(hid),
-        opt_summary=portfolio.option_summary(portfolio.options(hid)),
+        opts=opts,
+        opt_summary=portfolio.option_summary(opts),
+        # The money-weighted return is only honest when the contribution history covers
+        # the cost basis; `flows_cover_cost` is what the card checks before printing it.
+        perf=portfolio.performance(hid, rows),
+        flows=portfolio.list_flows(hid),
         kinds=portfolio.KINDS,
         today=db.local_now().date().isoformat(),
         saved=request.query_params.get("saved"),
@@ -3242,7 +3261,9 @@ def portfolio_add(request: Request, csrf: str = Form(""), account_id: str = Form
     try:
         if not account_id.isdigit():
             raise ValueError("Pick an account.")
-        qty = money.parse_quantity(quantity) if hasattr(money, "parse_quantity") else float(quantity or 0)
+        qty = money.parse_shares(quantity)
+        if qty is None:
+            raise ValueError("Enter a quantity.")
         portfolio.add_holding(
             user["household_id"], int(account_id), symbol, qty,
             money.parse_money(cost_basis) or 0, money.parse_money(price) or 0,
@@ -3263,6 +3284,7 @@ async def portfolio_save(request: Request):
     if not csrf_ok(request, str(form.get("csrf") or "")):
         return redirect("/portfolio?error=csrf")
     hid = user["household_id"]
+    errors = []
     for key in form.keys():
         if not key.startswith("qty_"):
             continue
@@ -3274,11 +3296,19 @@ async def portfolio_save(request: Request):
         qty_raw = str(form.get(key) or "").strip()
         price_raw = str(form.get(f"price_{holding_id}") or "").strip()
         try:
-            qty = float(qty_raw) if qty_raw else None
+            # Empty leaves the value alone; a pasted "nan" or "inf" is a form error,
+            # never a 500 from a NOT NULL constraint.
+            qty = money.parse_shares(qty_raw)
             price = money.parse_money(price_raw) if price_raw else None
-        except ValueError:
+        except ValueError as exc:
+            errors.append(str(exc))
             continue
-        portfolio.update_holding(hid, holding_id, quantity=qty, price_cents=price)
+        try:
+            portfolio.update_holding(hid, holding_id, quantity=qty, price_cents=price)
+        except ValueError as exc:
+            errors.append(str(exc))
+    if errors:
+        return redirect(f"/portfolio?error={errors[0].replace(' ', '+')}")
     return redirect("/portfolio?saved=1")
 
 

@@ -8,7 +8,7 @@
   <div>
     <h1>Performance</h1>
     <p class="sub">
-      {% if perf %}{{ perf.start|datefmt_year }} → {{ perf.end|datefmt_year }} · {{ perf.days }} sessions · {{ perf.symbols }} symbols
+      {% if perf %}{{ perf.start|datefmt_year }} → {{ perf.end|datefmt_year }} · {{ perf.days }} sessions · {{ perf.symbols }} symbols · closes to {{ perf.as_of|datefmt_year }}
       {% else %}How the portfolio has tracked the market{% endif %}
     </p>
   </div>
@@ -34,10 +34,12 @@
   <div class="total">
     <p class="label">Investments</p>
     <p class="total-figure">{{ perf.value_cents|money }}</p>
+    <p class="field-hint">Same total as Portfolio, today</p>
   </div>
   <div class="total">
     <p class="label">Investments return</p>
     <p class="total-figure {{ 'pos' if invest.change_pct >= 0 else 'neg' }}">{{ '%+.1f%%'|format(invest.change_pct) }}</p>
+    <p class="field-hint">Since {{ perf.start|datefmt }} · {{ perf.basis_note }}</p>
   </div>
   {% for line in perf.lines[1:] %}
   <div class="total">

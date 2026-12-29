@@ -6,9 +6,9 @@ from app import portfolio
 
 def test_holdings_are_grouped_by_account_with_subtotals():
     rows = [
-        {"account_name": "Roth", "symbol": "SPY", "value_cents": 100, "gain_cents": 10},
-        {"account_name": "IRA", "symbol": "NVDA", "value_cents": 200, "gain_cents": -5},
-        {"account_name": "Roth", "symbol": "TSM", "value_cents": 50, "gain_cents": 1},
+        {"account_id": 1, "account_name": "Roth", "symbol": "SPY", "value_cents": 100, "gain_cents": 10},
+        {"account_id": 2, "account_name": "IRA", "symbol": "NVDA", "value_cents": 200, "gain_cents": -5},
+        {"account_id": 1, "account_name": "Roth", "symbol": "TSM", "value_cents": 50, "gain_cents": 1},
     ]
     groups = portfolio.group_by_account(rows)
 
@@ -17,6 +17,19 @@ def test_holdings_are_grouped_by_account_with_subtotals():
     assert groups[1]["value_cents"] == 150
     assert groups[1]["gain_cents"] == 11
     assert [r["symbol"] for r in groups[1]["rows"]] == ["SPY", "TSM"]
+
+
+def test_two_accounts_with_the_same_name_stay_two_groups():
+    """The group key is the account, not its label (Z3-26)."""
+    rows = [
+        {"account_id": 7, "account_name": "Brokerage", "symbol": "SPY", "value_cents": 100, "gain_cents": 0},
+        {"account_id": 9, "account_name": "Brokerage", "symbol": "QQQ", "value_cents": 300, "gain_cents": 0},
+    ]
+    groups = portfolio.group_by_account(rows)
+
+    assert len(groups) == 2
+    assert [g["account_id"] for g in groups] == [7, 9]
+    assert [g["value_cents"] for g in groups] == [100, 300]
 
 
 def test_group_by_account_on_an_empty_book():

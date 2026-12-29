@@ -6,7 +6,7 @@ import sqlite3
 import sys
 import threading
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -30,6 +30,24 @@ def utcnow() -> str:
 
 def local_now() -> datetime:
     return datetime.now(ZoneInfo(config.TIMEZONE))
+
+
+def local_today() -> date:
+    """The household's calendar day. Every day boundary in the app uses this."""
+    return local_now().date()
+
+
+def local_date_of(stamp: str | None) -> date | None:
+    """A stored UTC timestamp's calendar day in the household's timezone."""
+    if not stamp:
+        return None
+    try:
+        parsed = datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:          # legacy rows without an offset are UTC
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(ZoneInfo(config.TIMEZONE)).date()
 
 
 def _new_connection() -> sqlite3.Connection:

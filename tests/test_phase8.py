@@ -376,7 +376,9 @@ def test_performance_curve_indexes_investments_against_both_benchmarks(client, m
     assert curve["lines"][0]["change_pct"] == 21.0
     assert curve["lines"][1]["change_pct"] == 2.0
     assert curve["lines"][2]["change_pct"] == 3.0
-    assert curve["value_cents"] == 24200
+    # The card's dollar total is today's portfolio valuation, not the last close: the
+    # two pages must quote one number (Z3-10). Scaling preserves the 21% shape.
+    assert curve["value_cents"] == 20000
     page = client.get("/performance").text
     assert "Investments vs the market" in page and "perf-gspc" in page
 
@@ -562,7 +564,9 @@ def test_post_tax_savings_land_in_the_named_account(client):
 
     hid, account = setup_household(client)
     db.execute("UPDATE accounts SET type = 'brokerage', name = 'Brokerage' WHERE id = ?", (account,))
-    plan = _solo_plan(hid, adjustments=[])
+    # All of the salary is spent, so the only money that moves into the account is the
+    # post-tax savings — and it moves once (Z3-02).
+    plan = _solo_plan(hid, adjustments=[], spending=100000)
     plan["income"][0].update(gross=100000, savings_monthly=500, savings_account_id=account)
     with_savings = retirement.project(hid, plan)
     plan["income"][0]["savings_monthly"] = 0

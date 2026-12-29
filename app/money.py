@@ -1,6 +1,7 @@
 """Money parsing and formatting. All values are integer cents."""
 from __future__ import annotations
 
+import math
 import re
 
 # Integer part with optional comma grouping, then at most two decimal places.
@@ -139,8 +140,28 @@ def parse_quantity(value: str) -> float:
         qty = float(text)
     except ValueError as exc:
         raise ValueError("That quantity is not a number.") from exc
+    if not math.isfinite(qty):
+        raise ValueError("That quantity is not a number.")
     if qty < 0:
         raise ValueError("Quantity cannot be negative.")
+    return qty
+
+
+def parse_shares(value: str | None) -> float | None:
+    """A holding's share count. A negative number is a short, which is real.
+
+    Empty means "leave it alone"; `nan`/`inf` and absurd magnitudes are refused, so a
+    pasted value cannot reach SQLite as NULL or blow up the valuation.
+    """
+    text = (value or "").strip().replace(",", "").replace("$", "")
+    if not text:
+        return None
+    try:
+        qty = float(text)
+    except ValueError as exc:
+        raise ValueError("That quantity is not a number.") from exc
+    if not math.isfinite(qty) or abs(qty) > 1_000_000_000:
+        raise ValueError("That quantity is not a number.")
     return qty
 
 

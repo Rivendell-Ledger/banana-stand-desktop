@@ -256,7 +256,7 @@
       <div class="field">
         <label for="pia{{ i + 1 }}">Person {{ i + 1 }} SS at FRA / month</label>
         <input class="input" id="pia{{ i + 1 }}" name="ss_pia{{ i + 1 }}" inputmode="decimal" value="{{ '%.2f'|format(s.pia or 0) }}">
-        {% if i == 0 %}<p class="field-hint">The monthly amount at <strong>full retirement age</strong> — the figure on your Social Security statement. Claiming earlier reduces it, later increases it.</p>{% endif %}
+        {% if i == 0 %}<p class="field-hint">The monthly amount at <strong>full retirement age</strong> — the figure on your Social Security statement. The projection turns it into a year (×12). Claiming earlier reduces it, later increases it.</p>{% endif %}
       </div>
       <div class="field">
         <label for="claim{{ i + 1 }}">Claim age (62–70)</label>
@@ -470,7 +470,7 @@
         {% for y in result.years %}
         <tr class="{% if not result.succeeded and y.year == result.fail_year %}is-over{% endif %}">
           <td data-label="Year"><b>{{ y.year }}</b>
-            {% if y.early %}<span class="chip chip-pending" title="Pre-tax money taken before 59½">early</span>{% endif %}
+            {% if y.early %}<span class="chip chip-pending" title="Pre-tax money taken before 59½ — the 10% early-withdrawal penalty is included in Tax">early +10%</span>{% endif %}
             {% if y.conversion_cents %}<span class="chip chip-muted" title="Traditional to Roth">Roth {{ y.conversion_cents|money }}</span>{% endif %}
           </td>
           <td data-label="Age">{{ y.age1 }}{% if y.age2 %} / {{ y.age2 }}{% endif %}</td>

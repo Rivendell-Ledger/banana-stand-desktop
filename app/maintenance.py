@@ -11,10 +11,10 @@ from pathlib import Path
 
 from . import config, db
 
-CORE_TABLES = [
-    "households", "users", "accounts", "transactions", "categories", "category_rules",
-    "budgets", "recurring", "holdings", "option_positions", "goals", "net_worth_snapshots",
-]
+# Writes that legitimately continue while a drill runs: the copy is taken, then the
+# live database logs the request that asked for the drill. They are compared and
+# reported, but a difference there is not a bad backup.
+VOLATILE_TABLES = {"audit_log", "sessions"}
 
 
 def _connect_ro(path: Path) -> sqlite3.Connection:
@@ -23,15 +23,25 @@ def _connect_ro(path: Path) -> sqlite3.Connection:
     return conn
 
 
+def table_names(path: Path | None = None) -> list[str]:
+    """Every user table in the file — the whole thing a restore has to bring back."""
+    path = Path(path or config.DB_PATH)
+    conn = _connect_ro(path)
+    try:
+        return [r["name"] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+            " AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+    finally:
+        conn.close()
+
+
 def counts(path: Path | None = None) -> dict[str, int]:
     path = Path(path or config.DB_PATH)
     conn = _connect_ro(path)
     try:
-        existing = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         out = {}
-        for table in CORE_TABLES:
-            if table in existing:
-                out[table] = conn.execute(f"SELECT COUNT(*) AS n FROM {table}").fetchone()["n"]
+        for table in table_names(path):
+            out[table] = conn.execute(f'SELECT COUNT(*) AS n FROM "{table}"').fetchone()["n"]
         return out
     finally:
         conn.close()
@@ -44,14 +54,18 @@ def verify(path: Path | str) -> dict:
     try:
         conn = _connect_ro(path)
         integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+        # A file can pass integrity_check and still hold rows pointing at missing
+        # parents; foreign_key_check is the only thing that looks.
+        fk_rows = conn.execute("PRAGMA foreign_key_check").fetchall()
         migrations = conn.execute("SELECT COUNT(*) AS n FROM schema_migrations").fetchone()["n"] \
             if conn.execute("SELECT name FROM sqlite_master WHERE name = 'schema_migrations'").fetchone() else 0
         conn.close()
     except sqlite3.DatabaseError as exc:
         return {"ok": False, "error": str(exc), "path": str(path)}
     return {
-        "ok": integrity == "ok",
+        "ok": integrity == "ok" and not fk_rows,
         "integrity": integrity,
+        "foreign_key_violations": len(fk_rows),
         "migrations": migrations,
         "counts": counts(path),
         "bytes": path.stat().st_size,
@@ -94,12 +108,21 @@ def drill(keep: bool = False) -> dict:
         check = verify(copy)
         live = counts()
         copied = check.get("counts", {})
-        mismatches = {t: (live.get(t), copied.get(t)) for t in live if live.get(t) != copied.get(t)}
+        # Every table, and the drift allowance is applied rather than printed: the two
+        # tables the running app keeps writing are reported separately.
+        drifted = {t: (live.get(t), copied.get(t)) for t in live
+                   if live.get(t) != copied.get(t) and t in VOLATILE_TABLES}
+        missing = {t: (live.get(t), copied.get(t)) for t in live if t not in copied}
+        mismatches = {t: (live.get(t), copied.get(t)) for t in live
+                      if live.get(t) != copied.get(t) and t not in VOLATILE_TABLES}
         return {
-            "ok": bool(check.get("ok")) and not mismatches,
+            "ok": bool(check.get("ok")) and not mismatches and not missing,
             "integrity": check.get("integrity"),
+            "foreign_key_violations": check.get("foreign_key_violations"),
             "mismatches": mismatches,
-            "allowed_drift": ["audit_log", "sessions"],   # writes that legitimately continue
+            "missing_tables": missing,
+            "drifted": drifted,
+            "tables_compared": len(live),
             "counts": copied,
             "bytes": check.get("bytes"),
             "path": str(copy),
@@ -147,8 +170,21 @@ def restore_from(src: Path | str, target: Path | None = None, pre_backup: bool =
     except OSError:
         pass
     db.reset_connections()
+    # The copy is not a restore until the restored file itself passes. Re-verify it and
+    # compare every table; the pre-restore snapshot is what makes a failure recoverable.
+    after = verify(target)
+    restored_counts = after.get("counts", {})
+    source_counts = check.get("counts", {})
+    if not after.get("ok") or restored_counts != source_counts:
+        return {"ok": False, "error": "restored file failed verification",
+                "integrity": after.get("integrity"),
+                "foreign_key_violations": after.get("foreign_key_violations"),
+                "mismatches": {t: (source_counts.get(t), restored_counts.get(t))
+                               for t in source_counts if source_counts.get(t) != restored_counts.get(t)},
+                "restored_from": str(src), "snapshot": str(snapshot) if snapshot else None}
     return {"ok": True, "restored_from": str(src), "snapshot": str(snapshot) if snapshot else None,
-            "counts": check.get("counts", {})}
+            "counts": restored_counts, "integrity": after.get("integrity"),
+            "foreign_key_violations": after.get("foreign_key_violations")}
 
 
 def purge(deleted_days: int = 90, audit_days: int = 365, dry_run: bool = False) -> dict:

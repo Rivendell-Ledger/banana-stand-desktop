@@ -25,14 +25,18 @@ def imports_dir() -> Path:
     return path
 
 
-def sweep_old_files(max_age_hours: int = 24) -> None:
+def sweep_old_files(max_age_hours: int = 24) -> int:
+    """Delete stale uploads and say how many went."""
     cutoff = datetime.now().timestamp() - max_age_hours * 3600
+    swept = 0
     for f in imports_dir().glob("*.csv"):
         try:
             if f.stat().st_mtime < cutoff:
                 f.unlink()
+                swept += 1
         except OSError:
             pass
+    return swept
 
 
 def save_upload(filename: str, content: bytes) -> str:

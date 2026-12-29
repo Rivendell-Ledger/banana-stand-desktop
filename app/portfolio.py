@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date
+import math
 
 from . import db, networth
 
@@ -56,7 +57,12 @@ def holdings(household_id: int) -> list[dict]:
         qty = float(item["quantity"] or 0)
         item["value_cents"] = int(round(qty * item["price_cents"]))
         item["gain_cents"] = item["value_cents"] - item["cost_basis_cents"]
-        item["gain_pct"] = (item["gain_cents"] / item["cost_basis_cents"] * 100) if item["cost_basis_cents"] else None
+        # A short position carries a negative cost basis (premium received). Dividing
+        # by the signed number would print a winner as a loser, so the denominator is
+        # the magnitude; the dollar gain keeps its sign.
+        basis = abs(int(item["cost_basis_cents"] or 0))
+        item["gain_pct"] = (item["gain_cents"] / basis * 100) if basis else None
+        item["is_short"] = qty < 0
         item["kind_label"] = KIND_LABELS.get(item["kind"], item["kind"].title())
         # A position typed into a connected account is there to watch, not to revalue
         # the account: the broker's balance already covers that money.
@@ -66,12 +72,18 @@ def holdings(household_id: int) -> list[dict]:
 
 
 def group_by_account(rows: list[dict]) -> list[dict]:
-    """Sections for the holdings table: one per account, alphabetically."""
-    groups: dict[str, dict] = {}
+    """Sections for the holdings table: one per account, alphabetically.
+
+    Keyed on the account id: two accounts that happen to share a display name are
+    still two balances, two subtotals and two freshness chips.
+    """
+    groups: dict[int, dict] = {}
     for row in rows:
+        key = row.get("account_id")
         group = groups.setdefault(
-            row["account_name"],
-            {"name": row["account_name"], "rows": [], "value_cents": 0, "gain_cents": 0},
+            key,
+            {"name": row["account_name"], "rows": [], "value_cents": 0, "gain_cents": 0,
+             "account_id": row.get("account_id")},
         )
         group["rows"].append(row)
         if not row.get("informational"):
@@ -79,7 +91,7 @@ def group_by_account(rows: list[dict]) -> list[dict]:
             group["gain_cents"] += row["gain_cents"]
     for group in groups.values():
         group["has_gain"] = any(not r.get("is_account_value") for r in group["rows"])
-    return [groups[name] for name in sorted(groups)]
+    return [groups[key] for key in sorted(groups, key=lambda k: (str(groups[k]["name"]).lower(), k))]
 
 
 def account_value_rows(household_id: int, rows: list[dict]) -> list[dict]:
@@ -148,6 +160,8 @@ def add_holding(household_id: int, account_id: int, symbol: str, quantity: float
     account = db.query_one("SELECT * FROM accounts WHERE household_id = ? AND id = ?", (household_id, account_id))
     if account is None:
         raise ValueError("Pick an account.")
+    if not math.isfinite(float(quantity)):
+        raise ValueError("That quantity is not a number.")
     security_id = ensure_security(household_id, symbol, name, kind)
     existing = db.query_one("SELECT id FROM holdings WHERE account_id = ? AND security_id = ?",
                             (account_id, security_id))
@@ -157,7 +171,7 @@ def add_holding(household_id: int, account_id: int, symbol: str, quantity: float
         db.execute(
             """UPDATE holdings SET quantity = quantity + ?, cost_basis_cents = cost_basis_cents + ?,
                    price_cents = ?, priced_on = ?, updated_at = ? WHERE id = ?""",
-            (float(quantity), int(cost_basis_cents), int(price_cents), date.today().isoformat(), now, existing["id"]),
+            (float(quantity), int(cost_basis_cents), int(price_cents), db.local_today().isoformat(), now, existing["id"]),
         )
         holding_id = existing["id"]
     else:
@@ -165,7 +179,7 @@ def add_holding(household_id: int, account_id: int, symbol: str, quantity: float
             """INSERT INTO holdings(household_id, account_id, security_id, quantity, cost_basis_cents,
                    price_cents, priced_on, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)""",
             (household_id, account_id, security_id, float(quantity), int(cost_basis_cents),
-             int(price_cents), date.today().isoformat(), now, now),
+             int(price_cents), db.local_today().isoformat(), now, now),
         )
     sync_account_balance(household_id, account_id)
     return holding_id
@@ -178,13 +192,15 @@ def update_holding(household_id: int, holding_id: int, quantity: float | None = 
         return
     sets, args = [], []
     if quantity is not None:
+        if not math.isfinite(float(quantity)):
+            raise ValueError("That quantity is not a number.")
         sets.append("quantity = ?")
         args.append(float(quantity))
     if price_cents is not None:
         sets.append("price_cents = ?")
         args.append(int(price_cents))
         sets.append("priced_on = ?")
-        args.append(date.today().isoformat())
+        args.append(db.local_today().isoformat())
     if cost_basis_cents is not None:
         sets.append("cost_basis_cents = ?")
         args.append(int(cost_basis_cents))
@@ -211,6 +227,9 @@ def sync_account_balance(household_id: int, account_id: int) -> None:
     A connected account is the exception: the institution reports cash and
     positions together, so a partial list of holdings must never overwrite that
     balance.
+
+    Deleting the last position zeroes a hand-kept account. Leaving the old figure
+    behind left money in net worth that no holding explains.
     """
     account = db.query_one(
         "SELECT plaid_item_id FROM accounts WHERE id = ? AND household_id = ?",
@@ -223,9 +242,6 @@ def sync_account_balance(household_id: int, account_id: int) -> None:
            FROM holdings WHERE household_id = ? AND account_id = ?""",
         (household_id, account_id),
     )["total"]
-    count = db.query_one("SELECT COUNT(*) AS n FROM holdings WHERE account_id = ?", (account_id,))["n"]
-    if not count:
-        return
     db.execute("UPDATE accounts SET current_balance_cents = ?, updated_at = ? WHERE id = ?",
                (int(total), db.utcnow(), account_id))
     networth.recalc(household_id)
@@ -237,11 +253,18 @@ def totals(rows: list[dict]) -> dict:
     value = sum(r["value_cents"] for r in counted)
     cost = sum(r["cost_basis_cents"] for r in counted)
     gain = value - cost
+    long_cost = sum(r["cost_basis_cents"] for r in counted if (r.get("quantity") or 0) >= 0
+                    and not r.get("is_account_value"))
+    short_cost = sum(r["cost_basis_cents"] for r in counted if (r.get("quantity") or 0) < 0)
     return {
         "value_cents": value,
         "cost_cents": cost,
+        # A short position's basis is negative premium, so this card is a net figure.
+        "long_cost_cents": long_cost,
+        "short_cost_cents": short_cost,
+        "has_shorts": bool(short_cost),
         "gain_cents": gain,
-        "gain_pct": (gain / cost * 100) if cost else None,
+        "gain_pct": (gain / abs(cost) * 100) if cost else None,
     }
 
 
@@ -264,10 +287,18 @@ def investment_accounts(household_id: int) -> list[dict]:
 # ---------------------------------------------------------------- flows + XIRR
 def add_flow(household_id: int, occurred_on: str, amount_cents: int,
              account_id: int | None = None, note: str | None = None) -> int:
+    try:
+        day = date.fromisoformat(occurred_on)
+    except ValueError as exc:
+        raise ValueError("Pick a real date.") from exc
+    if day > db.local_today():
+        raise ValueError("A contribution cannot be dated in the future.")
+    if not int(amount_cents):
+        raise ValueError("Enter an amount.")
     return db.execute(
         """INSERT INTO investment_flows(household_id, account_id, occurred_on, amount_cents, note, created_at)
            VALUES (?,?,?,?,?,?)""",
-        (household_id, account_id, occurred_on, int(amount_cents), note, db.utcnow()),
+        (household_id, account_id, day.isoformat(), int(amount_cents), note, db.utcnow()),
     )
 
 
@@ -312,34 +343,49 @@ def xirr(flows: list[tuple[date, int]]) -> float | None:
             hi, f_hi = mid, f_mid
         else:
             lo, f_lo = mid, f_mid
-    return (lo + hi) / 2
+    # Two hundred bisections on a bracketed root converge long before this; if it did
+    # not, the answer would be a guess and a return is the last number to guess at.
+    return (lo + hi) / 2 if abs(npv((lo + hi) / 2)) < 0.01 else None
 
 
 def performance(household_id: int, rows: list[dict], today: date | None = None) -> dict:
-    today = today or date.today()
-    value = sum(r["value_cents"] for r in rows)
+    """XIRR over the portfolio the rest of the app shows.
+
+    Same counted rows as `totals()`: a hand-typed position inside a connected
+    account is there to watch, and it is not part of the money the return is about.
+    A flow dated today (or later) is excluded — the terminal value is dated today, so
+    a same-day contribution would read as a total loss.
+    """
+    today = today or db.local_today()
+    counted = [r for r in rows if not r.get("informational")]
+    value = sum(r["value_cents"] for r in counted)
+    cost = sum(r["cost_basis_cents"] for r in counted)
     flows = list_flows(household_id)
     contributed = sum(f["amount_cents"] for f in flows)
-    cost = sum(r["cost_basis_cents"] for r in rows)
     series: list[tuple[date, int]] = []
+    used = 0
     for f in flows:
         try:
             day = date.fromisoformat(f["occurred_on"])
         except ValueError:
             continue
+        if day >= today:
+            continue
         # Contributing money is a negative cash flow; withdrawing is positive.
         series.append((day, -int(f["amount_cents"])))
+        used += 1
     if series and value:
         series.append((today, value))
     return {
         "value_cents": value,
         "contributed_cents": contributed,
         "flows": len(flows),
+        "flows_used": used,
         "xirr": xirr(series),
         "has_flows": bool(flows),
         "cost_cents": cost,
         # If contributions are far below cost, the flow history is incomplete and XIRR lies.
-        "flows_cover_cost": bool(flows) and contributed >= cost * 0.9,
+        "flows_cover_cost": bool(flows) and contributed >= abs(cost) * 0.9,
     }
 
 
@@ -351,7 +397,7 @@ def options(household_id: int, status: str | None = None) -> list[dict]:
         sql += " AND status = ?"
         args.append(status)
     sql += " ORDER BY status, expiry_on"
-    today = date.today()
+    today = db.local_today()
     out = []
     for row in db.query_all(sql, tuple(args)):
         item = dict(row)
@@ -359,23 +405,38 @@ def options(household_id: int, status: str | None = None) -> list[dict]:
         premium = int(item["premium_cents"] or 0)
         item["premium_total_cents"] = premium * contracts * 100
         item["premium_per_share_cents"] = premium
+        # The only position this schema can describe: premium received, i.e. sold.
+        # A sold call is covered by the shares, a sold put is secured by cash — so
+        # only the put has collateral to show.
+        item["position"] = "short"
+        item["position_label"] = "Sold (short)"
         item["dte"] = (date.fromisoformat(item["expiry_on"]) - today).days
         if item["option_type"] == "put":
             item["breakeven_cents"] = item["strike_cents"] - premium
             item["collateral_cents"] = item["strike_cents"] * contracts * 100
+            item["covered_by"] = "cash"
         else:
             item["breakeven_cents"] = item["strike_cents"] + premium
             item["collateral_cents"] = 0
+            item["covered_by"] = "shares"
         out.append(item)
     return out
 
 
 def option_summary(rows: list[dict]) -> dict:
+    """Open sold options: premium collected, the obligation at cost, and collateral.
+
+    An open short option is a liability. With no option price feed there is no mark,
+    so the position is *not* carried in net worth; `obligation_cents` is what buying
+    it back at the sale price would cost, which is the honest bound the page states.
+    """
     open_rows = [r for r in rows if r["status"] == "open"]
     return {
         "open_count": len(open_rows),
         "premium_cents": sum(r["premium_total_cents"] for r in open_rows),
         "collateral_cents": sum(r["collateral_cents"] for r in open_rows),
+        "obligation_cents": sum(r["premium_total_cents"] for r in open_rows),
+        "in_net_worth": False,
         "nearest_dte": min((r["dte"] for r in open_rows), default=None),
     }
 
@@ -407,5 +468,5 @@ def close_option(household_id: int, option_id: int, close_price_cents: int = 0,
     db.execute(
         """UPDATE option_positions SET status = ?, closed_on = ?, close_price_cents = ?, updated_at = ?
            WHERE household_id = ? AND id = ?""",
-        (status, date.today().isoformat(), int(close_price_cents), db.utcnow(), household_id, option_id),
+        (status, db.local_today().isoformat(), int(close_price_cents), db.utcnow(), household_id, option_id),
     )

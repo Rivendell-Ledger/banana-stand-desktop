@@ -79,8 +79,12 @@
     <p class="total-figure">{{ totals.value_cents|money }}</p>
   </div>
   <div class="total">
-    <p class="label">Cost basis</p>
+    <p class="label">Net cost basis</p>
     <p class="total-figure">{{ totals.cost_cents|money }}</p>
+    {% if totals.has_shorts %}
+    <p class="field-hint">Long {{ totals.long_cost_cents|money }}, short {{ totals.short_cost_cents|money }}
+      — a short's basis is the premium received, so this card nets the two.</p>
+    {% endif %}
   </div>
   <div class="total">
     <p class="label">Unrealised</p>
@@ -172,7 +176,7 @@
 <details class="card" open>
   <summary class="card-title-row">
     <span class="card-title">Options</span>
-    <span class="muted">{{ opt_summary.open_count }} open · {{ opt_summary.premium_cents|money }} premium</span>
+    <span class="muted">{{ opt_summary.open_count }} open · {{ opt_summary.premium_cents|money }} premium collected</span>
   </summary>
   {% if opts %}
   <ul class="opt-list">
@@ -181,12 +185,13 @@
       <div class="opt-main">
         <p class="opt-name">
           {{ o.underlying }} {{ o.strike_cents|money }} {{ o.option_type }}
+          <span class="chip chip-muted">{{ o.position_label }}</span>
           <span class="chip chip-muted">{{ o.expiry_on|datefmt }}</span>
           {% if o.status != 'open' %}<span class="chip chip-muted">{{ o.status }}</span>{% endif %}
         </p>
         <p class="opt-meta">
-          {{ o.contracts }}× · premium {{ o.premium_total_cents|money }} · breakeven {{ o.breakeven_cents|money }}
-          {% if o.collateral_cents %} · secured by {{ o.collateral_cents|money }}{% endif %}
+          {{ o.contracts }}× · premium {{ o.premium_total_cents|money }} received · breakeven {{ o.breakeven_cents|money }}
+          {% if o.collateral_cents %} · secured by {{ o.collateral_cents|money }} in cash{% else %} · covered by shares{% endif %}
           {% if o.status == 'open' %} · {{ o.dte }} days left{% endif %}
         </p>
       </div>
@@ -209,6 +214,15 @@
   </ul>
   {% else %}
   <p class="sub">No option positions. Sold puts show the cash securing them; covered calls show breakeven.</p>
+  {% endif %}
+
+  {% if opt_summary.open_count %}
+  <p class="field-hint hold-note">
+    Premium is cash you have already received, not a value to add. An open sold option is a liability at
+    its market price; there is no option price feed here, so it is <strong>not carried in net worth</strong> —
+    at the sale price, buying the {{ opt_summary.open_count }} open position{{ '' if opt_summary.open_count == 1 else 's' }}
+    back would cost {{ opt_summary.obligation_cents|money }}.
+  </p>
   {% endif %}
 
   <details class="opt-add">
@@ -247,6 +261,63 @@
         <input class="input" id="o-open" name="opened_on" type="date" value="{{ today }}" required>
       </div>
       <div class="form-actions"><button class="btn btn-primary" type="submit">Add option</button></div>
+    </form>
+    <p class="field-hint">Every position here is one you sold: a put is secured by cash (strike × 100 per
+      contract), a covered call by the shares. Premium is per share, so the credit is premium × contracts × 100.</p>
+  </details>
+</details>
+
+<details class="card" open>
+  <summary class="card-title-row">
+    <span class="card-title">Contributions &amp; return</span>
+    <span class="muted">{{ perf.flows }} recorded
+      {%- if perf.has_flows and perf.xirr is not none and perf.flows_cover_cost %} · {{ '%+.1f%%'|format(perf.xirr * 100) }} a year{% endif %}</span>
+  </summary>
+  {% if perf.has_flows %}
+  <p class="sub">Contributed {{ perf.contributed_cents|money }} against a net cost basis of {{ perf.cost_cents|money }}.</p>
+  {% if perf.xirr is not none and perf.flows_cover_cost %}
+  <p class="figure">{{ '%+.1f%%'|format(perf.xirr * 100) }}</p>
+  <p class="sub">Money-weighted return (XIRR) on dated contributions and today's value.
+    {% if perf.flows_used < perf.flows %}A contribution dated today is held back until tomorrow, so it cannot read as a loss.{% endif %}</p>
+  {% elif not perf.flows_cover_cost %}
+  <p class="sub">No return is shown: the recorded contributions cover less than 90% of the cost basis, so a
+    money-weighted return would be a guess. Add the missing deposits and withdrawals.</p>
+  {% else %}
+  <p class="sub">No return yet — XIRR needs at least one contribution dated before today.</p>
+  {% endif %}
+  <ul class="history">
+    {% for f in flows %}
+    <li>
+      <span>{{ f.occurred_on|datefmt }}</span>
+      <span>{{ f.amount_cents|money(signed=True) }}{% if f.note %} · {{ f.note }}{% endif %}</span>
+      <form method="post" action="/portfolio/flows/{{ f.id }}/delete">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn btn-ghost btn-sm" type="submit" data-confirm="Remove this contribution?">Remove</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="sub">No contributions recorded. A money-weighted return needs the dated deposits and
+    withdrawals; without them this page does not print a return for investments.</p>
+  {% endif %}
+  <details class="opt-add">
+    <summary class="quick-add-summary">Record a contribution</summary>
+    <form method="post" action="/portfolio/flows" class="form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="field">
+        <label for="f-date">Date</label>
+        <input class="input" id="f-date" name="occurred_on" type="date" value="{{ today }}" required>
+      </div>
+      <div class="field">
+        <label for="f-amount">Amount <span class="optional">+ in, − out</span></label>
+        <input class="input" id="f-amount" name="amount" inputmode="decimal" required placeholder="1000.00">
+      </div>
+      <div class="field">
+        <label for="f-note">Note <span class="optional">optional</span></label>
+        <input class="input" id="f-note" name="note" maxlength="80" placeholder="Monthly transfer">
+      </div>
+      <div class="form-actions"><button class="btn btn-primary" type="submit">Record</button></div>
     </form>
   </details>
 </details>

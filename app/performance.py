@@ -4,7 +4,7 @@ from __future__ import annotations
 import bisect
 from datetime import date, timedelta
 
-from . import market, networth, portfolio
+from . import db, market, networth, portfolio
 
 SATOSHIS = 100_000_000
 
@@ -14,7 +14,7 @@ FRAMES: list[tuple[str, str]] = [("30d", "30D"), ("ytd", "YTD"), ("1y", "1Y"), (
 
 def frame_days(key: str, today: date | None = None) -> int:
     """How far back a named frame reaches. YTD runs from New Year's Day."""
-    today = today or date.today()
+    today = today or db.local_today()
     return {
         "30d": 30,
         "ytd": (today - date(today.year, 1, 1)).days + 1,
@@ -24,19 +24,24 @@ def frame_days(key: str, today: date | None = None) -> int:
     }.get((key or "1y").lower(), 365)
 
 
-def _positions(household_id: int) -> tuple[list[tuple[str | None, float, int]], dict[str, int]]:
+def _positions(household_id: int) -> tuple[list[tuple[str | None, float, int]], dict[str, int], int]:
     """(symbol, quantity, fixed value) for everything in the portfolio.
 
     Cash symbols (`CUR:USD`) and accounts with no market history become fixed values so
-    the total stays complete; everything else is quantity × daily close.
+    the total stays complete; everything else is quantity × daily close. Shorts are
+    kept: a negative quantity is a real position and it reduces the total.
     """
     held = portfolio.holdings(household_id)
     rows = held + portfolio.account_value_rows(household_id, held)
     positions: list[tuple[str | None, float, int]] = []
     prices: dict[str, int] = {}
+    total = 0
     for row in rows:
         value = int(row.get("value_cents") or 0)
-        if not value or row.get("informational"):
+        if row.get("informational"):
+            continue
+        total += value
+        if not value:
             continue
         if row.get("is_account_value"):
             sats = row.get("units_sats")
@@ -47,19 +52,25 @@ def _positions(household_id: int) -> tuple[list[tuple[str | None, float, int]], 
             continue
         quantity = float(row.get("quantity") or 0)
         symbol = (row.get("symbol") or "").upper()
-        if quantity <= 0:
+        if quantity == 0:
             continue
         if symbol.startswith("CUR:"):
             positions.append((None, 0.0, int(round(quantity * 100))))
             continue
         positions.append((symbol, quantity, 0))
         prices[symbol] = int(row.get("price_cents") or 0)
-    return positions, prices
+    return positions, prices, total
 
 
 def curve(household_id: int, days: int = 365) -> dict | None:
-    """Index today's holdings and both benchmarks to 100 at the window's first day."""
-    positions, prices = _positions(household_id)
+    """Index today's holdings and both benchmarks to 100 at the window's first day.
+
+    The series is anchored to the total the Portfolio page prints, so the two pages
+    cannot quote two different numbers for the same word. The shape comes from the
+    cached closes; the last point is today's valuation, and `as_of` says which close
+    the chart drew.
+    """
+    positions, prices, total = _positions(household_id)
     if not positions:
         return None
     symbols = sorted({s for s, _, _ in positions if s})
@@ -78,7 +89,7 @@ def curve(household_id: int, days: int = 365) -> dict | None:
             resolved.append((symbol, quantity, fixed))
 
     dates = sorted(day for day in bench["^GSPC"]
-                   if day >= (date.today() - timedelta(days=days)).isoformat())
+                   if day >= (db.local_today() - timedelta(days=days)).isoformat())
     if len(dates) < 2:
         return None
     keys = {symbol: sorted(rows) for symbol, rows in closes.items() if rows}
@@ -98,6 +109,13 @@ def curve(household_id: int, days: int = 365) -> dict | None:
     base_index = next((i for i, v in enumerate(values) if v > 0), None)
     if base_index is None:
         return None
+    # Anchor the series to the same total the Portfolio page prints: the closes give
+    # the shape, today's valuation gives the level. Without this the two pages quote
+    # different numbers for the same word (Z3-10).
+    if total and values[-1] > 0 and values[-1] != total:
+        scale = total / values[-1]
+        values = [int(round(v * scale)) for v in values]
+        values[-1] = total
     start_day = dates[base_index]
     base = values[base_index]
     dates = dates[base_index:]
@@ -141,6 +159,7 @@ def curve(household_id: int, days: int = 365) -> dict | None:
         "dates": dates,
         "start": dates[0],
         "end": dates[-1],
+        "as_of": dates[-1],
         "days": len(dates),
         "width": width,
         "height": height,
@@ -151,6 +170,8 @@ def curve(household_id: int, days: int = 365) -> dict | None:
         "lo": round(lo, 1),
         "hi": round(hi, 1),
         "pad": 6.0,
+        # The chart is today's holdings priced backwards, not a record of what was held.
+        "basis_note": "today's holdings, price only — contributions, sales and option marks are not modelled",
         # The chart hands this to the browser so a drag can read values off the lines it drew.
         "pick": [{"key": line["key"], "label": line["label"],
                   "values": [round(v, 2) for v in line["values"]]} for line in lines],
@@ -167,7 +188,7 @@ def credit_cards(household_id: int, days: int = 180) -> dict | None:
     cards = db_cards(household_id)
     if not cards:
         return None
-    end = date.today()
+    end = db.local_today()
     start = end - timedelta(days=days)
     earliest = None
     for card in cards:
