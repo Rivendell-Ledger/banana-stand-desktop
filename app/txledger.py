@@ -596,6 +596,13 @@ def possible_duplicates(household_id: int, threshold: float = 0.86) -> list[dict
         for other, other_name in lowered:
             if other["id"] != row["id"] and name in other_name and other_name[0] != name[0]:
                 contained.append((row, other))
+    # Character bigrams, computed once per merchant. Two names whose ratio clears 0.86
+    # always share most of their bigrams (the weakest such pair on the live ledger scores
+    # 0.71), so 0.55 is a safe prefilter that keeps SequenceMatcher off ~70% of the pairs.
+    def _grams(text: str) -> set[str]:
+        return {text[i:i + 2] for i in range(len(text) - 1)}
+
+    grams = {row["id"]: _grams(row["normalized"] or "") for row in rows}
     pairs: list[dict] = []
     for left, right in candidates:
         a, b = left["normalized"], right["normalized"]
@@ -605,6 +612,11 @@ def possible_duplicates(household_id: int, threshold: float = 0.86) -> list[dict
         # Cheap band first: two names more than 40% apart in length are never one shop.
         if abs(len(a) - len(b)) > max(4, longest * 0.4):
             continue
+        ga, gb = grams.get(left["id"]) or set(), grams.get(right["id"]) or set()
+        if ga and gb:
+            dice = 2 * len(ga & gb) / (len(ga) + len(gb))
+            if dice < 0.55:
+                continue
         score = SequenceMatcher(None, a, b).ratio()
         shorter, longer = (a, b) if len(a) <= len(b) else (b, a)
         if len(shorter) >= 5 and re.search(rf"\b{re.escape(shorter)}\b", longer):

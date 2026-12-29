@@ -478,9 +478,16 @@ def test_privacy_mode_masks_all_three_pages(browser, gui_household, p4b_seed):
         page = open_page(browser, gui_household, path)
         page.eval("document.querySelector('[data-veil-form] button').click()")
         page.wait_for("document.documentElement.classList.contains('is-private')")
-        blurred = str(page.eval(
-            "getComputedStyle(document.querySelector('.mny') || document.querySelector('.fc-plot')).filter"))
-        assert "blur" in blurred, path
+        # Poll the computed style: the class lands on <html> before the paint that applies
+        # the rule, and a single read can catch the frame in between.
+        blurred = ""
+        for _ in range(20):
+            blurred = str(page.eval(
+                "getComputedStyle(document.querySelector('.mny') || document.querySelector('.fc-plot')).filter"))
+            if "blur" in blurred:
+                break
+            time.sleep(0.05)
+        assert "blur" in blurred, (path, blurred)
         assert console_problems(page) == []
         page.eval("document.querySelector('[data-veil-form] button').click()")
         page.wait_for("!document.documentElement.classList.contains('is-private')")

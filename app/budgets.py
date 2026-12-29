@@ -119,11 +119,15 @@ def _budget_rows(household_id: int) -> list[dict]:
 
 
 def grid(household_id: int, month: str, spent: dict | None = None,
-         today: date | None = None) -> dict[str, Any]:
+         today: date | None = None, totals: dict | None = None,
+         cats: list[dict] | None = None) -> dict[str, Any]:
     month = month_key(month)
     today = today or db.local_now().date()
     start_iso, end_iso = month_bounds(month)
-    cats = categories.list_categories(household_id, include_archived=True)
+    # The year view builds twelve grids from one category list; re-reading it per month
+    # was most of that page's time.
+    cats = cats if cats is not None else categories.list_categories(household_id,
+                                                                   include_archived=True)
     has_children = {c["parent_id"] for c in cats if c["parent_id"]}
     budgets = {(r["month"], r["category_id"]): r for r in _budget_rows(household_id)}
     spent = spent if spent is not None else spent_map(household_id)
@@ -182,7 +186,11 @@ def grid(household_id: int, month: str, spent: dict | None = None,
     # or spend filed straight on a parent has no row), so the remainder is stated
     # explicitly instead of silently disagreeing with the header.
     start, end = month_bounds(month)
-    all_spent = int(spend.totals(household_id, start, end)["expense_cents"])
+    # A caller building twelve months (the year and decade views) hands in the month's
+    # canonical totals so the flow query runs once for the range instead of twelve times.
+    if totals is None:
+        totals = spend.totals(household_id, start, end)
+    all_spent = int(totals["expense_cents"])
     budgeted = sum(r["budget_cents"] for r in rows)
     carry_total = sum(r["carry_cents"] for r in rows)
     spent_total = sum(r["spent_cents"] for r in rows)
@@ -221,7 +229,7 @@ def grid(household_id: int, month: str, spent: dict | None = None,
         # Rollover money already carried in is part of what is available, so it
         # comes off what is still free to assign.
         left_to_budget = expected - budgeted - carry_total
-    income_cents = int(spend.totals(household_id, start_iso, end_iso)["income_cents"])
+    income_cents = int(totals["income_cents"])
     groups = group_rows(rows, collapsed={}, hide_zero=False)
     return {
         "month": month,
@@ -674,7 +682,10 @@ def year_grid(household_id: int, year: int, today: date | None = None) -> dict:
     today = today or db.local_now().date()
     spent = spent_map(household_id)
     months = [f"{year:04d}-{month:02d}" for month in range(1, 13)]
-    grids = {month: grid(household_id, month, spent=spent, today=today) for month in months}
+    monthly = spend.monthly_totals(household_id, f"{year:04d}-01-01", f"{year:04d}-12-31")
+    cats = categories.list_categories(household_id, include_archived=True)
+    grids = {month: grid(household_id, month, spent=spent, today=today,
+                         totals=monthly.get(month), cats=cats) for month in months}
 
     columns = []
     for month in months:
