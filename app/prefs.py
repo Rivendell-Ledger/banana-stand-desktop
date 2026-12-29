@@ -17,7 +17,10 @@ FIELDS: dict[str, tuple] = {
     "privacy": (0, None),
     "density": ("comfortable", ("comfortable", "compact")),
     "sidebar_collapsed": (0, None),
-    "default_range": ("this_month", ("this_month", "last_30", "this_year", "all")),
+    # The ledger has always opened on the whole history; P2 made the range a preset the
+    # household can pin. Defaulting to "all" preserves that first impression.
+    "default_range": ("all", ("this_month", "last_month", "last_30", "last_90", "ytd",
+                              "last_year", "all")),
     "first_day_of_week": (0, None),
     "mark_new_review": (1, None),
     "mark_uncategorized_review": (1, None),
@@ -103,6 +106,18 @@ def set(user_id: int, **values) -> dict:
         (*clean.values(), db.utcnow(), user_id),
     )
     return get(user_id)
+
+
+def for_household(household_id: int) -> dict:
+    """The household owner's preferences — the ones a bank sync can honour.
+
+    Sync and import run without a request, so they read the household's first user;
+    that is the same person the Settings page belongs to on a one-user install and the
+    owner on a two-user one.
+    """
+    row = db.query_one("SELECT id FROM users WHERE household_id = ? ORDER BY id LIMIT 1",
+                       (household_id,))
+    return get(row["id"]) if row else defaults()
 
 
 def resolve_theme(user_id: int) -> str:

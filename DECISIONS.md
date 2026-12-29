@@ -4,6 +4,59 @@ One line per judgment call. The desktop tree gained this file at Stand 2.0.1 P0 
 server tree's log is the long one (`/root/banana-stand/DECISIONS.md`); everything that touches
 shared code is recorded in both.
 
+## Transactions (P2, Stand 2.0.1) — 2026-12-29
+
+- **One predicate for the list, the panel and the chart.** `txns._where` grew the multi-select
+  filters (categories, merchants, accounts, tags, owners, amount band, reviewed, notes,
+  attachments, split, recurring, hidden) and every consumer — the rows, the summary panel, the
+  cash-flow series, the CSV — reads it. A filter cannot mean one thing on the page and another
+  in the totals.
+- **The summary panel is `spend.py`, not new maths.** Income/spending/net come from
+  `spend.totals_from_rows` over the filtered row set, so the panel reconciles with Reports,
+  Budget and Home by construction. The panel footnotes that transfers, hidden rows and pending
+  charges are excluded — the panel's row *count* is the list's count, which is why the two can
+  differ by exactly those rows.
+- **Hidden is one flag, mirrored.** `transactions.hidden` is the drawer's eye and is written
+  together with the long-standing `excluded` column, and `spend.LIVE` reads both. There is no
+  second definition of "not money". A hidden row leaves the default list and appears on the
+  Hidden tab; it is never deleted.
+- **Day grouping is the effective date.** `COALESCE(authorized_on, posted_on)` — the P0
+  expression — is what a day section is keyed by, and the day total is every row's signed
+  amount (transfers and hidden included: it is what moved that day, not a spend figure).
+- **The range preset is a preference, and its default is All time.** 022 declared
+  `this_month` before the preset menu existed; the ledger has always opened on the whole
+  history, so migration 023 moves that single untouched value to `all`. Choosing any preset
+  (This month, Last 30 days, Year to date…) writes it and the next visit opens there. Custom
+  ranges stay in the URL.
+- **Saved views are a query string in the database.** A view is a name plus the serialized
+  filters/sort/columns; applying one is a 303 to that query, so the URL remains the source of
+  truth and nothing server-backed lives in localStorage.
+- **The details drawer is a server-rendered panel reached by URL** (`/transactions?open=<id>`),
+  not a client-side modal: it deep-links, it survives a reload, prev/next are real links, and
+  the old `/transactions/<id>` page still renders for anything that links to it.
+- **Merchants are a table, and a rename is a data change.** One row per normalised name
+  (migration 023 backfills idempotently), `transactions.merchant_id` links the rows, and a
+  rename moves every transaction while `raw_merchant` keeps the bank's statement line. A merge
+  records the exact mapping in `merchant_merges` so it can be undone; neither ever touches an
+  amount.
+- **A rule can do several things.** `category_rules.actions_json` holds the builder's action
+  list; `action_type`/`action_value` stay authoritative for every rule created before P2, so
+  existing rules behave exactly as they did. Conditions gained `original_statement`,
+  `category_id` and an `amount between` operator; the rest is the same engine.
+- **Preferences are honoured where a row is born.** `mark_new_review` and
+  `mark_uncategorized_review` write `needs_review` on sync/import, and `allow_pending_edits`
+  is enforced on every edit route. The Home pending card still reads `is_pending` only —
+  unchanged.
+- **Attachments are files under the data directory, never served inline.** A 5 MB cap, a
+  PNG/JPEG/WebP/PDF allow-list checked server-side, a random stored name, and a download route
+  that sets `Content-Disposition: attachment` + `nosniff`.
+- **Column and sort choices ride the URL, not the browser.** `/transactions?columns=…&sort=…`
+  is shareable; "Save view" persists the whole string in `saved_views`. Nothing is stored in
+  localStorage.
+- **One search entry point.** The sidebar's duplicate palette button is gone; the top bar's
+  search (and Ctrl/Cmd+K) is the only launcher. The ledger's in-page search is a filter on the
+  list, not a second global search.
+
 ## The shell and design system (P1, Stand 2.0.1) — 2026-12-29
 
 - **One nav definition.** `app/nav.py` holds the items, their icons, the phone strip and the

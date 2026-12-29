@@ -5,7 +5,7 @@ import logging
 import time
 from datetime import date
 
-from . import csv_import, db, networth, plaid, portfolio, rules, txns
+from . import csv_import, db, networth, plaid, portfolio, prefs, rules, txns
 
 logger = logging.getLogger("banana.plaid")
 
@@ -194,6 +194,14 @@ def upsert_transaction(household_id: int, item_pk: int, txn: dict, cats: dict[st
     authorized_on = txn.get("authorized_date") or None
     category_id, is_transfer = _category_for(txn, cats, account["type"])
     now = db.utcnow()
+    # Preferences, honoured where the row is created: a bank row is "new", and whether it
+    # asks for a review is the household's choice.
+    prefs_now = prefs.for_household(household_id)
+    needs_review = 0
+    if prefs_now.get("mark_new_review"):
+        needs_review = 1
+    if category_id in (None, cats.get("Uncategorized")) and prefs_now.get("mark_uncategorized_review"):
+        needs_review = 1
 
     row = db.query_one(
         "SELECT id FROM transactions WHERE household_id = ? AND external_id = ?",
@@ -262,10 +270,11 @@ def upsert_transaction(household_id: int, item_pk: int, txn: dict, cats: dict[st
     txn_id = db.execute(
         """INSERT INTO transactions(household_id, account_id, posted_on, authorized_on, amount_cents,
                merchant, category_id, category_source, is_pending, is_transfer, plaid_item_id,
-               external_id, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,'plaid',?,?,?,?,?,?)""",
+               external_id, needs_review, created_at, updated_at)
+           VALUES (?,?,?,?,?,?,?,'plaid',?,?,?,?,?,?,?)""",
         (household_id, account["id"], posted_on, authorized_on, amount, merchant, category_id,
-         1 if txn.get("pending") else 0, 1 if is_transfer else 0, item_pk, external_id, now, now),
+         1 if txn.get("pending") else 0, 1 if is_transfer else 0, item_pk, external_id,
+         needs_review, now, now),
     )
     # Only rows the provider left uncategorised go through the rules: Transfer and
     # Income are already deliberate mappings.

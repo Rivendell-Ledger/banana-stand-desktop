@@ -1,58 +1,298 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block title %}Transactions · {{ app_name }}{% endblock %}
 
+{% macro col_on(key) -%}{{ 'tx-col' if key in columns else 'tx-col is-off' }}{%- endmacro %}
+
 {% block content %}
-<div class="page-head">
-  <div>
-    <p class="eyebrow">Ledger</p>
-    <h1>Transactions</h1>
-  </div>
-  <div class="head-actions">
-    <a class="btn btn-ghost btn-sm" href="/import">Import CSV</a>
-    <button class="btn btn-ghost btn-sm" type="button" data-toggle-panel="filters">Filters{% if filters %} <span class="count">{{ filters|length }}</span>{% endif %}</button>
-    <button class="btn btn-ghost btn-sm" type="button" data-toggle-panel="new-txn">New Txn</button>
-  </div>
-</div>
+<div class="tx-page">
 
-{% if request.query_params.get('imported') %}
-<div class="alert alert-ok">Imported {{ request.query_params.get('imported') }} transactions{% if request.query_params.get('dupes') %} · {{ request.query_params.get('dupes') }} duplicates skipped{% endif %}.</div>
-{% endif %}
-{% if added %}
-<div class="alert alert-ok">Added. The ledger is listening.</div>
-{% endif %}
-{% if request.query_params.get('deleted') %}
-<div class="alert alert-ok undo-alert">
-  <span>Transaction deleted.</span>
-  <form method="post" action="/transactions/{{ request.query_params.get('deleted') }}/restore">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <input type="hidden" name="next" value="/transactions?{{ qs }}">
-    <button class="btn btn-ghost btn-sm" type="submit">Undo</button>
-  </form>
-</div>
-{% endif %}
-{% if request.query_params.get('undo') %}
-<div class="alert alert-ok undo-alert">
-  <span>{{ request.query_params.get('bulk') }} transaction{{ '' if request.query_params.get('bulk') == '1' else 's' }} deleted.</span>
-  <form method="post" action="/transactions/bulk">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <input type="hidden" name="op" value="restore">
-    <input type="hidden" name="next" value="/transactions?{{ qs }}">
-    {% for id in (request.query_params.get('ids') or '').split(',') if id %}
-    <input type="hidden" name="ids" value="{{ id }}">
+  <div class="page-head tx-head">
+    <div>
+      <h1>Transactions</h1>
+      <p class="sub">{{ panel.count }} transaction{{ '' if panel.count == 1 else 's' }} · {{ preset_label|lower }}{% if applied.q %} · matching “{{ applied.q }}”{% endif %}</p>
+    </div>
+  </div>
+
+  {% if request.query_params.get('imported') %}
+  <div class="alert alert-ok">Imported {{ request.query_params.get('imported') }} transactions{% if request.query_params.get('dupes') %} · {{ request.query_params.get('dupes') }} duplicates skipped{% endif %}.</div>
+  {% endif %}
+  {% if added %}<div class="alert alert-ok">Added. The ledger is listening.</div>{% endif %}
+  {% if request.query_params.get('saved_view') %}<div class="alert alert-ok">View saved.</div>{% endif %}
+  {% if request.query_params.get('view_error') %}<div class="alert alert-error" role="alert">{{ request.query_params.get('view_error') }}</div>{% endif %}
+  {% if request.query_params.get('uploaded') %}<div class="alert alert-ok">Attachment added.</div>{% endif %}
+  {% if request.query_params.get('upload') and request.query_params.get('upload') != '1' %}<div class="alert alert-error" role="alert">{{ request.query_params.get('upload') }}</div>{% endif %}
+  {% if request.query_params.get('deleted') %}
+  <div class="alert alert-ok undo-alert">
+    <span>Transaction deleted.</span>
+    <form method="post" action="/transactions/{{ request.query_params.get('deleted') }}/restore">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="next" value="/transactions?{{ qs }}">
+      <button class="btn btn-ghost btn-sm" type="submit">Undo</button>
+    </form>
+  </div>
+  {% endif %}
+  {% if request.query_params.get('undo') %}
+  <div class="alert alert-ok undo-alert">
+    <span>{{ request.query_params.get('bulk') }} transaction{{ '' if request.query_params.get('bulk') == '1' else 's' }} deleted.</span>
+    <form method="post" action="/transactions/bulk">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="op" value="restore">
+      <input type="hidden" name="next" value="/transactions?{{ qs }}">
+      {% for id in (request.query_params.get('ids') or '').split(',') if id %}
+      <input type="hidden" name="ids" value="{{ id }}">
+      {% endfor %}
+      <button class="btn btn-ghost btn-sm" type="submit">Undo</button>
+    </form>
+  </div>
+  {% elif request.query_params.get('bulk') %}
+  <div class="alert alert-ok">{{ request.query_params.get('bulk') }} transaction{{ '' if request.query_params.get('bulk') == '1' else 's' }} updated.</div>
+  {% endif %}
+  {% if request.query_params.get('error') %}<div class="alert alert-error" role="alert">That entry needs an account, a merchant, and an amount.</div>{% endif %}
+
+  {% if duplicates %}
+  <div class="alert alert-info tx-dupe-banner" role="status">
+    <span>{{ duplicates|length }} possible duplicate merchant{{ '' if duplicates|length == 1 else 's' }} — merging them keeps the reports clean.</span>
+    <a class="btn btn-ghost btn-sm" href="/settings/merchants">Review</a>
+  </div>
+  {% endif %}
+
+  {# ---------------------------------------------------------------- toolbar #}
+  <div class="tx-toolbar" role="search">
+    <form class="tx-search" method="get" action="/transactions">
+      {% for k, v in filters.items() if k not in ('q',) and (preset == 'custom' or k not in ('from', 'to')) %}
+      <input type="hidden" name="{{ k }}" value="{{ v }}">
+      {% endfor %}
+      <input type="hidden" name="range" value="{{ preset }}">
+      {% if tab != 'all' %}<input type="hidden" name="tab" value="{{ tab }}">{% endif %}
+      {% if sort != 'date' %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
+      {% if direction != 'desc' %}<input type="hidden" name="dir" value="{{ direction }}">{% endif %}
+      <input type="hidden" name="columns" value="{{ columns|join(',') }}">
+      {{ icon('search', 16) }}
+      <label class="sr-only" for="tx-q">Search transactions</label>
+      <input id="tx-q" name="q" value="{{ applied.q or '' }}" placeholder="Search merchant, description, notes or amount"
+             autocomplete="off" data-tx-search>
+    </form>
+
+    <details class="tx-menu-wrap" data-tx-range>
+      <summary class="tx-range-btn">{{ icon('calendar', 15) }} {{ preset_label }}</summary>
+      <div class="tx-menu">
+        {% for key, label in presets %}
+        <a href="{{ range_hrefs[key] }}" data-range-key="{{ key }}"
+           class="{% if preset == key %}is-on{% endif %}"{% if key == 'custom' %} data-range-custom-link{% endif %}>{{ label }}</a>
+        {% endfor %}
+        <div class="tx-range-custom" data-range-custom {% if preset != 'custom' %}hidden{% endif %}>
+          <form method="get" action="/transactions" class="fx-range">
+            <input type="hidden" name="range" value="custom">
+            {% if tab != 'all' %}<input type="hidden" name="tab" value="{{ tab }}">{% endif %}
+            <input class="input" type="date" name="from" value="{{ filters.from or '' }}" aria-label="From date">
+            <input class="input" type="date" name="to" value="{{ filters.to or today }}" aria-label="To date">
+            <button class="btn btn-ghost btn-sm" type="submit">Apply</button>
+          </form>
+        </div>
+      </div>
+    </details>
+
+    <details class="fx-wrap" data-fx>
+      <summary class="tx-toolbtn" data-fx-toggle>Filters{% if filter_count %} <span class="count">{{ filter_count }}</span>{% endif %}</summary>
+      <form class="fx-pop" method="get" action="/transactions" data-fx-form>
+        <input type="hidden" name="range" value="{{ preset }}">
+        {% if tab != 'all' %}<input type="hidden" name="tab" value="{{ tab }}">{% endif %}
+        {% if sort != 'date' %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
+        <input type="hidden" name="columns" value="{{ columns|join(',') }}">
+        {% if filters.q %}<input type="hidden" name="q" value="{{ filters.q }}">{% endif %}
+        {% if filters.kind %}<input type="hidden" name="kind" value="{{ filters.kind }}">{% endif %}
+        <div class="fx-head"><span>Filters</span><span class="muted" data-fx-total>{{ filter_count }} selected</span></div>
+        <div class="fx-body">
+          <nav class="fx-nav" aria-label="Filter sections">
+            <button type="button" class="is-active" data-fx-tab="categories">Categories</button>
+            <button type="button" data-fx-tab="merchants">Merchants</button>
+            <button type="button" data-fx-tab="accounts">Accounts</button>
+            <button type="button" data-fx-tab="tags">Tags</button>
+            <button type="button" data-fx-tab="owners">Owners</button>
+            <button type="button" data-fx-tab="amount">Amount</button>
+            <button type="button" data-fx-tab="other">Other</button>
+          </nav>
+          <div class="fx-panes">
+            <section class="fx-pane" data-fx-pane="categories">
+              <input class="fx-search" type="search" placeholder="Search categories" data-fx-filter aria-label="Search categories">
+              <label class="fx-all"><input type="checkbox" data-fx-all="cat"> Select all</label>
+              {% set chosen_cats = (filters.category_id or '').split(',') %}
+              {% for group in facets.groups.items() %}
+              <p class="fx-group">{{ group[0] }}</p>
+              {% for c in group[1] if c.used %}
+              <label class="fx-opt">{{ c.name }}
+                <input type="checkbox" name="category_id" value="{{ c.id }}" {% if c.id|string in chosen_cats %}checked{% endif %}>
+                <span class="fx-n">{{ c.used }}</span>
+              </label>
+              {% endfor %}
+              {% endfor %}
+            </section>
+            <section class="fx-pane" data-fx-pane="merchants" hidden>
+              <input class="fx-search" type="search" placeholder="Search merchants" data-fx-filter aria-label="Search merchants">
+              <label class="fx-all"><input type="checkbox" data-fx-all="merchants"> Select all</label>
+              {% set chosen_merchants = (filters.merchants or '').split(',') %}
+              {% for m in facets.merchants[:120] %}
+              <label class="fx-opt">{{ m.name }}
+                <input type="checkbox" name="merchants" value="{{ m.name }}" {% if m.name in chosen_merchants %}checked{% endif %}>
+                <span class="fx-n">{{ m.n }}</span>
+              </label>
+              {% endfor %}
+            </section>
+            <section class="fx-pane" data-fx-pane="accounts" hidden>
+              {% set chosen_accounts = (filters.account_id or '').split(',') %}
+              {% for a in facets.accounts %}
+              <label class="fx-opt">{{ a.name }}
+                <input type="checkbox" name="account_id" value="{{ a.id }}" {% if a.id|string in chosen_accounts %}checked{% endif %}>
+                <span class="fx-n">{{ a.n }}</span>
+              </label>
+              {% endfor %}
+            </section>
+            <section class="fx-pane" data-fx-pane="tags" hidden>
+              {% set chosen_tags = (filters.tags or filters.tag or '').split(',') %}
+              {% for g in facets.tags %}
+              <label class="fx-opt">#{{ g.name }}
+                <input type="checkbox" name="tags" value="{{ g.name }}" {% if g.name in chosen_tags %}checked{% endif %}>
+                <span class="fx-n">{{ g.n }}</span>
+              </label>
+              {% endfor %}
+              {% if not facets.tags %}<p class="muted">No tags yet — add one from a transaction.</p>{% endif %}
+            </section>
+            <section class="fx-pane" data-fx-pane="owners" hidden>
+              {% set chosen_owners = (filters.owner or '').split(',') %}
+              <label class="fx-opt">Shared
+                <input type="checkbox" name="owner" value="0" {% if '0' in chosen_owners %}checked{% endif %}></label>
+              {% for m in members %}
+              <label class="fx-opt">{{ m.display_name or ('Person ' ~ loop.index) }}
+                <input type="checkbox" name="owner" value="{{ loop.index }}" {% if loop.index|string in chosen_owners %}checked{% endif %}></label>
+              {% endfor %}
+            </section>
+            <section class="fx-pane" data-fx-pane="amount" hidden>
+              <div class="fx-range">
+                <label class="field"><span class="tx-field-k">Min</span>
+                  <input class="input" name="amount_min" inputmode="decimal" placeholder="0.00" value="{{ filters.amount_min or '' }}"></label>
+                <label class="field"><span class="tx-field-k">Max</span>
+                  <input class="input" name="amount_max" inputmode="decimal" placeholder="500.00" value="{{ filters.amount_max or '' }}"></label>
+              </div>
+              <p class="field-hint">Absolute amount, so a $12.50 charge and a $12.50 refund both match.</p>
+            </section>
+            <section class="fx-pane" data-fx-pane="other" hidden>
+              <label class="fx-opt">Reviewed
+                <input type="checkbox" name="reviewed" value="1" {% if filters.reviewed == '1' %}checked{% endif %}></label>
+              <label class="fx-opt">Not reviewed
+                <input type="checkbox" name="reviewed" value="0" {% if filters.reviewed == '0' %}checked{% endif %}></label>
+              <label class="fx-opt">Hidden only
+                <input type="checkbox" name="hidden" value="1" {% if filters.hidden == '1' %}checked{% endif %}></label>
+              <label class="fx-opt">Has notes
+                <input type="checkbox" name="notes" value="1" {% if filters.notes == '1' %}checked{% endif %}></label>
+              <label class="fx-opt">Has attachments
+                <input type="checkbox" name="attachments" value="1" {% if filters.attachments == '1' %}checked{% endif %}></label>
+              <label class="fx-opt">Split
+                <input type="checkbox" name="split" value="1" {% if filters.split == '1' %}checked{% endif %}></label>
+              <label class="fx-opt">Recurring merchant
+                <input type="checkbox" name="recurring" value="1" {% if filters.recurring == '1' %}checked{% endif %}></label>
+              <label class="fx-opt">Transfer
+                <input type="checkbox" name="transfer" value="1" {% if filters.kind == 'transfer' %}checked{% endif %}
+                       data-fx-transfer></label>
+            </section>
+          </div>
+        </div>
+        <div class="fx-foot">
+          <a class="btn btn-ghost btn-sm" href="/transactions?range={{ preset }}">Clear all</a>
+          <span class="fx-count" data-fx-count>{{ filter_count }} filters selected</span>
+          <a class="btn btn-ghost btn-sm" href="/transactions?{{ qs }}" data-fx-cancel>Cancel</a>
+          <button class="btn btn-primary btn-sm" type="submit">Apply</button>
+        </div>
+      </form>
+    </details>
+
+    <button class="btn btn-primary btn-sm tx-add" type="button" data-toggle-panel="new-txn">+ Add transaction</button>
+
+    <a class="tx-toolbtn" href="/transactions?{{ state_qs }}{% if summary_open %}&summary=0{% endif %}"
+       data-summary-toggle aria-pressed="{{ 'true' if summary_open else 'false' }}"
+       title="{{ 'Hide the summary' if summary_open else 'Show the summary' }}">{{ icon('bars', 15) }}</a>
+  </div>
+
+  {# ---------------------------------------------------------------- tabs #}
+  <nav class="tx-tabs" aria-label="Transaction views">
+    {% for key, label in tabs %}
+    <a class="tx-tab{% if tab == key %} is-active{% endif %}" href="{{ tab_hrefs[key] }}"
+       data-tab-key="{{ key }}">{{ label }} <span class="tx-tab-n">{{ tab_counts[key] }}</span></a>
     {% endfor %}
-    <button class="btn btn-ghost btn-sm" type="submit">Undo</button>
-  </form>
-</div>
-{% elif request.query_params.get('bulk') %}
-<div class="alert alert-ok">{{ request.query_params.get('bulk') }} transaction{{ '' if request.query_params.get('bulk') == '1' else 's' }} updated.</div>
-{% endif %}
-{% if request.query_params.get('error') %}
-<div class="alert alert-error" role="alert">That entry needs an account, a merchant, and an amount.</div>
-{% endif %}
+  </nav>
 
-<section class="card quick-add" id="new-txn" {% if result.total %}hidden{% endif %}>
-  <h2 class="card-title">New transaction</h2>
-  <form method="post" action="/transactions" class="form-grid" data-new-txn>
+  {# ---------------------------------------------------------------- saved views + tools #}
+  <div class="tx-subbar">
+    <div class="tx-views">
+      <a class="tx-view-chip{% if not request.query_params.get('view') %} is-active{% endif %}" href="/transactions?range={{ preset }}">All transactions</a>
+      {% for v in views %}
+      <a class="tx-view-chip{% if request.query_params.get('view') == v.id|string %} is-active{% endif %}"
+         href="/transactions?view={{ v.id }}" title="{{ v.query }}">{{ v.name }}</a>
+      {% endfor %}
+      <details class="tx-menu-wrap" data-view-menu>
+        <summary class="tx-view-chip">＋ Save view</summary>
+        <div class="tx-menu">
+          <form method="post" action="/transactions/views" class="tx-save-view">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="query" value="{{ qs }}">
+            <input type="hidden" name="next" value="/transactions?{{ qs }}">
+            <label class="tx-field-k" for="view-name">View name</label>
+            <input class="input" id="view-name" name="name" required maxlength="60" placeholder="Coffee runs">
+            <button class="btn btn-primary btn-sm" type="submit">Save this view</button>
+          </form>
+          {% if views %}
+          <p class="fx-group">Manage</p>
+          {% for v in views %}
+          <form method="post" action="/transactions/views/{{ v.id }}/rename" class="tx-save-view">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="next" value="/transactions?range={{ preset }}">
+            <input class="input" name="name" value="{{ v.name }}" aria-label="Rename {{ v.name }}">
+            <button class="btn btn-ghost btn-sm" type="submit">Rename</button>
+          </form>
+          <form method="post" action="/transactions/views/{{ v.id }}/delete">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="next" value="/transactions?range={{ preset }}">
+            <button class="btn btn-ghost btn-sm danger" type="submit">Delete “{{ v.name }}”</button>
+          </form>
+          {% endfor %}
+          {% endif %}
+        </div>
+      </details>
+    </div>
+
+    <div class="tx-spacer"></div>
+
+    <button class="tx-toolbtn" type="button" data-edit-multiple aria-pressed="false">{{ icon('check', 15) }} Edit multiple</button>
+
+    <details class="tx-menu-wrap" data-sort-menu>
+      <summary class="tx-toolbtn">{{ icon('list', 15) }} Sort</summary>
+      <div class="tx-menu">
+        {% for key, label in sort_options %}
+        <a href="/transactions?{{ qs }}&sort={{ key }}&dir={% if sort == key and direction == 'desc' %}asc{% else %}desc{% endif %}"
+           class="{% if sort == key %}is-on{% endif %}" data-sort-key="{{ key }}">
+          {{ label }}{% if sort == key %} · {{ 'oldest first' if direction == 'asc' else 'newest first' if key == 'date' else 'high to low' if direction == 'desc' else 'low to high' }}{% endif %}
+        </a>
+        {% endfor %}
+      </div>
+    </details>
+
+    <details class="tx-menu-wrap" data-columns-menu>
+      <summary class="tx-toolbtn">{{ icon('grid', 15) }} Columns</summary>
+      <div class="tx-menu">
+        {% for key, label, always in all_columns %}
+        <a href="/transactions?{{ qs }}&columns={{ (columns|reject('equalto', key)|list + ([key] if key not in columns else []))|join(',') }}"
+           class="{% if key in columns %}is-on{% endif %}" data-column-key="{{ key }}">
+          <span class="tx-check">{{ '✓' if key in columns else '' }}</span>{{ label }}{% if always %} <span class="muted">· always</span>{% endif %}
+        </a>
+        {% endfor %}
+      </div>
+    </details>
+  </div>
+
+  {# ---------------------------------------------------------------- add panel #}
+  <section class="card quick-add" id="new-txn" {% if not new_txn_open %}hidden{% endif %}>
+    <h2 class="card-title">New transaction</h2>
+    <form method="post" action="/transactions" class="form-grid" data-new-txn>
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <div class="field">
         <label for="qa-merchant">Merchant</label>
@@ -84,238 +324,501 @@
       <div class="field">
         <label for="qa-category">Category</label>
         <select class="input" id="qa-category" name="category_id">
-          {% for c in categories if c.kind != 'transfer' %}
-          <option value="{{ c.id }}" {% if c.name == 'Uncategorized' %}selected{% endif %}>{{ c.name }}</option>
+          {% for group in category_groups %}
+          <optgroup label="{{ group.name }}">
+            {% for c in group.categories %}
+            <option value="{{ c.id }}" {% if c.name == 'Uncategorized' %}selected{% endif %}>{{ c.name }}</option>
+            {% endfor %}
+          </optgroup>
           {% endfor %}
         </select>
+      </div>
+      <div class="field">
+        <label for="qa-tags">Tags</label>
+        <input class="input" id="qa-tags" name="tags" placeholder="reimbursable, work" autocomplete="off">
+      </div>
+      <div class="field field-wide">
+        <label for="qa-notes">Notes</label>
+        <input class="input" id="qa-notes" name="notes" placeholder="Optional" autocomplete="off">
       </div>
       <div class="form-actions">
         <button class="btn btn-primary" type="submit" {% if not accounts %}disabled{% endif %}>Add transaction</button>
         {% if not accounts %}<span class="hint">Add an account first.</span>{% endif %}
       </div>
-  </form>
-</section>
+    </form>
+  </section>
 
-<details class="filter-wrap" id="filters">
-  <summary class="sr-only">Filters</summary>
-  <form method="get" action="/transactions" class="filter-bar">
-    <div class="field">
-      <label for="f-q">Search</label>
-      <input class="input" id="f-q" name="q" value="{{ filters.q or '' }}" placeholder="merchant or note" autocomplete="off">
-    </div>
-    <div class="field">
-      <label for="f-account">Account</label>
-      <select class="input" id="f-account" name="account_id">
-        <option value="">All accounts</option>
-        {% for a in accounts %}
-        <option value="{{ a.id }}" {% if filters.account_id == a.id|string %}selected{% endif %}>{{ a.label }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="field">
-      <label for="f-category">Category</label>
-      <select class="input" id="f-category" name="category_id">
-        <option value="">All categories</option>
-        <option value="none" {% if filters.category_id == 'none' %}selected{% endif %}>Needs a category</option>
-        {% for c in filter_categories %}
-        <option value="{{ c.id }}" {% if filters.category_id == c.id|string %}selected{% endif %}>{{ c.name }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="field">
-      <label for="f-tag">Tag</label>
-      <select class="input" id="f-tag" name="tag">
-        <option value="">Any tag</option>
-        {% for g in tags %}
-        <option value="{{ g.name }}" {% if filters.tag == g.name %}selected{% endif %}>#{{ g.name }} ({{ g.n }})</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="field">
-      <label for="f-kind">Kind</label>
-      <select class="input" id="f-kind" name="kind">
-        <option value="">Everything</option>
-        <option value="expense" {% if filters.kind == 'expense' %}selected{% endif %}>Expenses</option>
-        <option value="income" {% if filters.kind == 'income' %}selected{% endif %}>Income</option>
-        <option value="transfer" {% if filters.kind == 'transfer' %}selected{% endif %}>Transfers</option>
-      </select>
-    </div>
-    <div class="field">
-      <label for="f-from">From</label>
-      <input class="input" id="f-from" name="from" type="date" value="{{ filters.from or '' }}">
-    </div>
-    <div class="field">
-      <label for="f-to">To</label>
-      <input class="input" id="f-to" name="to" type="date" value="{{ filters.to or today }}">
-    </div>
-    <div class="field">
-      <label for="f-pending">Status</label>
-      <select class="input" id="f-pending" name="pending">
-        <option value="">Posted + pending</option>
-        <option value="1" {% if filters.pending == '1' %}selected{% endif %}>Pending only</option>
-        <option value="0" {% if filters.pending == '0' %}selected{% endif %}>Posted only</option>
-      </select>
-    </div>
-    <div class="form-actions filter-actions">
-      <button class="btn btn-primary" type="submit">Apply</button>
-      <a class="btn btn-ghost" href="/transactions">Clear</a>
-    </div>
-  </form>
-</details>
+  {# ---------------------------------------------------------------- list + panel #}
+  <div class="tx-layout{% if not summary_open %} no-panel{% endif %}" data-tx-layout>
+    <div class="tx-main">
+      {% if result.rows %}
+      <form class="tx-bulk" id="bulk-form" method="post" action="/transactions/bulk" hidden>
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="next" value="/transactions?{{ qs }}">
+        <span class="tx-bulk-count" data-bulk-count>0 selected</span>
+        <select class="input" name="op" id="bulk-op" aria-label="Bulk action" data-bulk-op>
+          <option value="">Choose an action…</option>
+          <option value="category">Set category</option>
+          <option value="merchant">Rename merchant</option>
+          <option value="tag_add">Add tags</option>
+          <option value="tag_remove">Remove tags</option>
+          <option value="reviewed">Mark reviewed</option>
+          <option value="hide">Hide from reports</option>
+          <option value="unhide">Show in reports</option>
+          <option value="delete">Delete</option>
+        </select>
+        <select class="input" name="bulk_category" data-bulk-for="category" disabled hidden aria-label="Category">
+          {% for group in category_groups %}
+          <optgroup label="{{ group.name }}">
+            {% for c in group.categories if c.name != 'Uncategorized' %}
+            <option value="{{ c.id }}">{{ c.name }}</option>
+            {% endfor %}
+          </optgroup>
+          {% endfor %}
+        </select>
+        <input class="input" name="bulk_merchant" data-bulk-for="merchant" placeholder="New merchant name" disabled hidden aria-label="Merchant name">
+        <input class="input" name="bulk_tags" data-bulk-for="tag_add tag_remove" placeholder="tags, comma separated" disabled hidden aria-label="Tags">
+        <button class="btn btn-primary btn-sm" type="submit" data-bulk-apply>Apply</button>
+        <button class="btn btn-ghost btn-sm" type="button" data-bulk-clear>Cancel</button>
+      </form>
 
-{% set out_cents = spend.total_cents if spend else (0 - summary.out) %}
-{% set in_cents = spend.income_cents if spend else summary.in %}
-{% set net_cents = spend.net_cents if spend else summary.net %}
-<section class="ledger-summary">
-  <span class="stat">
-    <span class="stat-label">Transactions</span>
-    <span class="stat-value">{{ summary.count }}</span>
-  </span>
-  <span class="stat stat-out">
-    <span class="stat-label">Out</span>
-    <span class="stat-value">{{ out_cents|money }}{% if filters and spend and spend.pct_income is not none %} <span class="stat-note">({{ spend.pct_income }}%)</span>{% endif %}</span>
-  </span>
-  <span class="stat stat-in">
-    <span class="stat-label">In</span>
-    <span class="stat-value">{{ in_cents|money }}</span>
-  </span>
-  <span class="stat">
-    <span class="stat-label">Net</span>
-    <span class="stat-value {{ 'pos' if net_cents >= 0 else 'neg' }}">{{ net_cents|money(signed=True) }}</span>
-  </span>
-  {% if unmatched %}
-  <span class="stat">
-    <span class="stat-label">Unmatched</span>
-    <span class="stat-value">{{ unmatched }} <span class="stat-note">no opposite leg</span></span>
-  </span>
-  {% endif %}
-</section>
+      <div class="tx-list-card" data-tx-list>
+        {% for group in groups %}
+        <section class="tx-day" {% if group.day %}data-day="{{ group.day }}"{% endif %}>
+          {% if group.label %}
+          <header class="tx-day-head">
+            <span>{{ group.label }}</span>
+            <span class="tx-day-total mny">{{ group.total_cents|money(signed=True) }}</span>
+          </header>
+          {% endif %}
+          {% for t in group.rows %}
+          <div class="tx-row-wrap{% if open_id == t.id %} is-open{% endif %}{% if t.is_pending %} is-pending{% endif %}{% if t.hidden or t.excluded %} is-hidden{% endif %}" data-id="{{ t.id }}">
+            <input class="tx-pick" type="checkbox" name="ids" value="{{ t.id }}" form="bulk-form"
+                   aria-label="Select {{ t.merchant }} on {{ t.effective_on }}">
+            <a class="tx-row" href="/transactions?{{ qs }}&open={{ t.id }}" data-txn-row="{{ t.id }}">
+              <span class="tx-avatar" aria-hidden="true">{{ (t.merchant_name or t.merchant or '?')[0]|upper }}</span>
+              <span class="tx-main-cell">
+                <span class="tx-mname">{{ t.merchant_name or t.merchant }}</span>
+                <span class="tx-mmeta">
+                  {% if sort != 'date' or 'date' not in columns %}<span class="tx-acct">{{ t.effective_on|datefmt }}</span>{% endif %}
+                  {% if t.is_pending %}<span class="tx-badge pending">Pending</span>{% endif %}
+                  {% if t.split_count %}<span class="tx-badge split">Split {{ t.split_count }}</span>{% endif %}
+                  {% if t.is_transfer %}<span class="tx-badge transfer">Transfer</span>{% endif %}
+                  {% if t.hidden or t.excluded %}<span class="tx-badge hidden">Hidden</span>{% endif %}
+                  {% if t.owner_person %}<span class="tx-badge owner">{{ owner_label(t.owner_person) }}</span>{% endif %}
+                  {% if t.attachment_count %}<span class="tx-tagchip">📎 {{ t.attachment_count }}</span>{% endif %}
+                  {% if t.notes %}<span class="tx-tagchip">✎</span>{% endif %}
+                </span>
+              </span>
+              <span class="{{ col_on('category') }} tx-cat-cell">
+                {% if t.split_count %}
+                <span class="tx-cat g-other"><span class="tx-emoji">🧩</span>Split · {{ t.split_count }}</span>
+                {% else %}
+                <span class="tx-cat g-{{ group_slug(t.category_group) }}"><span class="tx-emoji">{{ emoji_for(t.category_name, t.category_kind) }}</span>{{ t.category_name or 'Uncategorized' }}</span>
+                {% endif %}
+              </span>
+              <span class="{{ col_on('account') }} tx-acct-cell tx-acct">{{ t.account_name }}</span>
+              <span class="{{ col_on('tags') }} tx-tags-cell">
+                {% for g in t.tags %}<span class="tx-tagchip">#{{ g }}</span> {% endfor %}
+              </span>
+              <span class="{{ col_on('notes') }} tx-notes-cell">{{ t.notes or '' }}</span>
+              <span class="tx-col tx-amt-cell tx-amt {{ 'pos' if t.amount_cents > 0 else '' }} mny">{{ t.amount_cents|money(signed=True) }}</span>
+              <span class="tx-dot{% if t.reviewed_at or (not t.is_pending and t.category_name not in (none, 'Uncategorized')) %} is-off{% endif %}"
+                    title="{{ 'Needs review' if not t.reviewed_at else 'Reviewed' }}"></span>
+              <span class="tx-chev" aria-hidden="true">{{ icon('arrow-right', 14) }}</span>
+            </a>
+            <span class="tx-hover">
+              <form method="post" action="/transactions/{{ t.id }}/review">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="next" value="/transactions?{{ qs }}">
+                <input type="hidden" name="value" value="1">
+                <button class="icon-btn" type="submit" title="Mark reviewed" aria-label="Mark {{ t.merchant }} reviewed"
+                        data-hover-review>{{ icon('check', 13) }}</button>
+              </form>
+              <form method="post" action="/transactions/{{ t.id }}/hide">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="next" value="/transactions?{{ qs }}">
+                <input type="hidden" name="value" value="{{ '0' if (t.hidden or t.excluded) else '1' }}">
+                <button class="icon-btn" type="submit" title="Hide from reports" aria-label="Hide {{ t.merchant }} from reports">
+                  {{ icon('eye', 13) }}</button>
+              </form>
+            </span>
+            <a class="sr-only" href="/transactions/{{ t.id }}">Open {{ t.merchant }} on its own page</a>
+          </div>
+          {% endfor %}
+        </section>
+        {% endfor %}
+      </div>
 
-{% if spend %}
-<section class="card spend-card">
-  <div class="fc-month-head">
-    <h2 class="card-title">Cash Flow</h2>
-    <div class="chart-tabs">
-      {% for key, label in [('weeks', 'Weeks'), ('months', 'Months'), ('years', 'Years')] %}
-      <a class="chart-tab{% if spend.group == key %} is-active{% endif %}"
-         href="/transactions?{% if qs %}{{ qs }}&{% endif %}group={{ key }}">{{ label }}</a>
+      {% if result.pages > 1 %}
+      <nav class="tx-pager">
+        {% if result.page > 0 %}
+        <a class="btn btn-ghost btn-sm" href="/transactions?{{ qs }}&page={{ result.page - 1 }}">Previous</a>
+        {% else %}<span></span>{% endif %}
+        <span class="hint">Page {{ result.page + 1 }} of {{ result.pages }} · {{ result.total }} transactions</span>
+        {% if result.page + 1 < result.pages %}
+        <a class="btn btn-ghost btn-sm" href="/transactions?{{ qs }}&page={{ result.page + 1 }}">Next</a>
+        {% else %}<span></span>{% endif %}
+      </nav>
+      {% endif %}
+      {% else %}
+      <section class="card empty-card tx-empty">
+        <h2>{% if filter_count or applied.q %}Nothing matches{% else %}The ledger is empty{% endif %}</h2>
+        {% if filter_count or applied.q %}
+        <p class="sub">No transactions fit those filters. <a href="/transactions?range=all">Clear them</a> and look again.</p>
+        {% else %}
+        <p class="sub">Add the first one above, or import a CSV. Dobby has checked twice — there is no money hiding in the sofa.</p>
+        {% endif %}
+      </section>
+      {% endif %}
+    </div>
+
+    {# ---------------------------------------------------------------- summary panel #}
+    <aside class="tx-panel" data-summary-panel {% if not summary_open %}hidden{% endif %} aria-label="Summary">
+      <div class="tx-panel-head">
+        <span class="tx-panel-title">Summary</span>
+        <a class="icon-btn" href="/transactions?{{ qs }}&summary=0" aria-label="Hide summary">{{ icon('close', 15) }}</a>
+      </div>
+      <div class="tx-pills">
+        <span class="pill pill-muted">{{ preset_label }}</span>
+        {% if applied.q %}<span class="pill pill-muted">“{{ applied.q }}”</span>{% endif %}
+      </div>
+      <div class="tx-panel-row stat"><span class="tx-panel-k">Transactions</span><span class="tx-panel-v stat-value">{{ panel.count }}</span></div>
+      <div class="tx-panel-row stat-in"><span class="tx-panel-k">Total income</span><span class="tx-panel-v pos stat-value">{{ panel.income_cents|money }}</span></div>
+      <div class="tx-panel-row stat-out"><span class="tx-panel-k">Total spending</span><span class="tx-panel-v stat-value">{{ panel.spend_cents|money }}{% if spend and spend.pct_income is not none %} <span class="stat-note">({{ spend.pct_income }}% of income)</span>{% endif %}</span></div>
+      <div class="tx-panel-row stat-net"><span class="tx-panel-k">Net</span><span class="tx-panel-v {{ 'pos' if panel.net_cents >= 0 else 'neg' }} stat-value">{{ panel.net_cents|money(signed=True) }}</span></div>
+      <div class="tx-panel-row"><span class="tx-panel-k">Largest transaction</span><span class="tx-panel-v mny">{% if panel.largest %}{{ panel.largest.amount_cents|money(signed=True) }}{% else %}—{% endif %}</span></div>
+      <div class="tx-panel-row"><span class="tx-panel-k">Largest expense</span><span class="tx-panel-v mny">{% if panel.largest_expense %}{{ panel.largest_expense.amount_cents|money }}{% else %}—{% endif %}</span></div>
+      <div class="tx-panel-row"><span class="tx-panel-k">Average spend</span><span class="tx-panel-v mny">{{ panel.average_cents|money }}</span></div>
+      <div class="tx-panel-row"><span class="tx-panel-k">First transaction</span><span class="tx-panel-v">{{ panel.first_on|datefmt if panel.first_on else '—' }}</span></div>
+      <div class="tx-panel-row"><span class="tx-panel-k">Last transaction</span><span class="tx-panel-v">{{ panel.last_on|datefmt if panel.last_on else '—' }}</span></div>
+      {% if unmatched %}
+      <div class="tx-panel-row"><span class="tx-panel-k">Unmatched transfers</span><span class="tx-panel-v">{{ unmatched }}</span></div>
+      {% endif %}
+      <a class="btn btn-ghost btn-sm" href="/export/transactions.csv?{{ qs }}">Download CSV</a>
+      <p class="tx-panel-foot">Income and spending exclude transfers, hidden rows and pending charges — the same rule Reports, Budget and Home use, so these numbers reconcile with them.</p>
+    </aside>
+  </div>
+
+  {% if spend %}
+  <details class="card spend-card" open>
+    <summary class="card-title">Cash flow
+      <span class="chart-tabs">
+        {% for key, label in [('weeks', 'Weeks'), ('months', 'Months'), ('years', 'Years')] %}
+        <a class="chart-tab{% if spend.group == key %} is-active{% endif %}"
+           href="/transactions?{{ qs }}&group={{ key }}">{{ label }}</a>
+        {% endfor %}
+      </span>
+    </summary>
+    {% if spend.split %}
+    <div class="flow-plot" role="img" aria-label="Money in and out by {{ spend.group }}">
+      {% for b in spend.buckets %}
+      <div class="flow-col" tabindex="0" data-label="{{ b.label }}"
+           data-value="{{ b.in_cents|money_plain }} in · {{ b.cents|money_plain }} out{% if b.pct_income is not none %} · {{ b.pct_income }}% of income{% endif %}">
+        <span class="flow-half top"><span class="flow-bar in" data-pct="{{ b.in_pct }}"></span></span>
+        <span class="flow-half bottom"><span class="flow-bar out" data-pct="{{ b.pct }}"></span></span>
+      </div>
       {% endfor %}
     </div>
-  </div>
-  {% if spend.split %}
-  <div class="flow-plot" role="img" aria-label="Money in and out by {{ spend.group }}">
-    {% for b in spend.buckets %}
-    <div class="flow-col" tabindex="0" data-label="{{ b.label }}"
-         data-value="{{ b.in_cents|money_plain }} in · {{ b.cents|money_plain }} out{% if b.pct_income is not none %} · {{ b.pct_income }}% of income{% endif %}">
-      <span class="flow-half top"><span class="flow-bar in" data-pct="{{ b.in_pct }}"></span></span>
-      <span class="flow-half bottom"><span class="flow-bar out" data-pct="{{ b.pct }}"></span></span>
+    <div class="flow-legend">
+      <span><i class="dot in"></i>In</span>
+      <span><i class="dot out"></i>Out</span>
+      <span class="muted">tap a bar for its totals</span>
     </div>
-    {% endfor %}
-  </div>
-  <div class="flow-legend">
-    <span><i class="dot in"></i>In</span>
-    <span><i class="dot out"></i>Out</span>
-    <span class="muted">tap a bar for its totals</span>
-  </div>
-  {% else %}
-  <div class="spend-plot" role="img" aria-label="Spending by {{ spend.group }}">
-    {% for b in spend.buckets %}<span class="spend-col" tabindex="0" data-label="{{ b.label }}" data-value="{{ b.cents|money_plain }}"><span class="spend-bar" data-pct="{{ b.pct }}" title="{{ b.label }} · {{ b.cents|money_plain }}"></span></span>{% endfor %}
-  </div>
-  <div class="flow-legend"><span class="muted">tap a bar for its total</span></div>
+    {% else %}
+    <div class="spend-plot" role="img" aria-label="Spending by {{ spend.group }}">
+      {% for b in spend.buckets %}<span class="spend-col" tabindex="0" data-label="{{ b.label }}" data-value="{{ b.cents|money_plain }}"><span class="spend-bar" data-pct="{{ b.pct }}" title="{{ b.label }} · {{ b.cents|money_plain }}"></span></span>{% endfor %}
+    </div>
+    <div class="flow-legend"><span class="muted">tap a bar for its total</span></div>
+    {% endif %}
+    <div class="spend-axis" aria-hidden="true">
+      {% for b in spend.buckets %}<span class="spend-tick">{% if b.show_label %}{{ b.label }}{% endif %}</span>{% endfor %}
+    </div>
+  </details>
   {% endif %}
-  <div class="spend-axis" aria-hidden="true">
-    {% for b in spend.buckets %}<span class="spend-tick">{% if b.show_label %}{{ b.label }}{% endif %}</span>{% endfor %}
-  </div>
-</section>
-{% endif %}
 
-{% if result.rows %}
-<form class="bulk-bar" id="bulk-form" method="post" action="/transactions/bulk" hidden>
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <input type="hidden" name="next" value="/transactions?{{ qs }}">
-  <span class="bulk-count" data-bulk-count>0 selected</span>
-  <select class="input" name="op" id="bulk-op" aria-label="Bulk action">
-    <option value="category">Set category</option>
-    <option value="tag">Add tags</option>
-    <option value="transfer">Mark transfer</option>
-    <option value="untransfer">Not a transfer</option>
-    <option value="exclude">Exclude from reports</option>
-    <option value="include">Include in reports</option>
-    <option value="pending">Mark pending</option>
-    <option value="posted">Mark posted</option>
-    <option value="delete">Delete</option>
-  </select>
-  <select class="input" name="value" id="bulk-category" aria-label="Category">
-    {% for c in categories if c.name != 'Uncategorized' %}
-    <option value="{{ c.id }}">{{ c.name }}</option>
-    {% endfor %}
-  </select>
-  <input class="input" name="value" id="bulk-tags" placeholder="tags, comma separated" aria-label="Tags" disabled hidden>
-  <button class="btn btn-primary btn-sm" type="submit">Apply</button>
-</form>
+  {# ---------------------------------------------------------------- details drawer #}
+  {% if open_txn %}
+  {% set t = open_txn %}
+  <div class="tx-scrim" data-txn-close></div>
+  <aside class="drawer tx-drawer" id="txn-drawer" role="dialog" aria-modal="true"
+         aria-labelledby="txn-drawer-title" data-txn-drawer>
+    <div class="drawer-head">
+      <div class="tx-d-actions">
+        {% if prev_id %}
+        <a class="icon-btn" href="/transactions?{{ qs }}&open={{ prev_id }}" aria-label="Previous transaction (k)">{{ icon('chevron-left', 16) }}</a>
+        {% else %}<span class="icon-btn is-disabled" aria-disabled="true">{{ icon('chevron-left', 16) }}</span>{% endif %}
+        {% if next_id %}
+        <a class="icon-btn" href="/transactions?{{ qs }}&open={{ next_id }}" aria-label="Next transaction (j)">{{ icon('chevron-right', 16) }}</a>
+        {% else %}<span class="icon-btn is-disabled" aria-disabled="true">{{ icon('chevron-right', 16) }}</span>{% endif %}
+      </div>
+      <span class="drawer-title" id="txn-drawer-title">Transaction details</span>
+      <div class="tx-d-actions">
+        <details class="tx-menu-wrap" data-txn-menu>
+          <summary class="icon-btn" aria-label="More actions">{{ icon('dots', 16) }}</summary>
+          <div class="tx-menu">
+            <form method="post" action="/transactions/{{ t.id }}/duplicate">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="next" value="/transactions?{{ qs }}&open={{ t.id }}">
+              <button type="submit">Duplicate</button>
+            </form>
+            <a href="/transactions/{{ t.id }}">Split · open the split editor</a>
+            <a href="/transactions/{{ t.id }}">Open the full page</a>
+            <form method="post" action="/transactions/{{ t.id }}/delete" data-confirm="Delete this transaction?">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="next" value="/transactions?{{ qs }}">
+              <button type="submit" class="danger-text">Delete transaction</button>
+            </form>
+          </div>
+        </details>
+        <a class="icon-btn" href="/transactions?{{ qs }}" aria-label="Close details" data-txn-close>{{ icon('close', 16) }}</a>
+      </div>
+    </div>
 
-<ul class="txn-list" id="txn-list">
-  <li class="txn-head">
-    <span class="txn-date">Date</span>
-    <span class="txn-merchant">Merchant</span>
-    <span class="txn-category">Category</span>
-    <span class="txn-account">Account</span>
-    <span class="txn-amount">Amount</span>
-    <span class="txn-open"></span>
-  </li>
-  {% for t in result.rows %}
-  <li class="txn {% if t.is_pending %}is-pending{% endif %} {% if t.excluded %}is-excluded{% endif %}" data-id="{{ t.id }}">
-    <span class="txn-date">
-      <input class="txn-pick" type="checkbox" name="ids" value="{{ t.id }}" form="bulk-form" aria-label="Select transaction from {{ t.effective_on }}">
-      {{ t.effective_on|datefmt }}
-    </span>
-    <span class="txn-merchant">
-      <button class="cell" type="button" data-edit="merchant" data-value="{{ t.merchant }}">{{ t.merchant }}</button>
-      <span class="txn-badges">
-        {% if t.is_pending %}<span class="chip chip-pending">pending</span>{% endif %}
-        {% if t.is_transfer %}<span class="chip">transfer</span>{% endif %}
-        {% if t.excluded %}<span class="chip chip-muted">excluded</span>{% endif %}
-        {% for g in t.tags %}<span class="chip chip-tag">#{{ g }}</span>{% endfor %}
-      </span>
-    </span>
-    <span class="txn-category">
-      {% if t.split_count %}
-      <a class="cell cell-link" href="/transactions/{{ t.id }}">Split · {{ t.split_count }}</a>
-      {% else %}
-      <button class="cell cell-muted" type="button" data-edit="category_id" data-value="{{ t.category_id or '' }}">{{ t.category_name or 'Uncategorized' }}</button>
+    <div class="drawer-body tx-drawer-body">
+      <div class="tx-d-top">
+        <span class="tx-d-avatar" aria-hidden="true">{{ (t.merchant_name or t.merchant or '?')[0]|upper }}</span>
+        <span class="tx-d-name">{{ t.merchant_name or t.merchant }}</span>
+        <span class="tx-d-amt {{ 'pos' if t.amount_cents > 0 else '' }} mny">{{ t.amount_cents|money(signed=True) }}</span>
+        <span class="tx-d-meta">
+          <span>{{ t.account_name }}</span><span aria-hidden="true">·</span>
+          <span>{{ t.effective_on|datefmt }}</span>
+          {% if t.is_pending %}<span class="tx-badge pending">Pending</span>{% endif %}
+          {% if t.is_transfer %}<span class="tx-badge transfer">Transfer</span>{% endif %}
+          {% if t.hidden or t.excluded %}<span class="tx-badge hidden">Hidden</span>{% endif %}
+        </span>
+      </div>
+
+      <div class="tx-d-actions">
+        <form method="post" action="/transactions/{{ t.id }}/review" data-inline-form>
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="next" value="/transactions?{{ qs }}&open={{ t.id }}">
+          <input type="hidden" name="value" value="{{ '0' if t.reviewed_at else '1' }}">
+          <button class="btn btn-ghost btn-sm" type="submit" data-review-btn>
+            {{ icon('check', 14) }} {{ 'Reviewed' if t.reviewed_at else 'Mark as reviewed' }}
+          </button>
+        </form>
+        <form method="post" action="/transactions/{{ t.id }}/hide" data-inline-form>
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="next" value="/transactions?{{ qs }}&open={{ t.id }}">
+          <input type="hidden" name="value" value="{{ '0' if (t.hidden or t.excluded) else '1' }}">
+          <button class="btn btn-ghost btn-sm" type="submit" data-hide-btn
+                  aria-pressed="{{ 'true' if (t.hidden or t.excluded) else 'false' }}">
+            {{ icon('eye', 14) }} {{ 'Hidden from reports' if (t.hidden or t.excluded) else 'Hide from reports' }}
+          </button>
+        </form>
+      </div>
+
+      <div class="tx-field">
+        <span class="tx-field-k">Original statement</span>
+        <div class="tx-inline">
+          <span class="tx-value" data-copy-value="{{ t.raw_merchant or t.merchant }}">{{ t.raw_merchant or t.merchant }}</span>
+          <button class="btn btn-ghost btn-sm" type="button" data-copy aria-label="Copy the original statement">Copy</button>
+        </div>
+      </div>
+
+      <div class="tx-field">
+        <span class="tx-field-k">Merchant
+          <a href="/transactions?merchant={{ (t.merchant_name or t.merchant)|urlencode }}&range=all">View {{ t.merchant_txn_count }} transaction{{ '' if t.merchant_txn_count == 1 else 's' }}</a>
+        </span>
+        <button class="tx-value" type="button" data-edit="merchant" data-value="{{ t.merchant_name or t.merchant }}">{{ t.merchant_name or t.merchant }}</button>
+      </div>
+
+      <div class="tx-field">
+        <span class="tx-field-k">Amount</span>
+        {% if t.splits %}
+        <span class="tx-value is-empty">{{ t.amount_cents|money }} · set on the split lines</span>
+        {% else %}
+        <button class="tx-value mny" type="button" data-edit="amount_cents" data-value="{{ t.amount_cents|money_input }}">{{ t.amount_cents|money(signed=True) }}</button>
+        {% endif %}
+      </div>
+
+      <div class="tx-field">
+        <span class="tx-field-k">Date</span>
+        <button class="tx-value" type="button" data-edit="posted_on" data-value="{{ t.posted_on }}">{{ t.effective_on|datefmt }}{% if t.authorized_on and t.authorized_on != t.posted_on %} <span class="muted">· posted {{ t.posted_on|datefmt }}</span>{% endif %}</button>
+      </div>
+
+      <div class="tx-field">
+        <span class="tx-field-k">Account</span>
+        <a class="tx-value" href="/accounts/{{ t.account_id }}">{{ t.account_name }}</a>
+      </div>
+
+      <div class="tx-field">
+        <span class="tx-field-k">Category
+          {% if t.category_id %}<a href="/transactions?category_id={{ t.category_id }}&range=all">View similar</a>{% endif %}
+        </span>
+        {% if t.splits %}
+        <div class="tx-chips">
+          {% for s in t.splits %}<span class="tx-chip-rm">{{ s.category_name or 'Uncategorized' }} · {{ s.amount_cents|money }}</span>{% endfor %}
+        </div>
+        <a class="link-btn" href="/transactions/{{ t.id }}">Edit the split lines</a>
+        {% else %}
+        <form method="post" action="/transactions/{{ t.id }}/field" class="tx-inline" data-field-form>
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="field" value="category_id">
+          <label class="sr-only" for="d-category">Category</label>
+          <select class="input" id="d-category" name="value" data-field-select>
+            <option value="" {% if not t.category_id or t.category_name == 'Uncategorized' %}selected{% endif %}>Uncategorized</option>
+            {% for group in category_groups %}
+            <optgroup label="{{ group.name }}">
+              {% for c in group.categories if c.name != 'Uncategorized' %}
+              <option value="{{ c.id }}" {% if t.category_id == c.id %}selected{% endif %}>{{ c.name }}</option>
+              {% endfor %}
+            </optgroup>
+            {% endfor %}
+          </select>
+          <span class="hint" data-field-status></span>
+        </form>
+        <p class="field-hint">Filing a category asks once: apply it to every similar charge, or make a rule.</p>
+        <details>
+          <summary class="link-btn">Apply to all “{{ t.merchant_name or t.merchant }}” / create a rule</summary>
+          <form method="post" action="/transactions/{{ t.id }}/update" class="tx-inline">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="merchant" value="{{ t.merchant }}">
+            <input type="hidden" name="posted_on" value="{{ t.posted_on }}">
+            <input type="hidden" name="amount" value="{{ t.amount_cents|money_input }}">
+            <input type="hidden" name="category_id" value="{{ t.category_id or '' }}">
+            <input type="hidden" name="notes" value="{{ t.notes or '' }}">
+            {% if t.is_pending %}<input type="hidden" name="is_pending" value="1">{% endif %}
+            {% if t.excluded %}<input type="hidden" name="excluded" value="1">{% endif %}
+            {% if t.is_transfer %}<input type="hidden" name="is_transfer" value="1">{% endif %}
+            <input type="hidden" name="make_rule" value="1">
+            <button class="btn btn-ghost btn-sm" type="submit">Make a rule from this category</button>
+          </form>
+          <a class="link-btn" href="/settings/rules">Open the rules builder</a>
+        </details>
+        {% endif %}
+      </div>
+
+      <div class="tx-field">
+        <span class="tx-field-k">Owner</span>
+        <form method="post" action="/transactions/{{ t.id }}/owner" class="tx-inline" data-field-form>
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="next" value="/transactions?{{ qs }}&open={{ t.id }}">
+          <label class="sr-only" for="d-owner">Owner</label>
+          <select class="input" id="d-owner" name="value" data-field-select>
+            <option value="0" {% if not t.owner_person %}selected{% endif %}>Shared</option>
+            {% for m in members %}
+            <option value="{{ loop.index }}" {% if t.owner_person == loop.index %}selected{% endif %}>{{ m.display_name }}</option>
+            {% endfor %}
+          </select>
+        </form>
+      </div>
+
+      <div class="tx-field">
+        <span class="tx-field-k">Notes</span>
+        {% if t.notes %}
+        <button class="tx-value" type="button" data-edit="notes" data-value="{{ t.notes }}">{{ t.notes }}</button>
+        {% else %}
+        <button class="tx-value is-empty" type="button" data-edit="notes" data-value="">Add a note…</button>
+        {% endif %}
+      </div>
+
+      <div class="tx-field">
+        <span class="tx-field-k">Tags</span>
+        <div class="tx-chips">
+          {% for g in t.tag_rows %}
+          <span class="tx-chip-rm">#{{ g.name }}
+            <form method="post" action="/transactions/{{ t.id }}/tags/remove">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="tag_id" value="{{ g.id }}">
+              <input type="hidden" name="next" value="/transactions?{{ qs }}&open={{ t.id }}">
+              <button type="submit" aria-label="Remove tag {{ g.name }}">×</button>
+            </form>
+          </span>
+          {% endfor %}
+        </div>
+        <form method="post" action="/transactions/{{ t.id }}/tags/add" class="tx-inline">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="next" value="/transactions?{{ qs }}&open={{ t.id }}">
+          <label class="sr-only" for="d-tag-name">New tag</label>
+          <input class="input" id="d-tag-name" name="name" placeholder="Add a tag" autocomplete="off">
+          <button class="btn btn-ghost btn-sm" type="submit">Add</button>
+        </form>
+      </div>
+
+      <div class="tx-field">
+        <span class="tx-field-k">Needs review by</span>
+        <form method="post" action="/transactions/{{ t.id }}/needs-review" class="tx-inline" data-field-form>
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="next" value="/transactions?{{ qs }}&open={{ t.id }}">
+          <label class="sr-only" for="d-reviewer">Needs review by</label>
+          <select class="input" id="d-reviewer" name="value" data-field-select>
+            <option value="0" {% if not t.needs_review_by %}selected{% endif %}>Anyone</option>
+            {% for m in members %}
+            <option value="{{ loop.index }}" {% if t.needs_review_by == loop.index %}selected{% endif %}>{{ m.display_name }}</option>
+            {% endfor %}
+          </select>
+        </form>
+      </div>
+
+      <div class="tx-field" data-goal-field hidden>
+        <span class="tx-field-k">Goal</span>
+        <span class="tx-value is-empty">No goals yet</span>
+      </div>
+
+      <div class="tx-field">
+        <span class="tx-field-k">Attachments</span>
+        {% for a in open_attachments %}
+        <div class="tx-attach">
+          <span class="nm">{{ a.filename }}</span>
+          <span class="sz">{{ (a.byte_size / 1024)|round(0)|int }} KB</span>
+          <a class="btn btn-ghost btn-sm" href="/attachments/{{ a.id }}">Download</a>
+          <form method="post" action="/attachments/{{ a.id }}/delete">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="next" value="/transactions?{{ qs }}&open={{ t.id }}">
+            <button class="btn btn-ghost btn-sm danger" type="submit">Remove</button>
+          </form>
+        </div>
+        {% endfor %}
+        <form method="post" action="/transactions/{{ t.id }}/attachments" enctype="multipart/form-data" class="tx-inline">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="next" value="/transactions?{{ qs }}&open={{ t.id }}">
+          <label class="sr-only" for="d-file">Attachment</label>
+          <input class="input" id="d-file" type="file" name="file" accept="image/png,image/jpeg,image/webp,application/pdf">
+          <button class="btn btn-ghost btn-sm" type="submit">Upload</button>
+        </form>
+        <p class="field-hint">PNG, JPEG, WebP or PDF · up to 5 MB · stored on this machine, never opened in the browser.</p>
+      </div>
+
+      <div class="tx-field">
+        <span class="tx-field-k">Activity</span>
+        {% if open_activity %}
+        <ul class="tx-activity">
+          {% for a in open_activity %}
+          <li><span class="who">{{ a.who }}</span>
+            <span>{{ a.detail or a.action }} · {{ a.created_at[:16]|replace('T', ' ') }}</span></li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="muted">No changes recorded yet.</p>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="drawer-foot">
+      <a class="btn btn-ghost btn-sm" href="/transactions?{{ qs }}">← Back to transactions</a>
+      {% if t.deleted_at %}
+      <form method="post" action="/transactions/{{ t.id }}/restore">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="next" value="/transactions/{{ t.id }}">
+        <button class="btn btn-ghost btn-sm" type="submit">Restore</button>
+      </form>
       {% endif %}
-    </span>
-    <span class="txn-account">{{ t.account_name }}</span>
-    <span class="txn-amount {{ 'pos' if t.amount_cents > 0 else 'neg' }}">
-      <button class="cell cell-money" type="button" data-edit="amount_cents" data-value="{{ t.amount_cents|money_input }}">{{ t.amount_cents|money }}</button>
-    </span>
-    <a class="txn-open" href="/transactions/{{ t.id }}" aria-label="Edit {{ t.merchant }}" title="Edit">
-      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-    </a>
-  </li>
-  {% endfor %}
-</ul>
-
-{% if result.pages > 1 %}
-<nav class="pager">
-  {% if result.page > 0 %}
-  <a class="btn btn-ghost btn-sm" href="/transactions?{{ qs }}{% if qs %}&{% endif %}page={{ result.page - 1 }}">Previous</a>
-  {% else %}<span></span>{% endif %}
-  <span class="hint">Page {{ result.page + 1 }} of {{ result.pages }}</span>
-  {% if result.page + 1 < result.pages %}
-  <a class="btn btn-ghost btn-sm" href="/transactions?{{ qs }}{% if qs %}&{% endif %}page={{ result.page + 1 }}">Next</a>
-  {% else %}<span></span>{% endif %}
-</nav>
-{% endif %}
-
-{% else %}
-<section class="card empty-card">
-  <h2>{% if filters %}Nothing matches{% else %}The ledger is empty{% endif %}</h2>
-  {% if filters %}
-  <p class="sub">No transactions fit those filters. <a href="/transactions">Clear them</a> and look again.</p>
-  {% else %}
-  <p class="sub">Add the first one above, or import a CSV in the next build. Dobby has checked twice — there is no money hiding in the sofa.</p>
+    </div>
+  </aside>
   {% endif %}
-</section>
-{% endif %}
+
+  <details class="card tx-help-card">
+    <summary class="card-title">Keyboard</summary>
+    <div class="tx-help">
+      <p><kbd>j</kbd> / <kbd>k</kbd> next and previous transaction · <kbd>Enter</kbd> open · <kbd>Esc</kbd> close</p>
+      <p><kbd>r</kbd> mark reviewed · <kbd>c</kbd> focus the category · <kbd>e</kbd> edit the merchant · <kbd>h</kbd> hide from reports · <kbd>?</kbd> this list</p>
+    </div>
+  </details>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/txns.js?v={{ asset_v }}" defer></script>
 {% endblock %}

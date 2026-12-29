@@ -28,7 +28,7 @@ _load_dotenv(Path(os.environ.get("BANANA_ENV_FILE") or (BASE_DIR / ".env")))
 
 APP_NAME = "The Banana Stand"
 APP_SLUG = "banana-stand"
-VERSION = "1.24.0"  # keep in step with the release tag; CI fails a tag that disagrees
+VERSION = "1.25.0"  # keep in step with the release tag; CI fails a tag that disagrees
 
 # --------------------------------------------------------------- editions
 # One codebase, two products. The edition decides which optional surfaces exist; it

@@ -26,8 +26,11 @@ from . import db
 # Everything a money aggregate needs to agree on. `deleted_at` is repeated in
 # the callers' WHERE clauses too; keeping it here means a new caller cannot
 # forget it.
+# `hidden` is the transaction drawer's eye. It is mirrored into `excluded` by
+# `txns.set_hidden`, so both columns agree — but reading both here means a row hidden by
+# either spelling can never leak into a total.
 LIVE = ("t.deleted_at IS NULL AND t.is_transfer = 0 AND t.excluded = 0"
-        " AND t.is_pending = 0")
+        " AND t.is_pending = 0 AND COALESCE(t.hidden, 0) = 0")
 
 # Account types whose balance is money you can actually spend this month.
 LIQUID_TYPES = ("checking", "savings", "cash")

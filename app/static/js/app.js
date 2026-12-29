@@ -70,7 +70,9 @@
     if (btn.dataset.busy) return;
     const field = btn.dataset.edit;
     const row = btn.closest(".txn");
-    const id = row && row.dataset.id;
+    // The 2.0 drawer edits the same fields from a panel that is not a list row; the
+    // open transaction in the URL is its id.
+    const id = (row && row.dataset.id) || new URLSearchParams(window.location.search).get("open");
     if (!id) return;
     btn.dataset.busy = "1";
 

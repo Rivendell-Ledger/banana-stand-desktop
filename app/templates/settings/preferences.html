@@ -17,7 +17,7 @@
       <div class="form-row-control">
         <div class="select-wrap">
           <select class="input" name="default_range" aria-label="Default date range">
-            {% for value, label in [('this_month', 'This month'), ('last_30', 'Last 30 days'), ('this_year', 'This year'), ('all', 'All time')] %}
+            {% for value, label in [('all', 'All time'), ('this_month', 'This month'), ('last_month', 'Last month'), ('last_30', 'Last 30 days'), ('last_90', 'Last 90 days'), ('ytd', 'Year to date'), ('last_year', 'Last year')] %}
             <option value="{{ value }}" {% if prefs.default_range == value %}selected{% endif %}>{{ label }}</option>
             {% endfor %}
           </select>

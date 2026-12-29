@@ -5,7 +5,7 @@ import re
 from datetime import date, timedelta
 from typing import Any, Iterable
 
-from . import db, spend
+from . import db, money, spend
 
 PER_PAGE = 50
 MAX_PER_PAGE = 200
@@ -81,25 +81,55 @@ def _as_int(value: Any) -> int | None:
         return None
 
 
+def _ids(value: Any) -> list[int]:
+    """A comma list of ids, or one id. Blank/garbage entries are ignored."""
+    out: list[int] = []
+    for part in str(value or "").split(","):
+        part = part.strip()
+        if part.isdigit() and int(part) not in out:
+            out.append(int(part))
+    return out
+
+
+def _marks(values: list) -> str:
+    return ",".join("?" for _ in values)
+
+
 def _where(household_id: int, f: dict[str, Any]) -> tuple[str, list[Any]]:
+    """The one list predicate: old single-value params and the new multi-select ones.
+
+    Every caller (the list, the summary, the chart, the CSV export) shares it, so a
+    filter cannot mean one thing on the page and another in the totals.
+    """
     clauses = ["t.household_id = ?", "t.deleted_at IS NULL"]
     params: list[Any] = [household_id]
 
-    account_id = _as_int(f.get("account_id"))
-    if account_id is not None:
-        clauses.append("t.account_id = ?")
-        params.append(account_id)
+    account_ids = _ids(f.get("account_id"))
+    if account_ids:
+        clauses.append(f"t.account_id IN ({_marks(account_ids)})")
+        params.extend(account_ids)
+    category_ids = _ids(f.get("category_id"))
     if f.get("category_id") == "none":
         clauses.append("t.category_id IS NULL AND NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id)")
-    elif _as_int(f.get("category_id")) is not None:
-        clauses.append("(t.category_id = ? OR EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id AND s.category_id = ?))")
-        params.extend([_as_int(f["category_id"]), _as_int(f["category_id"])])
+    elif category_ids:
+        marks = _marks(category_ids)
+        clauses.append(
+            f"(t.category_id IN ({marks}) OR EXISTS (SELECT 1 FROM transaction_splits s"
+            f" WHERE s.transaction_id = t.id AND s.category_id IN ({marks})))"
+        )
+        params.extend(category_ids * 2)
+    tag_names = [t.strip() for t in str(f.get("tags") or "").split(",") if t.strip()]
     if f.get("tag"):
+        tag_names.append(f["tag"])
+    if tag_names:
+        tag_names = list(dict.fromkeys(tag_names))
+        marks = _marks(tag_names)
         clauses.append(
             "EXISTS (SELECT 1 FROM transaction_tags tt JOIN tags g ON g.id = tt.tag_id"
-            " WHERE tt.transaction_id = t.id AND g.household_id = ? AND g.name = ?)"
+            f" WHERE tt.transaction_id = t.id AND g.household_id = ? AND g.name IN ({marks}))"
         )
-        params.extend([household_id, f["tag"]])
+        params.append(household_id)
+        params.extend(tag_names)
     if f.get("from"):
         clauses.append(f"{spend.EFFECTIVE} >= ?")
         params.append(f["from"])
@@ -115,9 +145,51 @@ def _where(household_id: int, f: dict[str, Any]) -> tuple[str, list[Any]]:
         clauses.append("t.amount_cents < 0 AND t.is_transfer = 0")
     elif f.get("kind") == "transfer":
         clauses.append("t.is_transfer = 1")
+    merchant_names = [m.strip() for m in str(f.get("merchants") or "").split(",") if m.strip()]
     if f.get("merchant"):
-        clauses.append("lower(COALESCE(NULLIF(TRIM(t.merchant), ''), 'No merchant')) = lower(?)")
-        params.append(f["merchant"])
+        merchant_names.append(f["merchant"])
+    if merchant_names:
+        merchant_names = list(dict.fromkeys(merchant_names))
+        marks = _marks(merchant_names)
+        clauses.append(
+            f"lower(COALESCE(NULLIF(TRIM(t.merchant), ''), 'No merchant')) IN ({marks})"
+        )
+        params.extend(name.lower() for name in merchant_names)
+    owner_ids = _ids(f.get("owner"))
+    if owner_ids:
+        clauses.append(f"COALESCE(t.owner_person, 0) IN ({_marks(owner_ids)})")
+        params.extend(owner_ids)
+    minimum = money.parse_money(f.get("amount_min")) if f.get("amount_min") else None
+    if minimum is not None:
+        clauses.append("ABS(t.amount_cents) >= ?")
+        params.append(abs(int(minimum)))
+    maximum = money.parse_money(f.get("amount_max")) if f.get("amount_max") else None
+    if maximum is not None:
+        clauses.append("ABS(t.amount_cents) <= ?")
+        params.append(abs(int(maximum)))
+    if f.get("needs_review") == "1":
+        clauses.append("(COALESCE(t.needs_review, 0) = 1 OR t.is_pending = 1)")
+    if f.get("reviewed") in ("0", "1"):
+        if f["reviewed"] == "1":
+            clauses.append("t.reviewed_at IS NOT NULL")
+        else:
+            clauses.append("t.reviewed_at IS NULL")
+    if f.get("notes") == "1":
+        clauses.append("COALESCE(TRIM(t.notes), '') <> ''")
+    if f.get("attachments") == "1":
+        clauses.append("EXISTS (SELECT 1 FROM attachments at WHERE at.transaction_id = t.id)")
+    if f.get("split") == "1":
+        clauses.append("EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id)")
+    if f.get("recurring") == "1":
+        clauses.append("EXISTS (SELECT 1 FROM merchants m WHERE m.id = t.merchant_id AND m.recurring = 1)")
+    # The eye: hidden rows stay in the ledger but out of the money. `excluded` is the
+    # older spelling of the same intent, and the Hidden tab shows both.
+    if f.get("hidden") == "1":
+        clauses.append("(t.hidden = 1 OR t.excluded = 1)")
+    else:
+        # The default view never shows a row the eye removed. `hidden=0` is the same
+        # thing said out loud, so both spellings mean one predicate.
+        clauses.append("COALESCE(t.hidden, 0) = 0")
     group_id = _as_int(f.get("group_id"))
     if group_id is not None:
         # A group is a category plus every category under it, two levels deep at most.
@@ -137,33 +209,55 @@ def _where(household_id: int, f: dict[str, Any]) -> tuple[str, list[Any]]:
         )
         params.extend(sorted(tree) * 2)
     if f.get("q"):
-        clauses.append("t.id IN (SELECT rowid FROM transactions_fts WHERE transactions_fts MATCH ?)")
-        params.append(fts_query(f["q"]))
+        query = str(f["q"]).strip()
+        # Merchant, description and notes are the FTS index; an amount is matched on the
+        # cents so typing 12.50 in the search box finds the charge.
+        text = "t.id IN (SELECT rowid FROM transactions_fts WHERE transactions_fts MATCH ?)"
+        params.append(fts_query(query))
+        cents = money.parse_money(query)
+        if cents:
+            text += " OR t.amount_cents IN (?, ?)"
+            params.extend([int(cents), -int(cents)])
+        clauses.append(f"({text})")
     return " AND ".join(clauses), params
 
 
+SORT_SQL = {
+    "date": spend.EFFECTIVE,
+    "amount": "t.amount_cents",
+    "merchant": "t.merchant COLLATE NOCASE",
+    "category": "COALESCE(c.name, '') COLLATE NOCASE",
+}
+
+
 def list_transactions(
-    household_id: int, filters: dict[str, Any] | None = None, page: int = 0, per_page: int = PER_PAGE
+    household_id: int, filters: dict[str, Any] | None = None, page: int = 0,
+    per_page: int = PER_PAGE, sort: str = "date", direction: str = "desc",
 ) -> dict[str, Any]:
     f = filters or {}
     where, params = _where(household_id, f)
     per_page = max(1, min(int(per_page or PER_PAGE), MAX_PER_PAGE))
     offset = max(0, page) * per_page
+    order = SORT_SQL.get(sort, spend.EFFECTIVE)
+    way = "ASC" if str(direction).lower() == "asc" else "DESC"
 
     total_row = db.query_one(f"SELECT COUNT(*) AS n, COALESCE(SUM(t.amount_cents), 0) AS total FROM transactions t WHERE {where}", tuple(params))
     rows = db.query_all(
         f"""SELECT t.*, COALESCE(t.authorized_on, t.posted_on) AS effective_on,
                    COALESCE(a.display_name, a.name) AS account_name, a.type AS account_type,
-                   c.name AS category_name, c.kind AS category_kind,
+                   COALESCE(m.name, t.merchant) AS merchant_name,
+                   c.name AS category_name, c.kind AS category_kind, c.group_name AS category_group,
                    (SELECT COUNT(*) FROM transaction_splits s WHERE s.transaction_id = t.id) AS split_count,
                    (SELECT COALESCE(SUM(s.amount_cents), 0) FROM transaction_splits s WHERE s.transaction_id = t.id) AS split_total,
+                   (SELECT COUNT(*) FROM attachments at WHERE at.transaction_id = t.id) AS attachment_count,
                    (SELECT GROUP_CONCAT(g.name, ', ') FROM transaction_tags tt JOIN tags g ON g.id = tt.tag_id
                      WHERE tt.transaction_id = t.id ORDER BY g.name) AS tag_list
             FROM transactions t
             JOIN accounts a ON a.id = t.account_id
             LEFT JOIN categories c ON c.id = t.category_id
+            LEFT JOIN merchants m ON m.id = t.merchant_id
             WHERE {where}
-            ORDER BY {spend.EFFECTIVE} DESC, t.id DESC
+            ORDER BY {order} {way}, t.id {way}
             LIMIT ? OFFSET ?""",
         tuple(params + [per_page, offset]),
     )
@@ -186,24 +280,26 @@ def get_transaction(household_id: int, txn_id: int) -> dict | None:
     row = db.query_one(
         """SELECT t.*, COALESCE(t.authorized_on, t.posted_on) AS effective_on,
                   COALESCE(a.display_name, a.name) AS account_name, a.type AS account_type,
-                  c.name AS category_name, c.kind AS category_kind
+                  COALESCE(m.name, t.merchant) AS merchant_name,
+                  c.name AS category_name, c.kind AS category_kind, c.group_name AS category_group
            FROM transactions t
            JOIN accounts a ON a.id = t.account_id
            LEFT JOIN categories c ON c.id = t.category_id
+           LEFT JOIN merchants m ON m.id = t.merchant_id
            WHERE t.id = ? AND t.household_id = ?""",
         (txn_id, household_id),
     )
     if row is None:
         return None
     d = dict(row)
-    d["tags"] = [
-        r["name"]
-        for r in db.query_all(
-            "SELECT g.name FROM transaction_tags tt JOIN tags g ON g.id = tt.tag_id"
-            " WHERE tt.transaction_id = ? ORDER BY g.name",
-            (txn_id,),
-        )
-    ]
+    d["tag_rows"] = [dict(r) for r in db.query_all(
+        "SELECT g.id, g.name, g.color FROM transaction_tags tt JOIN tags g ON g.id = tt.tag_id"
+        " WHERE tt.transaction_id = ? ORDER BY g.name", (txn_id,))]
+    d["tags"] = [r["name"] for r in d["tag_rows"]]
+    d["merchant_txn_count"] = int((db.query_one(
+        "SELECT COUNT(*) AS n FROM transactions WHERE household_id = ? AND deleted_at IS NULL"
+        " AND lower(COALESCE(NULLIF(TRIM(merchant), ''), 'No merchant')) = lower(?)",
+        (household_id, d.get("merchant_name") or d["merchant"])) or {"n": 0})["n"])
     d["splits"] = [
         dict(r)
         for r in db.query_all(
@@ -217,6 +313,10 @@ def get_transaction(household_id: int, txn_id: int) -> dict | None:
 
 
 # ---------------------------------------------------------------- write
+def _normalized(name: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9&'\s]", " ", (name or "").lower()).split())[:80]
+
+
 def create(
     household_id: int,
     account_id: int,
@@ -235,13 +335,18 @@ def create(
         category_id = cats["Income"] if int(amount_cents) > 0 else cats["Uncategorized"]
     now = db.utcnow()
     with db.session_scope() as conn:
+        merchant_id = conn.execute(
+            "SELECT id FROM merchants WHERE household_id = ? AND normalized = ?",
+            (household_id, _normalized(merchant))).fetchone()
         cur = conn.execute(
             """INSERT INTO transactions(household_id, account_id, posted_on, amount_cents, merchant,
-                   notes, category_id, is_pending, created_at, updated_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                   merchant_id, notes, category_id, is_pending, reviewed_at, reviewed_by,
+                   created_at, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (household_id, account_id, posted_on, amount_cents, merchant.strip(),
+             merchant_id["id"] if merchant_id else None,
              (notes or "").strip() or None, category_id or cats["Uncategorized"],
-             1 if is_pending else 0, now, now),
+             1 if is_pending else 0, None if is_pending else now, None, now, now),
         )
         txn_id = cur.lastrowid
         if is_transfer_category(household_id, category_id):
@@ -252,7 +357,8 @@ def create(
     return txn_id
 
 
-EDITABLE = {"merchant", "notes", "posted_on", "amount_cents", "category_id", "is_pending", "excluded", "is_transfer"}
+EDITABLE = {"merchant", "notes", "posted_on", "amount_cents", "category_id", "is_pending",
+            "excluded", "is_transfer", "needs_review_by", "owner_person"}
 
 # How far apart two legs of one transfer may post, in days.
 PAIR_WINDOW_DAYS = 3
@@ -311,6 +417,48 @@ def update_field(household_id: int, txn_id: int, field: str, value: Any) -> bool
         if is_transfer_category(household_id, value):
             pair_transfers(household_id, txn_id)
     return True
+
+
+def set_reviewed(household_id: int, txn_id: int, reviewed: bool, user_id: int | None = None) -> bool:
+    """Mark reviewed: clears pending, stamps who and when. Un-review clears the stamp."""
+    if reviewed:
+        db.execute(
+            "UPDATE transactions SET reviewed_at = ?, reviewed_by = ?, needs_review = 0,"
+            " is_pending = 0, updated_at = ? WHERE id = ? AND household_id = ?",
+            (db.utcnow(), user_id, db.utcnow(), txn_id, household_id))
+    else:
+        db.execute(
+            "UPDATE transactions SET reviewed_at = NULL, reviewed_by = NULL, needs_review = 1,"
+            " updated_at = ? WHERE id = ? AND household_id = ?", (db.utcnow(), txn_id, household_id))
+    return True
+
+
+def set_hidden(household_id: int, txn_id: int, hidden: bool) -> bool:
+    """The eye. `excluded` is the column every money query already reads, so both move
+    together — one rule, no second definition of hidden."""
+    flag = 1 if hidden else 0
+    db.execute(
+        "UPDATE transactions SET hidden = ?, excluded = ?, updated_at = ?"
+        " WHERE id = ? AND household_id = ?", (flag, flag, db.utcnow(), txn_id, household_id))
+    return True
+
+
+def duplicate(household_id: int, txn_id: int) -> int | None:
+    """Copy a row as a new manual transaction on the same day, reviewed."""
+    row = get_transaction(household_id, txn_id)
+    if row is None:
+        return None
+    now = db.utcnow()
+    with db.session_scope() as conn:
+        cur = conn.execute(
+            "INSERT INTO transactions(household_id, account_id, posted_on, authorized_on, amount_cents,"
+            " merchant, merchant_id, notes, category_id, category_source, is_pending, owner_person,"
+            " reviewed_at, reviewed_by, created_at, updated_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,'manual',0,?,?,?,?,?)",
+            (household_id, row["account_id"], row["posted_on"], row["authorized_on"],
+             row["amount_cents"], row["merchant"], row.get("merchant_id"), row.get("notes"),
+             row.get("category_id"), row.get("owner_person") or 0, now, now, now, now))
+        return int(cur.lastrowid)
 
 
 def soft_delete(household_id: int, txn_id: int) -> bool:
@@ -525,7 +673,9 @@ def clear_splits(household_id: int, txn_id: int, category_id: int | None) -> Non
 
 
 # ---------------------------------------------------------------- bulk
-BULK_ACTIONS = {"category", "tag", "transfer", "untransfer", "exclude", "include", "delete", "restore", "pending", "posted"}
+BULK_ACTIONS = {"category", "tag", "tag_add", "tag_remove", "merchant", "reviewed", "unreviewed",
+                "hide", "unhide", "transfer", "untransfer", "exclude", "include", "delete",
+                "restore", "pending", "posted"}
 
 
 def bulk(household_id: int, ids: Iterable[int], action: str, value: str | None = None) -> int:
@@ -568,6 +718,63 @@ def bulk(household_id: int, ids: Iterable[int], action: str, value: str | None =
                 f"SELECT COUNT(*) FROM transactions WHERE household_id = ? AND id IN ({marks})",
                 tuple([household_id] + ids),
             ).fetchone()[0]
+        elif action in {"tag_add", "tag_remove"}:
+            names = [v.strip() for v in (value or "").split(",") if v.strip()][:5]
+            for name in names:
+                row = conn.execute(
+                    "SELECT id FROM tags WHERE household_id = ? AND name = ? COLLATE NOCASE",
+                    (household_id, name)).fetchone()
+                tag_id = row["id"] if row else conn.execute(
+                    "INSERT INTO tags(household_id, name) VALUES (?,?)", (household_id, name)).lastrowid
+                for txn_id in ids:
+                    if action == "tag_add":
+                        conn.execute(
+                            "INSERT OR IGNORE INTO transaction_tags(transaction_id, tag_id) VALUES (?,?)",
+                            (txn_id, tag_id))
+                    else:
+                        conn.execute(
+                            "DELETE FROM transaction_tags WHERE transaction_id = ? AND tag_id = ?",
+                            (txn_id, tag_id))
+            changed = conn.execute(
+                f"SELECT COUNT(*) FROM transactions WHERE household_id = ? AND id IN ({marks})",
+                tuple([household_id] + ids)).fetchone()[0]
+        elif action == "merchant":
+            # A rename never touches money: the amount column is not in this statement.
+            clean = (value or "").strip()[:120]
+            if not clean:
+                return 0
+            merchant_id = conn.execute(
+                "SELECT id FROM merchants WHERE household_id = ? AND normalized = ?",
+                (household_id, _normalized(clean))).fetchone()
+            if merchant_id is None:
+                merchant_id = conn.execute(
+                    "INSERT INTO merchants(household_id, name, normalized, logo_letter, created_at, updated_at)"
+                    " VALUES (?,?,?,?,?,?)",
+                    (household_id, clean, _normalized(clean), clean[:1].upper() or "?", now, now)).lastrowid
+            else:
+                merchant_id = merchant_id["id"]
+            changed = conn.execute(
+                f"UPDATE transactions SET merchant = ?, merchant_id = ?,"
+                f" raw_merchant = COALESCE(raw_merchant, merchant), updated_at = ?"
+                f" WHERE household_id = ? AND id IN ({marks})",
+                tuple([clean, merchant_id, now, household_id] + ids)).rowcount
+        elif action in {"reviewed", "unreviewed", "hide", "unhide"}:
+            field, val = {
+                "reviewed": ("reviewed_at", now),
+                "unreviewed": ("reviewed_at", None),
+                "hide": ("hidden", 1),
+                "unhide": ("hidden", 0),
+            }[action]
+            if action in {"hide", "unhide"}:
+                extra = ", excluded = ?"
+            elif action in {"reviewed", "unreviewed"}:
+                extra = ", needs_review = ?"
+            else:
+                extra = ""
+            args = [val] + ([val] if extra else []) + [now, household_id] + ids
+            changed = conn.execute(
+                f"UPDATE transactions SET {field} = ?{extra}, updated_at = ?"
+                f" WHERE household_id = ? AND id IN ({marks})", tuple(args)).rowcount
         elif action in {"transfer", "untransfer", "exclude", "include", "pending", "posted"}:
             field, val = {
                 "transfer": ("is_transfer", 1),
@@ -618,7 +825,7 @@ def summary(household_id: int, filters: dict[str, Any] | None = None) -> dict:
         )
         return {"count": counted["n"], "out": row["out_cents"], "in": row["in_cents"],
                 "net": row["in_cents"] + row["out_cents"]}
-    money_where = where + " AND t.excluded = 0 AND t.is_transfer = 0"
+    money_where = where + " AND t.excluded = 0 AND COALESCE(t.hidden, 0) = 0 AND t.is_transfer = 0"
     if f.get("pending") != "1":
         money_where += " AND t.is_pending = 0"
     money = spend.totals_from_rows(spend.rows(household_id, where=money_where, params=params))
@@ -668,7 +875,7 @@ def spend_series(household_id: int, filters: dict | None = None,
     """
     f = filters or {}
     where, params = _where(household_id, f)
-    money_where = where + " AND t.excluded = 0 AND t.is_transfer = 0"
+    money_where = where + " AND t.excluded = 0 AND COALESCE(t.hidden, 0) = 0 AND t.is_transfer = 0"
     if f.get("pending") != "1":
         money_where += " AND t.is_pending = 0"
     flow = spend.rows(household_id, where=money_where, params=params)
@@ -677,7 +884,7 @@ def spend_series(household_id: int, filters: dict | None = None,
     earned_rows: list[Any] = []
     if split_income:
         iwhere, iparams = _where(household_id, _income_scope(f))
-        iwhere += " AND t.excluded = 0 AND t.is_transfer = 0 AND t.is_pending = 0"
+        iwhere += " AND t.excluded = 0 AND COALESCE(t.hidden, 0) = 0 AND t.is_transfer = 0 AND t.is_pending = 0"
         earned_rows = [r for r in spend.rows(household_id, where=iwhere, params=iparams)
                        if r["kind"] == "income"]
     if not rows and not earned_rows:

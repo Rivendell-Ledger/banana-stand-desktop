@@ -3,27 +3,66 @@
   <div class="set-card-head">
     <div>
       <h2>Rules</h2>
-      <p class="set-lead">Rules categorise a merchant automatically, most specific first. A category you set by hand is never overwritten.</p>
+      <p class="set-lead">Rules file a charge automatically, top to bottom, first match wins. A category you set by hand is never overwritten. Every rule can act on more than one thing: file it, rename it, tag it, hide it, mark it reviewed or assign an owner.</p>
     </div>
-    <div class="head-actions">
-      <a class="btn btn-ghost btn-sm" href="/rules">Open the rules builder</a>
-      <a class="btn btn-primary btn-sm" href="/rules/new">New rule</a>
-    </div>
+    <a class="btn btn-ghost btn-sm" href="/rules">The old rules page</a>
   </div>
 
+  {% if request.query_params.get('error') %}<div class="alert alert-error" role="alert">{{ request.query_params.get('error') }}</div>{% endif %}
+  {% if request.query_params.get('created') %}<div class="alert alert-ok">Rule created.</div>{% endif %}
+  {% if request.query_params.get('updated') %}<div class="alert alert-ok">Rule saved.</div>{% endif %}
+  {% if request.query_params.get('applied') %}<div class="alert alert-ok">{{ request.query_params.get('applied') }} transaction{{ '' if request.query_params.get('applied') == '1' else 's' }} updated.</div>{% endif %}
+  {% if request.query_params.get('deleted') %}<div class="alert alert-ok">Rule deleted.</div>{% endif %}
+
   {% if rule_list %}
-  <ul class="rule-summary">
+  <ul class="rl-list" data-rule-list>
     {% for r in rule_list %}
-    <li class="rule-summary-row">
-      <span class="rule-summary-main">
-        <a href="/rules/{{ r.id }}">{{ r.name or 'Untitled rule' }}</a>
-        <span class="rule-summary-sub">{{ r.conditions|length }} condition{{ '' if r.conditions|length == 1 else 's' }} · priority {{ r.priority }}</span>
-      </span>
-      <span class="pill {{ 'pill-pos' if r.enabled else 'pill-muted' }}">{{ 'on' if r.enabled else 'off' }}</span>
+    <li class="rl-row{% if not r.enabled %} is-off{% endif %}" data-rule-id="{{ r.id }}" draggable="true">
+      <span class="rl-grip" aria-hidden="true">⋮⋮</span>
+      <div class="rl-main">
+        <span class="rl-name">{{ r.name or 'Untitled rule' }}</span>
+        <span class="rl-when">
+          {% for c in r.conditions %}{{ 'If' if loop.first else 'and' }}
+          <b>{{ rule_fields.get(c.field, c.field) }}</b> {{ rule_ops.get(c.op, c.op) }} “{{ c.value }}”{% endfor %}
+        </span>
+        <span class="rl-then">
+          → {% for a in r.actions %}{{ rule_actions.get(a.type, a.type) }}{% if a.value %} “{{ a.value }}”{% endif %}{{ '' if loop.last else ', ' }}{% endfor %}
+          · matched {{ r.match_count }} time{{ '' if r.match_count == 1 else 's' }}
+        </span>
+      </div>
+      <div class="rl-actions">
+        <form method="post" action="/settings/rules/{{ r.id }}/move">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="direction" value="up">
+          <button class="icon-btn" type="submit" aria-label="Move {{ r.name }} up" {% if loop.first %}disabled{% endif %}>↑</button>
+        </form>
+        <form method="post" action="/settings/rules/{{ r.id }}/move">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="direction" value="down">
+          <button class="icon-btn" type="submit" aria-label="Move {{ r.name }} down" {% if loop.last %}disabled{% endif %}>↓</button>
+        </form>
+        <form method="post" action="/settings/rules/{{ r.id }}/toggle">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="pill {{ 'pill-pos' if r.enabled else 'pill-muted' }}" type="submit">{{ 'on' if r.enabled else 'off' }}</button>
+        </form>
+        <form method="post" action="/settings/rules/{{ r.id }}/apply">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn btn-ghost btn-sm" type="submit">Apply to existing</button>
+        </form>
+        <form method="post" action="/settings/rules/{{ r.id }}/delete" data-confirm="Delete this rule? Transactions it already changed stay changed.">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn btn-ghost btn-sm danger" type="submit">Delete</button>
+        </form>
+      </div>
+      <details class="rl-edit">
+        <summary class="link-btn">Edit this rule</summary>
+        {% set rule = r %}
+        {% include "settings/_rule_form.html" %}
+      </details>
     </li>
     {% endfor %}
   </ul>
-  <p class="field-hint">Conditions, actions, drag order and "apply to existing" all live on the rules page — this is the same list, in the new Settings frame.</p>
+  <p class="field-hint">Drag to reorder, or use ↑/↓. Priority is the list order: the first rule that matches wins.</p>
   {% else %}
   <div class="empty">
     <span class="empty-ico">{{ icon('sliders') }}</span>
@@ -31,4 +70,10 @@
     <p class="empty-body">The first rule usually files a recurring merchant — groceries, fuel, a subscription.</p>
   </div>
   {% endif %}
+</section>
+
+<section class="card set-card">
+  <h2>New rule</h2>
+  {% set rule = none %}
+  {% include "settings/_rule_form.html" %}
 </section>

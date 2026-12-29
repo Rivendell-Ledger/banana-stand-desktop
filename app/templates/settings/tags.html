@@ -3,30 +3,51 @@
   <div class="set-card-head">
     <div>
       <h2>Tags</h2>
-      <p class="set-lead">Tags are free-form labels on a transaction — "reimbursable", "Hawaii", "kid 1". They cut across categories and show up in the ledger filters.</p>
+      <p class="set-lead">Tags are free-form labels on a transaction — “reimbursable”, “Hawaii”, “kid 1”. They cut across categories, drive the ledger filters and can be applied in bulk.</p>
     </div>
-    <a class="btn btn-ghost btn-sm" href="/transactions">Open the ledger</a>
+    <a class="btn btn-ghost btn-sm" href="/transactions?range=all">Open the ledger</a>
   </div>
 
+  {% if request.query_params.get('error') %}<div class="alert alert-error" role="alert">{{ request.query_params.get('error') }}</div>{% endif %}
+  {% if request.query_params.get('saved') %}<div class="alert alert-ok">Saved.</div>{% endif %}
+  {% if request.query_params.get('deleted') %}<div class="alert alert-ok">Tag deleted. The transactions that carried it are untouched.</div>{% endif %}
+
+  <form method="post" action="/settings/tags" class="tx-inline tg-new">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="sr-only" for="tg-name">New tag</label>
+    <input class="input" id="tg-name" name="name" placeholder="New tag" maxlength="40" required>
+    <label class="sr-only" for="tg-color">Colour</label>
+    <input class="input tg-color" id="tg-color" type="color" name="color" value="#e0b23c">
+    <button class="btn btn-primary btn-sm" type="submit">Create tag</button>
+  </form>
+
   {% if tag_rows %}
-  <div class="cat-chips">
+  <ul class="tg-list">
     {% for tag in tag_rows %}
-    <a class="cat-chip" href="/transactions?tag={{ tag.name|urlencode }}">
-      <span class="cat-chip-name">{{ tag.name }}</span>
-      <span class="cat-chip-count">{{ tag.n }}</span>
-    </a>
+    <li class="tg-row">
+      <svg class="tg-dot" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" rx="3" fill="{{ tag.color or '#e0b23c' }}"/></svg>
+      <form method="post" action="/settings/tags/{{ tag.id }}" class="tx-inline tg-edit">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="sr-only" for="tg-n-{{ tag.id }}">Tag name</label>
+        <input class="input" id="tg-n-{{ tag.id }}" name="name" value="{{ tag.name }}" maxlength="40">
+        <label class="sr-only" for="tg-c-{{ tag.id }}">Colour</label>
+        <input class="input tg-color" id="tg-c-{{ tag.id }}" type="color" name="color" value="{{ tag.color or '#e0b23c' }}">
+        <button class="btn btn-ghost btn-sm" type="submit">Save</button>
+      </form>
+      <a class="tg-count" href="/transactions?tag={{ tag.name|urlencode }}&range=all">{{ tag.n }} transaction{{ '' if tag.n == 1 else 's' }}</a>
+      <form method="post" action="/settings/tags/{{ tag.id }}/delete">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn btn-ghost btn-sm danger" type="submit">Delete</button>
+      </form>
+    </li>
     {% endfor %}
-  </div>
+  </ul>
+  <p class="field-hint">Deleting a tag removes the label from its transactions; it never deletes a transaction.</p>
   {% else %}
   <div class="empty">
     <span class="empty-ico">{{ icon('tag') }}</span>
     <p class="empty-title">No tags yet</p>
-    <p class="empty-body">Add one from a transaction's detail page; it appears here with its count.</p>
+    <p class="empty-body">Create one above, or add one from a transaction's drawer.</p>
   </div>
   {% endif %}
-
-  <div class="coming-card">
-    <p class="coming-kicker">Next build step</p>
-    <p class="coming-body">Renaming, merging and colour-coding tags arrive with the transactions rebuild. Today a tag is created and removed from the transaction that carries it.</p>
-  </div>
 </section>

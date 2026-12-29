@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import calendar
+import csv
+import io
 import json
 import logging
 import math
 import os
+import re
 import secrets
 import socket
 import sys
@@ -18,7 +21,7 @@ from logging.handlers import RotatingFileHandler
 from typing import Any
 
 from markupsafe import Markup, escape
-from urllib.parse import quote, urlencode
+from urllib.parse import parse_qsl, quote, urlencode
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -30,7 +33,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from . import (alerts, bitcoin, budgets, categories, config, csv_import, db, extensions, forecast,
                goals, maintenance, market, money, nav, networth, performance, plaid, plaid_sync,
                portfolio, prefs, quotes, recovery, recurring, reports, retirement, rules, search,
-               security, settings_store, txns, updates)
+               security, settings_store, txledger, txns, updates)
 
 # ---------------------------------------------------------------- logging
 logger = logging.getLogger("banana")
@@ -1104,10 +1107,19 @@ def net_worth_page(request: Request):
 
 
 # ---------------------------------------------------------------- transactions
+# Every query parameter the ledger has ever understood, plus the P2 ones. Old URLs keep
+# working: `merchant`, `tag`, `account_id`, `category_id`, `pending` and `kind` are read
+# exactly as before, and the new multi-selects accept the same single value.
+FILTER_KEYS = (
+    "q", "account_id", "category_id", "group_id", "merchant", "merchants", "tag", "tags",
+    "from", "to", "pending", "kind", "owner", "amount_min", "amount_max", "reviewed",
+    "hidden", "notes", "attachments", "split", "recurring", "needs_review",
+)
+
+
 def _tx_filters(request: Request) -> dict[str, str]:
     out: dict[str, str] = {}
-    for key in ("q", "account_id", "category_id", "group_id", "merchant", "tag", "from", "to",
-                "pending", "kind"):
+    for key in FILTER_KEYS:
         value = (request.query_params.get(key) or "").strip()
         if value:
             out[key] = value
@@ -1119,8 +1131,67 @@ def _qs(filters: dict[str, str], **extra) -> str:
     return urlencode(parts)
 
 
-def _wants_json(request: Request) -> bool:
-    return request.headers.get("x-requested-with") == "fetch"
+def _tab_filters(tab: str, filters: dict[str, str]) -> dict[str, str]:
+    """The tab is a filter, not a different page: one predicate, one set of totals."""
+    out = dict(filters)
+    if tab == "review":
+        out["needs_review"] = "1"
+    elif tab == "pending":
+        out["pending"] = "1"
+    elif tab == "splits":
+        out["split"] = "1"
+    elif tab == "transfers":
+        out["kind"] = "transfer"
+    elif tab == "hidden":
+        out["hidden"] = "1"
+    else:
+        out.setdefault("hidden", "0")
+    return out
+
+
+def _ledger_state(request: Request, user: dict) -> dict[str, Any]:
+    """Parse the ledger URL into the state every part of the page shares."""
+    hid = user["household_id"]
+    filters = _tx_filters(request)
+    tab = txledger.tab_from(request.query_params.get("tab"), filters)
+    columns = txledger.columns_from(request.query_params.get("columns"))
+    sort, direction = txledger.sort_from(request.query_params.get("sort"),
+                                         request.query_params.get("dir"))
+    preset = (request.query_params.get("range") or "").strip()
+    if preset not in {key for key, _ in txledger.RANGE_PRESETS}:
+        # No explicit window: the household's own default range is the view.
+        if not (filters.get("from") or filters.get("to")):
+            preset = str(prefs.get(user["id"], "default_range") or "this_month")
+        else:
+            preset = "custom"
+    if preset != "custom":
+        start, end = txledger.range_for(preset)
+        filters.pop("from", None)
+        filters.pop("to", None)
+        if start and end:
+            filters["from"], filters["to"] = start, end
+    applied = _tab_filters(tab, filters)
+    return {"hid": hid, "filters": filters, "applied": applied, "tab": tab, "columns": columns,
+            "sort": sort, "direction": direction, "preset": preset}
+
+
+def _state_qs(state: dict[str, Any], **extra) -> str:
+    """The URL for a control: filters + the view's own shape, never a stale page."""
+    parts: list[tuple[str, str]] = [
+        (k, v) for k, v in state["filters"].items()
+        if state["preset"] == "custom" or k not in ("from", "to")
+    ]
+    parts.append(("range", "custom" if state["preset"] == "custom" else state["preset"]))
+    if state["tab"] != "all":
+        parts.append(("tab", state["tab"]))
+    if state["sort"] != "date":
+        parts.append(("sort", state["sort"]))
+    if state["direction"] != "desc":
+        parts.append(("dir", state["direction"]))
+    if list(state["columns"]) != list(txledger.DEFAULT_COLUMNS):
+        parts.append(("columns", ",".join(state["columns"])))
+    parts += [(k, str(v)) for k, v in extra.items() if v not in (None, "")]
+    return urlencode(parts)
 
 
 @app.get("/transactions", response_class=HTMLResponse)
@@ -1130,30 +1201,112 @@ def transactions_page(request: Request, page: int = 0, added: int = 0):
         return redirect("/login")
     hid = user["household_id"]
     txns.ensure_system_categories(hid)
-    filters = _tx_filters(request)
+
+    # A saved view is a query string; applying one is a redirect, so the URL stays the
+    # single source of truth (shareable, bookmarkable, no localStorage).
+    view_id = (request.query_params.get("view") or "").strip()
+    if view_id.isdigit():
+        saved = txledger.get_view(hid, int(view_id))
+        if saved:
+            # Applying a view is a redirect to its query string, so the URL stays the
+            # source of truth. A one-shot marker (the save confirmation) rides along.
+            params = dict(parse_qsl(saved["query"]))
+            if request.query_params.get("saved_view"):
+                params["saved_view"] = "1"
+            target = urlencode(params)
+            return redirect(f"/transactions?{target}" if target else "/transactions")
+
+    state = _ledger_state(request, user)
+    filters, applied = state["filters"], state["applied"]
+    per_page = int(prefs.get(user["id"], "page_size") or txns.PER_PAGE)
+    result = txns.list_transactions(hid, applied, page=max(0, page), per_page=per_page,
+                                    sort=state["sort"], direction=state["direction"])
     accounts = networth.list_accounts(hid)
     spend_group = (request.query_params.get("group") or "auto").strip()
+
+    open_id = (request.query_params.get("open") or "").strip()
+    open_txn = None
+    prev_id = next_id = None
+    if open_id.isdigit():
+        open_txn = txns.get_transaction(hid, int(open_id))
+        if open_txn is not None:
+            prev_id, next_id = txledger.neighbour_ids(hid, applied, open_txn,
+                                                      state["sort"], state["direction"])
+
+    counts = {key: txns.list_transactions(hid, _tab_filters(key, filters), per_page=1)["total"]
+              for key, _ in txledger.TABS}
+    tab_hrefs = {key: "/transactions?" + _state_qs({**state, "tab": key})
+                 for key, _ in txledger.TABS}
+    range_hrefs = {}
+    for key, _ in txledger.RANGE_PRESETS:
+        if key == "custom":
+            range_hrefs[key] = "#"
+            continue
+        trimmed = {k: v for k, v in state["filters"].items() if k not in ("from", "to")}
+        range_hrefs[key] = "/transactions?" + _state_qs({**state, "filters": trimmed, "preset": key})
+    facet_keys = ("q", "category_id", "merchant", "merchants", "account_id", "tag", "tags", "owner",
+                  "amount_min", "amount_max", "reviewed", "hidden", "notes", "attachments", "split",
+                  "recurring", "kind")
+    filter_count = sum(1 for key in facet_keys if filters.get(key))
+
     return render(
         request,
         "transactions.html",
         filters=filters,
+        applied=applied,
+        tab=state["tab"],
+        tabs=txledger.TABS,
+        tab_counts=counts,
+        tab_hrefs=tab_hrefs,
+        range_hrefs=range_hrefs,
+        filter_count=filter_count,
+        columns=state["columns"],
+        all_columns=txledger.COLUMNS,
+        sort=state["sort"],
+        direction=state["direction"],
+        sort_options=txledger.SORTS,
+        preset=state["preset"],
+        preset_label=txledger.range_label(state["preset"]),
+        presets=txledger.RANGE_PRESETS,
         # Two-sided cash flow for every filter that can contain income — a filter narrows
         # the bars, never the chart's shape. Only a Transfers filter hides the card.
-        spend=txns.spend_series(hid, filters, spend_group,
-                                split_income=filters.get("kind") != "transfer"),
+        spend=txns.spend_series(hid, applied, spend_group,
+                                split_income=applied.get("kind") != "transfer"),
         spend_group=spend_group,
-        result=txns.list_transactions(hid, filters, page=max(0, page)),
-        summary=txns.summary(hid, filters),
+        result=result,
+        groups=(txledger.group_by_day(result["rows"]) if state["sort"] == "date" else
+                [{"day": None, "label": "", "total_cents": sum(r["amount_cents"] for r in result["rows"]),
+                  "rows": result["rows"]}]),
+        emoji_for=txledger.emoji_for,
+        group_slug=txledger.group_slug,
+        owner_label=lambda person: txledger.owner_label(hid, person),
+        panel=txledger.panel(hid, applied),
+        # `summary` is gone: the panel above is the one money readout on the page, and
+        # computing a second one would be a second answer waiting to disagree.
+        facets=txledger.facets(hid),
+        category_groups=txledger.category_groups(hid),
         categories=txns.list_categories(hid),
         filter_categories=txns.categories_in_use(hid),
         accounts=accounts,
         tags=txns.list_tags(hid),
+        views=txledger.list_views(hid),
+        members=txledger.member_rows(hid),
+        duplicates=txledger.possible_duplicates(hid),
+        open_txn=open_txn,
+        open_id=int(open_id) if open_id.isdigit() else None,
+        prev_id=prev_id,
+        next_id=next_id,
+        open_activity=txledger.activity(hid, open_txn["id"]) if open_txn else [],
+        open_attachments=txledger.attachments_for(open_txn["id"]) if open_txn else [],
         # A transfer with no opposite leg is money that moved but has no counterpart here;
         # say so where the transfers are listed instead of hiding it.
-        unmatched=txns.unmatched_transfers(hid) if filters.get("kind") == "transfer" else None,
-        qs=_qs(filters),
+        unmatched=txns.unmatched_transfers(hid) if applied.get("kind") == "transfer" else None,
+        qs=_state_qs(state),
+        state_qs=_state_qs(state),
         today=txns.today_iso(),
         added=bool(added),
+        new_txn_open=request.query_params.get("panel") == "new-txn",
+        summary_open=request.query_params.get("summary") != "0",
         default_account=accounts[0]["id"] if accounts else None,
     )
 
@@ -1168,6 +1321,8 @@ def transaction_create(
     amount: str = Form(""),
     merchant: str = Form(""),
     category_id: str = Form(""),
+    notes: str = Form(""),
+    tags: str = Form(""),
 ):
     user = _require_or_redirect(request)
     if user is None:
@@ -1186,8 +1341,12 @@ def transaction_create(
     except ValueError:
         day = txns.today_iso()
     signed = -abs(cents) if direction != "in" else abs(cents)
-    cat = int(category_id) if category_id.isdigit() else None
-    txn_id = txns.create(hid, account["id"], day, signed, merchant, category_id=cat)
+    cat = int(category_id) if category_id.isdigit() and txns.category_owned(hid, category_id) else None
+    txn_id = txns.create(hid, account["id"], day, signed, merchant, category_id=cat,
+                         notes=notes or None)
+    if tags.strip():
+        txns.set_tags(hid, txn_id, tags.split(","))
+    txledger.log(hid, txn_id, user["id"], "created", f"{money.format_money(signed)}")
     audit("txn.created", request, user, txn_id=txn_id, cents=signed)
     return redirect("/transactions?added=1")
 
@@ -1200,6 +1359,9 @@ def transactions_bulk(
     action: str = Form(""),
     op: str = Form(""),
     value: str = Form(""),
+    bulk_category: str = Form(""),
+    bulk_merchant: str = Form(""),
+    bulk_tags: str = Form(""),
     next: str = Form("/transactions"),
 ):
     user = _require_or_redirect(request)
@@ -1209,6 +1371,11 @@ def transactions_bulk(
         return redirect("/transactions?error=csrf")
     clean_ids = [int(i) for i in ids if str(i).isdigit()]
     action = (op or action).strip()
+    # The bulk bar posts a dedicated field per action so an untouched (hidden) input can
+    # never win; `value` stays for the old form and for direct posts.
+    chosen = {"category": bulk_category, "merchant": bulk_merchant,
+              "tag": bulk_tags, "tag_add": bulk_tags, "tag_remove": bulk_tags}.get(action)
+    value = (chosen if chosen not in (None, "") else value) or ""
     undo_ids: list[int] = []
     if action == "delete" and clean_ids:
         # Only the rows that are actually live will change; the undo banner must offer
@@ -1293,6 +1460,8 @@ def transaction_update(
         raise HTTPException(status_code=404)
     if not csrf_ok(request, csrf):
         return redirect(f"/transactions/{txn_id}")
+    if _pending_edits_blocked(user, current):
+        return redirect(f"/transactions/{txn_id}?splits=Pending+charges+are+locked+in+Preferences.")
     has_splits = bool(current["splits"])
     cents = money.parse_money(amount)
     if has_splits and not (amount or "").strip():
@@ -1358,6 +1527,11 @@ def transaction_field(
         if _wants_json(request):
             return JSONResponse({"ok": False, "error": "Session expired."}, status_code=400)
         return redirect(f"/transactions/{txn_id}")
+    blocked = _pending_edits_blocked(user, txn)
+    if blocked:
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": blocked}, status_code=400)
+        return redirect(f"/transactions/{txn_id}")
 
     display: str | None = None
     kind = None
@@ -1408,6 +1582,8 @@ def transaction_field(
     if field == "category_id":
         db.execute("UPDATE transactions SET category_source = 'manual' WHERE id = ? AND household_id = ?",
                    (txn_id, hid))
+    txledger.log(hid, txn_id, user["id"], ACTION_FIELDS.get(field, field),
+                 str(display) if display is not None else "")
     audit("txn.edited", request, user, txn_id=txn_id, field=field)
     if _wants_json(request):
         return JSONResponse({"ok": True, "display": display, "kind": kind})
@@ -1476,6 +1652,7 @@ def transaction_splits(
         txns.set_splits(hid, txn_id, rows)
     except txns.SplitError as exc:
         return redirect(f"/transactions/{txn_id}?splits={str(exc).replace(' ', '+')}")
+    txledger.log(hid, txn_id, user["id"], "split", f"{len(rows)} lines")
     audit("txn.split", request, user, txn_id=txn_id, lines=len(rows))
     return redirect(f"/transactions/{txn_id}?saved=1")
 
@@ -1490,6 +1667,7 @@ def transaction_splits_clear(
     if not csrf_ok(request, csrf):
         return redirect(f"/transactions/{txn_id}")
     txns.clear_splits(user["household_id"], txn_id, int(category_id) if category_id.isdigit() else None)
+    txledger.log(user["household_id"], txn_id, user["id"], "unsplit", "Split removed")
     return redirect(f"/transactions/{txn_id}?saved=1")
 
 
@@ -1501,6 +1679,7 @@ def transaction_delete(request: Request, txn_id: int, csrf: str = Form(""), next
     if not csrf_ok(request, csrf):
         return redirect("/transactions")
     txns.soft_delete(user["household_id"], txn_id)
+    txledger.log(user["household_id"], txn_id, user["id"], "delete", "Deleted")
     audit("txn.deleted", request, user, txn_id=txn_id)
     target = safe_next(next, "/transactions")
     return redirect(f"{target}{'&' if '?' in target else '?'}deleted={txn_id}")
@@ -1514,8 +1693,317 @@ def transaction_restore(request: Request, txn_id: int, csrf: str = Form(""), nex
     if not csrf_ok(request, csrf):
         return redirect("/trash")
     txns.restore(user["household_id"], txn_id)
+    txledger.log(user["household_id"], txn_id, user["id"], "restore", "Restored")
     audit("txn.restored", request, user, txn_id=txn_id)
     return redirect(safe_next(next, "/trash"))
+
+# ---------------------------------------------------------------- P2 ledger actions
+def _txn_next(request: Request, next_value: str, txn_id: int | None = None) -> str:
+    """Where a drawer action lands. A safe relative URL, else the ledger itself."""
+    value = (next_value or "").strip()
+    if value.startswith("/") and not value.startswith("//"):
+        return value
+    return f"/transactions?open={txn_id}" if txn_id else "/transactions"
+
+
+def _csrf_json(request: Request, csrf: str) -> JSONResponse | None:
+    if csrf_ok(request, csrf):
+        return None
+    return JSONResponse({"ok": False, "error": "Session expired."}, status_code=400)
+
+
+# A field edit's verb in the activity log.
+ACTION_FIELDS = {
+    "category_id": "category", "merchant": "merchant", "notes": "notes",
+    "posted_on": "date", "amount_cents": "amount", "is_pending": "pending",
+    "excluded": "hide", "owner_person": "owner", "needs_review_by": "review",
+}
+
+
+def _pending_edits_blocked(user: dict, txn: dict) -> str | None:
+    """The Preferences switch that stops a human editing a charge the bank has not settled."""
+    if txn.get("is_pending") and not prefs.get(user["id"], "allow_pending_edits"):
+        return "Pending charges are locked in Preferences."
+    return None
+
+
+@app.post("/transactions/{txn_id}/review")
+def transaction_review(request: Request, txn_id: int, csrf: str = Form(""),
+                       value: str = Form("1"), next: str = Form("")):
+    """Mark reviewed (or put it back in the queue). One tap, no page state lost."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return JSONResponse({"ok": False, "error": "Session expired."}, status_code=400)
+    hid = user["household_id"]
+    txn = txns.get_transaction(hid, txn_id)
+    if txn is None:
+        raise HTTPException(status_code=404)
+    reviewed = value != "0"
+    txns.set_reviewed(hid, txn_id, reviewed, user["id"])
+    txledger.log(hid, txn_id, user["id"], "review" if reviewed else "unreview",
+                 "Reviewed" if reviewed else "Back in the review queue")
+    audit("txn.reviewed", request, user, txn_id=txn_id, reviewed=reviewed)
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "reviewed": reviewed})
+    return redirect(_txn_next(request, next, txn_id))
+
+
+@app.post("/transactions/{txn_id}/hide")
+def transaction_hide(request: Request, txn_id: int, csrf: str = Form(""),
+                     value: str = Form("1"), next: str = Form("")):
+    """The eye: hide from reports without deleting. Mirrors `excluded` so every total agrees."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return JSONResponse({"ok": False, "error": "Session expired."}, status_code=400)
+    hid = user["household_id"]
+    if txns.get_transaction(hid, txn_id) is None:
+        raise HTTPException(status_code=404)
+    hidden = value != "0"
+    txns.set_hidden(hid, txn_id, hidden)
+    txledger.log(hid, txn_id, user["id"], "hide" if hidden else "unhide",
+                 "Hidden from reports" if hidden else "Back in reports")
+    audit("txn.hidden", request, user, txn_id=txn_id, hidden=hidden)
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "hidden": hidden})
+    return redirect(_txn_next(request, next, txn_id))
+
+
+@app.post("/transactions/{txn_id}/duplicate")
+def transaction_duplicate(request: Request, txn_id: int, csrf: str = Form(""), next: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect(_txn_next(request, next, txn_id))
+    hid = user["household_id"]
+    new_id = txns.duplicate(hid, txn_id)
+    if new_id is None:
+        raise HTTPException(status_code=404)
+    txledger.log(hid, new_id, user["id"], "duplicate", f"Copy of #{txn_id}")
+    audit("txn.duplicated", request, user, txn_id=txn_id, copy=new_id)
+    return redirect(_txn_next(request, next, new_id))
+
+
+@app.post("/transactions/{txn_id}/owner")
+def transaction_owner(request: Request, txn_id: int, csrf: str = Form(""),
+                      value: str = Form("0"), next: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return JSONResponse({"ok": False, "error": "Session expired."}, status_code=400)
+    hid = user["household_id"]
+    person = int(value) if value.isdigit() and int(value) in (0, 1, 2) else 0
+    txns.update_field(hid, txn_id, "owner_person", person)
+    txledger.log(hid, txn_id, user["id"], "owner", txledger.owner_label(hid, person))
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "display": txledger.owner_label(hid, person)})
+    return redirect(_txn_next(request, next, txn_id))
+
+
+@app.post("/transactions/{txn_id}/needs-review")
+def transaction_needs_review(request: Request, txn_id: int, csrf: str = Form(""),
+                             value: str = Form("0"), next: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return JSONResponse({"ok": False, "error": "Session expired."}, status_code=400)
+    hid = user["household_id"]
+    person = int(value) if value.isdigit() and int(value) in (0, 1, 2) else 0
+    db.execute("UPDATE transactions SET needs_review_by = ?, needs_review = 1, updated_at = ?"
+               " WHERE id = ? AND household_id = ?",
+               (person, db.utcnow(), txn_id, hid))
+    txledger.log(hid, txn_id, user["id"], "review", f"Needs review: {txledger.owner_label(hid, person)}")
+    if _wants_json(request):
+        return JSONResponse({"ok": True})
+    return redirect(_txn_next(request, next, txn_id))
+
+
+@app.post("/transactions/{txn_id}/tags/add")
+def transaction_tag_add(request: Request, txn_id: int, csrf: str = Form(""),
+                        name: str = Form(""), next: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return JSONResponse({"ok": False, "error": "Session expired."}, status_code=400)
+    hid = user["household_id"]
+    if txns.get_transaction(hid, txn_id) is None:
+        raise HTTPException(status_code=404)
+    try:
+        tag_id = txledger.add_tag(hid, txn_id, name, user["id"])
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "id": tag_id, "name": name.strip()})
+    return redirect(_txn_next(request, next, txn_id))
+
+
+@app.post("/transactions/{txn_id}/tags/remove")
+def transaction_tag_remove(request: Request, txn_id: int, csrf: str = Form(""),
+                           tag_id: str = Form(""), next: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return JSONResponse({"ok": False, "error": "Session expired."}, status_code=400)
+    hid = user["household_id"]
+    if tag_id.isdigit():
+        txledger.remove_tag(hid, txn_id, int(tag_id), user["id"])
+    if _wants_json(request):
+        return JSONResponse({"ok": True})
+    return redirect(_txn_next(request, next, txn_id))
+
+
+@app.post("/transactions/{txn_id}/attachments")
+def transaction_attachment(request: Request, txn_id: int, csrf: str = Form(""),
+                           file: UploadFile | None = File(None), next: str = Form("")):
+    """A receipt image or a PDF, stored under the data dir. Type and size are enforced
+    server-side; nothing is ever served inline as HTML or script."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    hid = user["household_id"]
+    target = _txn_next(request, next, txn_id)
+    if not csrf_ok(request, csrf):
+        return redirect(f"{target}{'&' if '?' in target else '?'}upload=csrf")
+    if txns.get_transaction(hid, txn_id) is None:
+        raise HTTPException(status_code=404)
+    if file is None or not file.filename:
+        return redirect(f"{target}{'&' if '?' in target else '?'}upload=empty")
+    data = file.file.read(txledger.MAX_ATTACHMENT_BYTES + 1)
+    try:
+        txledger.save_attachment(hid, txn_id, file.filename, file.content_type or "", data, user["id"])
+    except txledger.AttachmentError as exc:
+        return redirect(f"{target}{'&' if '?' in target else '?'}upload={quote(str(exc))}")
+    audit("txn.attachment", request, user, txn_id=txn_id)
+    return redirect(f"{target}{'&' if '?' in target else '?'}uploaded=1")
+
+
+@app.get("/attachments/{attachment_id}")
+def attachment_download(request: Request, attachment_id: int):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    hid = user["household_id"]
+    row = txledger.attachment(hid, attachment_id)
+    if row is None:
+        raise HTTPException(status_code=404)
+    path = txledger.attachment_file(hid, row)
+    if not path.exists():
+        raise HTTPException(status_code=404)
+    safe_name = re.sub(r'[\r\n";]', "_", row["filename"])
+    return Response(
+        path.read_bytes(),
+        media_type=row["content_type"],
+        headers={
+            "Content-Disposition": f'attachment; filename="{safe_name}"',
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "Cache-Control": "private, no-store",
+        },
+    )
+
+
+@app.get("/export/transactions.csv")
+def transactions_export(request: Request):
+    """The ledger as the Summary panel's filter sees it: a CSV, integer cents turned into
+    dollars only at the edge, no HTML and no JSON envelope."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    hid = user["household_id"]
+    state = _ledger_state(request, user)
+    rows = txns.list_transactions(hid, state["applied"], page=0, per_page=txns.MAX_PER_PAGE,
+                                  sort=state["sort"], direction=state["direction"])["rows"]
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["Date", "Merchant", "Original statement", "Category", "Account", "Notes",
+                     "Tags", "Amount", "Pending", "Transfer", "Hidden", "Reviewed", "Owner"])
+    for row in rows:
+        writer.writerow([
+            row["effective_on"], row["merchant_name"] or row["merchant"], row.get("raw_merchant") or "",
+            row.get("category_name") or "Uncategorized", row["account_name"], row.get("notes") or "",
+            ", ".join(row.get("tags") or []),
+            # A CSV is read by machines: a plain decimal with an ASCII minus, not the
+            # pretty formatter's Unicode sign.
+            f"{int(row['amount_cents']) / 100:.2f}",
+            "yes" if row["is_pending"] else "", "yes" if row["is_transfer"] else "",
+            "yes" if (row.get("hidden") or row.get("excluded")) else "",
+            "yes" if row.get("reviewed_at") else "", txledger.owner_label(hid, row.get("owner_person")),
+        ])
+    audit("txn.exported", request, user, rows=len(rows))
+    filename = f"transactions-{txns.today_iso()}.csv"
+    return Response(
+        buffer.getvalue().encode("utf-8-sig"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"',
+                 "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@app.post("/attachments/{attachment_id}/delete")
+def attachment_delete(request: Request, attachment_id: int, csrf: str = Form(""),
+                      next: str = Form("/transactions")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect(_txn_next(request, next))
+    txledger.delete_attachment(user["household_id"], attachment_id)
+    audit("txn.attachment_deleted", request, user, attachment=attachment_id)
+    return redirect(_txn_next(request, next))
+
+
+@app.post("/transactions/views")
+def transaction_view_save(request: Request, csrf: str = Form(""), name: str = Form(""),
+                          query: str = Form(""), next: str = Form("")):
+    """Save the current filters + sort + columns under a name (DB, not localStorage)."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/transactions")
+    hid = user["household_id"]
+    try:
+        view_id = txledger.save_view(hid, user["id"], name, query)
+    except ValueError as exc:
+        return redirect(f"/transactions?view_error={quote(str(exc))}")
+    audit("txn.view_saved", request, user, view=view_id)
+    target = _txn_next(request, next, None) or "/transactions"
+    joiner = "&" if "?" in target else "?"
+    return redirect(f"{target}{joiner}view={view_id}&saved_view=1")
+
+
+@app.post("/transactions/views/{view_id}/rename")
+def transaction_view_rename(request: Request, view_id: int, csrf: str = Form(""),
+                            name: str = Form(""), next: str = Form("/transactions")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if csrf_ok(request, csrf):
+        try:
+            txledger.rename_view(user["household_id"], view_id, name)
+        except ValueError:
+            pass
+    return redirect(_txn_next(request, next))
+
+
+@app.post("/transactions/views/{view_id}/delete")
+def transaction_view_delete(request: Request, view_id: int, csrf: str = Form(""),
+                            next: str = Form("/transactions")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if csrf_ok(request, csrf):
+        txledger.delete_view(user["household_id"], view_id)
+    return redirect(_txn_next(request, next))
+
 
 
 @app.get("/api/categories")
@@ -2009,22 +2497,24 @@ def settings_page(request: Request, linked: int = 0, error: str = "", tab: str =
         categories.ensure_taxonomy(hid)
         extra["category_groups"] = categories.by_group(hid, include_archived=True)
     elif section == "tags":
-        extra["tag_rows"] = db.query_all(
-            """SELECT t.id, t.name, COUNT(tt.transaction_id) AS n
-                 FROM tags t LEFT JOIN transaction_tags tt ON tt.tag_id = t.id
-                WHERE t.household_id = ? GROUP BY t.id ORDER BY n DESC, t.name""", (hid,))
+        extra["tag_rows"] = txledger.tag_rows(hid)
     elif section == "merchants":
-        extra["merchant_rows"] = db.query_all(
-            """SELECT merchant, COUNT(*) AS n, SUM(amount_cents) AS total_cents
-                 FROM transactions
-                WHERE household_id = ? AND deleted_at IS NULL AND TRIM(merchant) != ''
-                GROUP BY LOWER(merchant) ORDER BY n DESC LIMIT 40""", (hid,))
-        count_row = db.query_one(
-            """SELECT COUNT(DISTINCT LOWER(merchant)) AS n FROM transactions
-                WHERE household_id = ? AND deleted_at IS NULL AND TRIM(merchant) != ''""", (hid,))
-        extra["merchant_count"] = int(count_row["n"]) if count_row else 0
+        extra["merchant_rows"] = txledger.merchant_rows(hid)
+        extra["merchant_count"] = txledger.merchant_count(hid)
+        extra["duplicates"] = txledger.possible_duplicates(hid)
+        extra["shorten"] = txledger.shorten
+        extra["merge_log"] = txledger.merge_log(hid)
     elif section == "rules":
         extra["rule_list"] = rules.list_rules(hid)
+        extra["cats"] = txledger.category_groups(hid)
+        extra["flat_cats"] = txns.list_categories(hid)
+        extra["rule_accounts"] = networth.list_accounts(hid)
+        extra["rule_ops"] = rules.OPS
+        extra["rule_fields"] = rules.FIELD_LABELS
+        extra["rule_field_ops"] = rules.FIELD_OPS
+        extra["rule_actions"] = rules.ACTION_LABELS
+        extra["rule_members"] = txledger.member_rows(hid)
+
     elif section == "members":
         extra["members"] = db.query_all(
             "SELECT id, display_name, email, created_at FROM users WHERE household_id = ? ORDER BY id",
@@ -2866,6 +3356,295 @@ def rule_apply(request: Request, rule_id: int, csrf: str = Form("")):
     count = rules.run_history(user["household_id"], rule_id)
     audit("rule.applied", request, user, rule=rule_id, count=count)
     return redirect(f"/rules/{rule_id}?applied={count}")
+
+# ---------------------------------------------------------------- P2 settings: rules, merchants, tags
+def _rule_conditions_list(fields: list[str], ops: list[str], values: list[str]) -> list[dict]:
+    rows = []
+    for index, field in enumerate(fields):
+        value = values[index] if index < len(values) else ""
+        op = ops[index] if index < len(ops) else ""
+        if (field or "").strip() and (value or "").strip():
+            rows.append({"field": field, "op": op, "value": value})
+    return rules.parse_conditions(rows)
+
+
+def _rule_actions_list(kinds: list[str], values: list[str], texts: list[str] | None = None,
+                       persons: list[str] | None = None) -> list[dict]:
+    """Three controls per action row; the type picks which one is the value.
+
+    A category is an id, a tag or a merchant is text, an owner is a person index — the
+    builder renders all three and shows the one the type needs.
+    """
+    texts = texts or []
+    persons = persons or []
+    rows = []
+    for index, kind in enumerate(kinds):
+        kind = (kind or "").strip()
+        if not kind:
+            continue
+        if kind in ("tag", "merchant"):
+            value = texts[index] if index < len(texts) else ""
+        elif kind == "owner":
+            value = persons[index] if index < len(persons) else "0"
+        else:
+            value = values[index] if index < len(values) else ""
+        rows.append({"type": kind, "value": value})
+    return rules.parse_actions(rows)
+
+
+@app.post("/settings/rules/create")
+def rule_builder_create(
+    request: Request,
+    csrf: str = Form(""),
+    name: str = Form(""),
+    apply_to: str = Form("uncategorized"),
+    cond_field: list[str] = Form([]),
+    cond_op: list[str] = Form([]),
+    cond_value: list[str] = Form([]),
+    act_type: list[str] = Form([]),
+    act_value: list[str] = Form([]),
+    act_text: list[str] = Form([]),
+    act_person: list[str] = Form([]),
+):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/settings/rules?error=csrf")
+    hid = user["household_id"]
+    try:
+        conditions = _rule_conditions_list(cond_field, cond_op, cond_value)
+        actions = _rule_actions_list(act_type, act_value, act_text, act_person)
+        if not name.strip():
+            raise ValueError("Give the rule a name.")
+        rule_id = rules.create_rule(hid, name, conditions, actions[0]["type"],
+                                    actions[0].get("value"), apply_to, actions=actions)
+    except ValueError as exc:
+        return redirect(f"/settings/rules?error={quote(str(exc))}")
+    audit("rule.created", request, user, rule=rule_id)
+    return redirect(f"/settings/rules?created={rule_id}")
+
+
+@app.post("/settings/rules/{rule_id}/update")
+def rule_builder_update(
+    request: Request,
+    rule_id: int,
+    csrf: str = Form(""),
+    name: str = Form(""),
+    apply_to: str = Form("uncategorized"),
+    cond_field: list[str] = Form([]),
+    cond_op: list[str] = Form([]),
+    cond_value: list[str] = Form([]),
+    act_type: list[str] = Form([]),
+    act_value: list[str] = Form([]),
+    act_text: list[str] = Form([]),
+    act_person: list[str] = Form([]),
+):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/settings/rules?error=csrf")
+    hid = user["household_id"]
+    try:
+        conditions = _rule_conditions_list(cond_field, cond_op, cond_value)
+        actions = _rule_actions_list(act_type, act_value, act_text, act_person)
+        rules.update_rule(hid, rule_id, name=name.strip()[:80], conditions_json=json.dumps(conditions),
+                          action_type=actions[0]["type"], action_value=actions[0].get("value"),
+                          actions_json=json.dumps(actions), apply_to=apply_to)
+    except ValueError as exc:
+        return redirect(f"/settings/rules?error={quote(str(exc))}")
+    audit("rule.updated", request, user, rule=rule_id)
+    return redirect(f"/settings/rules?updated={rule_id}")
+
+
+@app.post("/settings/rules/preview")
+def rule_builder_preview(
+    request: Request,
+    csrf: str = Form(""),
+    apply_to: str = Form("uncategorized"),
+    cond_field: list[str] = Form([]),
+    cond_op: list[str] = Form([]),
+    cond_value: list[str] = Form([]),
+):
+    """How many existing transactions this condition set would touch, before saving."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return JSONResponse({"ok": False, "error": "Sign in."}, status_code=401)
+    if not csrf_ok(request, csrf):
+        return JSONResponse({"ok": False, "error": "Session expired."}, status_code=400)
+    try:
+        conditions = _rule_conditions_list(cond_field, cond_op, cond_value)
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    result = rules.preview(user["household_id"], conditions, apply_to, sample=3)
+    return JSONResponse({"ok": True, "count": result["count"],
+                         "sample": [{"merchant": t.get("merchant"), "amount_cents": t.get("amount_cents"),
+                                     "effective_on": t.get("effective_on")}
+                                    for t in result["sample"]]})
+
+
+@app.post("/settings/rules/{rule_id}/toggle")
+def rule_builder_toggle(request: Request, rule_id: int, csrf: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if csrf_ok(request, csrf):
+        rule = rules.get_rule(user["household_id"], rule_id)
+        if rule:
+            rules.update_rule(user["household_id"], rule_id, enabled=0 if rule["enabled"] else 1)
+    return redirect("/settings/rules")
+
+
+@app.post("/settings/rules/{rule_id}/move")
+def rule_builder_move(request: Request, rule_id: int, csrf: str = Form(""), direction: str = Form("up")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if csrf_ok(request, csrf):
+        rules.move_rule(user["household_id"], rule_id, "up" if direction == "up" else "down")
+    return redirect("/settings/rules")
+
+
+@app.post("/settings/rules/reorder")
+def rule_builder_reorder(request: Request, csrf: str = Form(""), order: str = Form("")):
+    """Persist a drag order posted as a comma-separated id list."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    ids = [int(part) for part in order.split(",") if part.strip().isdigit()]
+    if csrf_ok(request, csrf) and ids:
+        rules.reorder_rules(user["household_id"], ids)
+        audit("rule.reordered", request, user, count=len(ids))
+    if _wants_json(request):
+        return JSONResponse({"ok": True})
+    return redirect("/settings/rules")
+
+
+@app.post("/settings/rules/{rule_id}/apply")
+def rule_builder_apply(request: Request, rule_id: int, csrf: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/settings/rules")
+    count = rules.run_history(user["household_id"], rule_id)
+    audit("rule.applied", request, user, rule=rule_id, count=count)
+    return redirect(f"/settings/rules?applied={count}")
+
+
+@app.post("/settings/rules/{rule_id}/delete")
+def rule_builder_delete(request: Request, rule_id: int, csrf: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if csrf_ok(request, csrf):
+        rules.delete_rule(user["household_id"], rule_id)
+        audit("rule.deleted", request, user, rule=rule_id)
+    return redirect("/settings/rules?deleted=1")
+
+
+@app.post("/settings/merchants/{merchant_id}/recurring")
+def merchant_recurring(request: Request, merchant_id: int, csrf: str = Form(""), value: str = Form("1")):
+    """Flag a merchant as recurring — the ledger filter reads it; the detector may also set it."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if csrf_ok(request, csrf):
+        db.execute("UPDATE merchants SET recurring = ?, updated_at = ?"
+                   " WHERE id = ? AND household_id = ?",
+                   (1 if value != "0" else 0, db.utcnow(), merchant_id, user["household_id"]))
+    return redirect("/settings/merchants")
+
+
+@app.post("/settings/merchants/{merchant_id}/rename")
+def merchant_rename(request: Request, merchant_id: int, csrf: str = Form(""), name: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/settings/merchants?error=csrf")
+    try:
+        moved = txledger.rename_merchant(user["household_id"], merchant_id, name, user_id=user["id"])
+    except ValueError as exc:
+        return redirect(f"/settings/merchants?error={quote(str(exc))}")
+    audit("merchant.renamed", request, user, merchant=merchant_id, rows=moved)
+    return redirect(f"/settings/merchants?renamed={moved}")
+
+
+@app.post("/settings/merchants/{from_id}/merge")
+def merchant_merge(request: Request, from_id: int, csrf: str = Form(""), to_id: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/settings/merchants?error=csrf")
+    if not to_id.isdigit():
+        return redirect("/settings/merchants?error=Pick+the+merchant+to+keep.")
+    try:
+        moved = txledger.merge_merchants(user["household_id"], from_id, int(to_id), user_id=user["id"])
+    except ValueError as exc:
+        return redirect(f"/settings/merchants?error={quote(str(exc))}")
+    audit("merchant.merged", request, user, source=from_id, target=int(to_id), rows=moved)
+    return redirect(f"/settings/merchants?merged={moved}")
+
+
+@app.post("/settings/merchants/merge/undo")
+def merchant_merge_undo(request: Request, csrf: str = Form(""), merge_id: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf) or not merge_id.isdigit():
+        return redirect("/settings/merchants")
+    try:
+        moved = txledger.undo_merge(user["household_id"], int(merge_id), user_id=user["id"])
+    except ValueError as exc:
+        return redirect(f"/settings/merchants?error={quote(str(exc))}")
+    audit("merchant.merge_undone", request, user, merge=int(merge_id), rows=moved)
+    return redirect(f"/settings/merchants?unmerged={moved}")
+
+
+@app.post("/settings/tags")
+def tag_create(request: Request, csrf: str = Form(""), name: str = Form(""), color: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/settings/tags?error=csrf")
+    try:
+        txledger.create_tag(user["household_id"], name, color)
+    except ValueError as exc:
+        return redirect(f"/settings/tags?error={quote(str(exc))}")
+    audit("tag.created", request, user, name=name[:40])
+    return redirect("/settings/tags?saved=1")
+
+
+@app.post("/settings/tags/{tag_id}")
+def tag_update(request: Request, tag_id: int, csrf: str = Form(""), name: str = Form(""),
+               color: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/settings/tags?error=csrf")
+    try:
+        txledger.rename_tag(user["household_id"], tag_id, name, color or None)
+    except ValueError as exc:
+        return redirect(f"/settings/tags?error={quote(str(exc))}")
+    audit("tag.renamed", request, user, tag=tag_id)
+    return redirect("/settings/tags?saved=1")
+
+
+@app.post("/settings/tags/{tag_id}/delete")
+def tag_delete(request: Request, tag_id: int, csrf: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if csrf_ok(request, csrf):
+        used = txledger.delete_tag(user["household_id"], tag_id)
+        audit("tag.deleted", request, user, tag=tag_id, used=used)
+    return redirect("/settings/tags?deleted=1")
+
 
 
 @app.post("/aliases")

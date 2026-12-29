@@ -1,0 +1,92 @@
+{# One rule form, used both for a new rule and for editing an existing one. #}
+<form method="post" class="rl-form"
+      action="{{ '/settings/rules/' ~ rule.id ~ '/update' if rule else '/settings/rules/create' }}"
+      data-rule-form>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+
+  <div class="field">
+    <label for="rl-name-{{ rule.id if rule else 'new' }}">Rule name</label>
+    <input class="input" id="rl-name-{{ rule.id if rule else 'new' }}" name="name" maxlength="80" required
+           value="{{ rule.name if rule else '' }}" placeholder="Coffee shops → Coffee">
+  </div>
+
+  <fieldset class="rl-block">
+    <legend>Conditions — every one must match</legend>
+    {% set conds = rule.conditions if rule else [none, none] %}
+    {% for i in range(3) %}
+    {% set c = conds[i] if i < conds|length else none %}
+    <div class="rl-line">
+      <label class="sr-only" for="rl-f-{{ i }}">Condition {{ i + 1 }} field</label>
+      <select class="input" id="rl-f-{{ i }}" name="cond_field"
+              data-cond-field="{{ i }}">
+        <option value="">— no condition —</option>
+        {% for key, label in rule_fields.items() %}
+        <option value="{{ key }}" {% if c and c.field == key %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <label class="sr-only" for="rl-o-{{ i }}">Condition {{ i + 1 }} operator</label>
+      <select class="input" id="rl-o-{{ i }}" name="cond_op">
+        {% for key, label in rule_ops.items() %}
+        <option value="{{ key }}" {% if c and c.op == key %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <label class="sr-only" for="rl-v-{{ i }}">Condition {{ i + 1 }} value</label>
+      <input class="input" id="rl-v-{{ i }}" name="cond_value" maxlength="120"
+             value="{{ c.value if c else '' }}"
+             placeholder="{{ '25.00' if c and c.field == 'amount' else 'coffee' }}">
+    </div>
+    {% endfor %}
+    <p class="field-hint">A condition with no value is ignored. Amounts are absolute, so $12.50 matches a charge and a refund. “Is between” takes <code>10-50</code>.</p>
+  </fieldset>
+
+  <fieldset class="rl-block">
+    <legend>Then do this</legend>
+    {% set acts = rule.actions if rule else [none] %}
+    {% for i in range(3) %}
+    {% set a = acts[i] if i < acts|length else none %}
+    <div class="rl-line">
+      <label class="sr-only" for="rl-a-{{ i }}">Action {{ i + 1 }}</label>
+      <select class="input" id="rl-a-{{ i }}" name="act_type" data-act-type="{{ i }}">
+        <option value="">— no action —</option>
+        {% for key, label in rule_actions.items() %}
+        <option value="{{ key }}" {% if a and a.type == key %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <select class="input" id="rl-av-{{ i }}" name="act_value" data-act-cat="{{ i }}" aria-label="Category for action {{ i + 1 }}">
+        <option value="">— category —</option>
+        {% for group in cats %}
+        {% for c in group.categories %}
+        <option value="{{ c.id }}" {% if a and a.type == 'category' and a.value|string == c.id|string %}selected{% endif %}>{{ c.name }}</option>
+        {% endfor %}
+        {% endfor %}
+      </select>
+      <input class="input" id="rl-at-{{ i }}" name="act_text" maxlength="120" data-act-text="{{ i }}"
+             aria-label="Text for action {{ i + 1 }}"
+             value="{{ a.value if a and a.type in ('tag', 'merchant') else '' }}"
+             placeholder="{{ 'reimbursable' if not a or a.type != 'merchant' else 'New merchant name' }}">
+      <select class="input" id="rl-ap-{{ i }}" name="act_person" data-act-person="{{ i }}" aria-label="Person for action {{ i + 1 }}">
+        <option value="0" {% if a and a.type == 'owner' and a.value == '0' %}selected{% endif %}>Shared</option>
+        {% for m in rule_members %}
+        <option value="{{ loop.index }}" {% if a and a.type == 'owner' and a.value|string == loop.index|string %}selected{% endif %}>{{ m.display_name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endfor %}
+    <p class="field-hint">A category action takes an id from the list; a tag, merchant or owner action takes text. Untouched rows are ignored.</p>
+  </fieldset>
+
+  <div class="rl-line">
+    <label for="rl-apply-{{ rule.id if rule else 'new' }}">Apply to</label>
+    <select class="input" id="rl-apply-{{ rule.id if rule else 'new' }}" name="apply_to">
+      <option value="uncategorized" {% if not rule or rule.apply_to == 'uncategorized' %}selected{% endif %}>Only uncategorised transactions</option>
+      <option value="all" {% if rule and rule.apply_to == 'all' %}selected{% endif %}>Every matching transaction</option>
+    </select>
+  </div>
+
+  <div class="rl-foot">
+    <button class="btn btn-ghost btn-sm" type="button" data-rule-preview>Preview: how many would change?</button>
+    <span class="hint" data-preview-count aria-live="polite"></span>
+    <span class="tx-spacer"></span>
+    <button class="btn btn-primary btn-sm" type="submit">{{ 'Save rule' if rule else 'Create rule' }}</button>
+  </div>
+</form>

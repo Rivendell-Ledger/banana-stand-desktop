@@ -189,8 +189,11 @@ def test_pending_filter(client):
     add_txn(client, acc, merchant="Pending Thing")
     txn_id = db.query_one("SELECT id FROM transactions")["id"]
     db.execute("UPDATE transactions SET is_pending = 1 WHERE id = ?", (txn_id,))
-    assert "Pending Thing" in client.get("/transactions?pending=1").text
-    assert "Pending Thing" not in client.get("/transactions?pending=0").text
+    # The merchant name also appears in the filter popover's merchant list, so the
+    # assertion is scoped to the rows themselves.
+    row = f'data-txn-row="{txn_id}"'
+    assert row in client.get("/transactions?pending=1").text
+    assert row not in client.get("/transactions?pending=0").text
 
 
 # ---------------------------------------------------------------- tags & splits
@@ -382,10 +385,11 @@ def test_category_filter_lists_only_categories_in_use(client):
         "SELECT id FROM categories WHERE household_id = ? AND name = 'Coffee'", (hid,))["id"]
     add_txn(client, acc, merchant="Starbucks", category=str(coffee))
 
-    block = client.get("/transactions").text.split('id="f-category"', 1)[1].split("</select>", 1)[0]
+    # The categories pane of the filter popover lists what the ledger actually holds.
+    block = client.get("/transactions").text.split('data-fx-pane="categories"', 1)[1].split("</section>", 1)[0]
     assert "Coffee" in block
     assert "Electronics" not in block, "an empty category should not clutter the filter"
-    assert "All categories" in block and "Needs a category" in block
+    assert "Select all" in block
 
 
 def test_summary_counts_transfers_but_leaves_them_out_of_the_money(client):

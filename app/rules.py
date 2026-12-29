@@ -13,9 +13,11 @@ from . import db, money
 
 FIELD_LABELS = {
     "merchant": "Merchant",
+    "original_statement": "Original statement",
     "amount": "Amount",
     "direction": "Direction",
     "account_id": "Account",
+    "category_id": "Category",
     "pending": "Status",
 }
 
@@ -28,6 +30,27 @@ OPS = {
     "regex": "matches regex",
     "gt": "is more than",
     "lt": "is less than",
+    "between": "is between",
+}
+
+# Fields each op is offered for, so the builder cannot post a nonsensical pair.
+FIELD_OPS = {
+    "merchant": ("contains", "equals", "starts_with", "ends_with", "not_contains", "regex"),
+    "original_statement": ("contains", "equals", "not_contains"),
+    "amount": ("gt", "lt", "between", "equals"),
+    "direction": ("equals",),
+    "account_id": ("equals",),
+    "category_id": ("equals",),
+    "pending": ("equals",),
+}
+
+ACTION_LABELS = {
+    "category": "Set category",
+    "merchant": "Rename merchant",
+    "tag": "Add tag",
+    "exclude": "Hide from reports",
+    "reviewed": "Mark reviewed",
+    "owner": "Set owner",
 }
 
 FIRST_MATCH_WINS = True
@@ -67,8 +90,11 @@ def matches(conditions: list[dict], txn: dict) -> bool:
 def _one(c: dict, txn: dict) -> bool:
     field, op, value = c["field"], c["op"], c["value"]
 
-    if field == "merchant":
-        hay = (txn.get("raw_merchant") or txn.get("merchant") or "").lower()
+    if field in ("merchant", "original_statement"):
+        if field == "original_statement":
+            hay = (txn.get("raw_merchant") or "").lower()
+        else:
+            hay = (txn.get("raw_merchant") or txn.get("merchant") or "").lower()
         needle = value.lower()
         if op == "contains":
             return needle in hay
@@ -88,10 +114,18 @@ def _one(c: dict, txn: dict) -> bool:
         return False
 
     if field == "amount":
+        amount = abs(int(txn["amount_cents"]))
+        if op == "between":
+            parts = [p for p in re.split(r"\s*(?:\.\.|-|to)\s*", value) if p.strip()]
+            if len(parts) != 2:
+                return False
+            low, high = _amount_cents(parts[0]), _amount_cents(parts[1])
+            if low is None or high is None:
+                return False
+            return min(low, high) <= amount <= max(low, high)
         target = _amount_cents(value)
         if target is None:
             return False
-        amount = abs(int(txn["amount_cents"]))
         if op == "gt":
             return amount > target
         if op == "lt":
@@ -99,6 +133,11 @@ def _one(c: dict, txn: dict) -> bool:
         if op == "equals":
             return amount == target
         return False
+
+    if field == "category_id":
+        if value in ("", "none"):
+            return txn.get("category_id") in (None, "")
+        return str(txn.get("category_id") or "") == value
 
     if field == "direction":
         want = value.lower()
@@ -131,8 +170,30 @@ def list_rules(household_id: int, enabled_only: bool = False) -> list[dict]:
             d["conditions"] = json.loads(d["conditions_json"])
         except ValueError:
             d["conditions"] = []
+        d["actions"] = actions_for(d)
         out.append(d)
     return out
+
+
+def actions_for(rule: dict) -> list[dict]:
+    """The rule's action list, newest shape first, legacy single action as fallback.
+
+    Existing rules only ever had one action in `action_type`/`action_value`; the builder
+    writes `actions_json`. Reading both means a rule created last year behaves exactly
+    as it did and a new rule can do several things at once.
+    """
+    raw = rule.get("actions")
+    if raw is None and rule.get("actions_json"):
+        try:
+            raw = json.loads(rule["actions_json"])
+        except (TypeError, ValueError):
+            raw = None
+    clean = [a for a in (raw or []) if isinstance(a, dict) and a.get("type")]
+    if clean:
+        return clean
+    if rule.get("action_type"):
+        return [{"type": rule["action_type"], "value": rule.get("action_value")}]
+    return []
 
 
 def get_rule(household_id: int, rule_id: int) -> dict | None:
@@ -143,22 +204,27 @@ def get_rule(household_id: int, rule_id: int) -> dict | None:
         return None
     d = dict(row)
     d["conditions"] = json.loads(d["conditions_json"])
+    d["actions"] = actions_for(d)
     return d
 
 
 def create_rule(household_id: int, name: str, conditions: list[dict], action_type: str,
-                action_value: str | None, apply_to: str = "uncategorized") -> int:
+                action_value: str | None, apply_to: str = "uncategorized",
+                actions: list[dict] | None = None) -> int:
     now = db.utcnow()
     max_priority = db.query_one(
         "SELECT COALESCE(MAX(priority), 0) AS p FROM category_rules WHERE household_id = ?", (household_id,)
     )["p"]
+    actions = actions or []
+    primary = actions[0] if actions else {"type": action_type, "value": action_value}
     with db.session_scope() as conn:
         cur = conn.execute(
             """INSERT INTO category_rules(household_id, name, enabled, priority, conditions_json,
-                   action_type, action_value, apply_to, created_at, updated_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                   action_type, action_value, actions_json, apply_to, created_at, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
             (household_id, name.strip()[:80], 1, max_priority + 10, json.dumps(conditions),
-             action_type, action_value, apply_to, now, now),
+             primary.get("type") or action_type, primary.get("value") or action_value,
+             json.dumps(actions) if actions else None, apply_to, now, now),
         )
         return cur.lastrowid
 
@@ -167,7 +233,8 @@ def update_rule(household_id: int, rule_id: int, **fields) -> None:
     rule = get_rule(household_id, rule_id)
     if rule is None:
         raise ValueError("No such rule.")
-    allowed = {"name", "enabled", "conditions_json", "action_type", "action_value", "apply_to", "priority"}
+    allowed = {"name", "enabled", "conditions_json", "action_type", "action_value",
+               "actions_json", "apply_to", "priority"}
     sets, params = [], []
     for key, value in fields.items():
         if key in allowed:
@@ -182,6 +249,56 @@ def update_rule(household_id: int, rule_id: int, **fields) -> None:
 
 def delete_rule(household_id: int, rule_id: int) -> None:
     db.execute("DELETE FROM category_rules WHERE id = ? AND household_id = ?", (rule_id, household_id))
+
+
+def parse_actions(raw: list[dict]) -> list[dict]:
+    """Validate a posted action list. Unknown types are dropped, not stored."""
+    clean: list[dict] = []
+    for action in raw or []:
+        kind = (action.get("type") or action.get("action_type") or "").strip()
+        value = str(action.get("value") or action.get("action_value") or "").strip()
+        if kind not in ACTION_LABELS:
+            continue
+        if kind in {"category", "merchant", "tag", "owner"} and not value:
+            continue
+        clean.append({"type": kind, "value": value[:120] or None})
+    if not clean:
+        raise ValueError("A rule needs at least one action.")
+    return clean
+
+
+def move_rule(household_id: int, rule_id: int, direction: str) -> bool:
+    """Move a rule one place up or down. Priorities are rewritten 10, 20, 30…"""
+    ordered = list_rules(household_id)
+    ids = [r["id"] for r in ordered]
+    if rule_id not in ids:
+        return False
+    index = ids.index(rule_id)
+    swap = index - 1 if direction == "up" else index + 1
+    if swap < 0 or swap >= len(ids):
+        return False
+    ids[index], ids[swap] = ids[swap], ids[index]
+    now = db.utcnow()
+    with db.session_scope() as conn:
+        for position, rid in enumerate(ids, start=1):
+            conn.execute("UPDATE category_rules SET priority = ?, updated_at = ?"
+                         " WHERE id = ? AND household_id = ?",
+                         (position * 10, now, rid, household_id))
+    return True
+
+
+def reorder_rules(household_id: int, ordered_ids: list[int]) -> int:
+    """Persist a drag order. Ids not in this household are ignored."""
+    owned = [r["id"] for r in list_rules(household_id)]
+    order = [rid for rid in ordered_ids if rid in owned]
+    order += [rid for rid in owned if rid not in order]
+    now = db.utcnow()
+    with db.session_scope() as conn:
+        for position, rid in enumerate(order, start=1):
+            conn.execute("UPDATE category_rules SET priority = ?, updated_at = ?"
+                         " WHERE id = ? AND household_id = ?",
+                         (position * 10, now, rid, household_id))
+    return len(order)
 
 
 # ---------------------------------------------------------------- applying
@@ -207,8 +324,17 @@ def preview(household_id: int, conditions: list[dict], apply_to: str = "uncatego
 
 
 def _apply_action(household_id: int, rule: dict, txn_id: int) -> None:
-    action = rule["action_type"]
-    value = rule.get("action_value")
+    """Apply every action the rule carries, in order.
+
+    One action is the common case; the builder can chain several (file it, tag it, hide
+    it). Each type maps onto exactly the write the old single-action engine did, so a
+    legacy rule is a one-item list.
+    """
+    for action in actions_for(rule):
+        _apply_one(household_id, action.get("type"), action.get("value"), txn_id)
+
+
+def _apply_one(household_id: int, action: str, value, txn_id: int) -> None:
     now = db.utcnow()
     if action == "category" and value:
         # A rule may only file a category this household owns; an imported or stale
@@ -239,7 +365,37 @@ def _apply_action(household_id: int, rule: dict, txn_id: int) -> None:
     elif action == "transfer":
         db.execute("UPDATE transactions SET is_transfer = 1, updated_at = ? WHERE id = ?", (now, txn_id))
     elif action == "exclude":
-        db.execute("UPDATE transactions SET excluded = 1, updated_at = ? WHERE id = ?", (now, txn_id))
+        db.execute("UPDATE transactions SET excluded = 1, hidden = 1, updated_at = ? WHERE id = ?",
+                   (now, txn_id))
+    elif action == "merchant" and value:
+        # A rename: the statement line (raw_merchant) is preserved, the display name moves.
+        clean = str(value).strip()[:120]
+        if clean:
+            merchant_id = None
+            row = db.query_one("SELECT id FROM merchants WHERE household_id = ? AND normalized = ?",
+                               (household_id, " ".join(re.sub(r"[^a-z0-9&'\s]", " ", clean.lower()).split())[:80]))
+            if row:
+                merchant_id = row["id"]
+            if merchant_id is None:
+                merchant_id = db.execute(
+                    "INSERT OR IGNORE INTO merchants(household_id, name, normalized, logo_letter,"
+                    " created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                    (household_id, clean, " ".join(re.sub(r"[^a-z0-9&'\s]", " ", clean.lower()).split())[:80],
+                     clean[:1].upper() or "?", now, now)) or None
+            db.execute(
+                "UPDATE transactions SET merchant = ?, merchant_id = ?,"
+                " raw_merchant = COALESCE(raw_merchant, merchant), updated_at = ? WHERE id = ?",
+                (clean, merchant_id, now, txn_id))
+    elif action == "reviewed":
+        db.execute("UPDATE transactions SET reviewed_at = ?, is_pending = 0, updated_at = ? WHERE id = ?",
+                   (now, now, txn_id))
+    elif action == "owner":
+        try:
+            person = int(value or 0)
+        except (TypeError, ValueError):
+            person = 0
+        db.execute("UPDATE transactions SET owner_person = ?, updated_at = ? WHERE id = ?",
+                   (person, now, txn_id))
 
 
 def _uncategorized(household_id: int, txn: dict) -> bool:

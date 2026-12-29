@@ -18,12 +18,8 @@
     </button>
   </div>
 
-  <button class="side-search" type="button" data-palette-open aria-keyshortcuts="Control+K Meta+K">
-    {{ icon('search', 18) }}
-    <span class="side-search-label">Search</span>
-    <kbd class="side-kbd">Ctrl K</kbd>
-  </button>
-
+  {# One search entry point: the top bar's palette launcher (Ctrl/Cmd+K). The sidebar
+     used to carry a second copy of the same button; P2 keeps a single one. #}
   <nav class="side-nav" aria-label="Primary">
     {% for item in nav_items if item.key != 'settings' %}
     <a class="side-link{{ ' is-active' if item.active else '' }}" href="{{ item.href }}"

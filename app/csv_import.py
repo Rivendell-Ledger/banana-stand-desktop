@@ -9,7 +9,7 @@ import uuid
 from datetime import date, datetime
 from pathlib import Path
 
-from . import categories, config, db, money, rules
+from . import categories, config, db, money, prefs, rules
 
 MAX_BYTES = 10 * 1024 * 1024
 DATE_FORMATS = ["%m/%d/%Y", "%Y-%m-%d", "%m/%d/%y", "%d/%m/%Y", "%m-%d-%Y", "%b %d, %Y", "%d %b %Y"]
@@ -336,14 +336,20 @@ def commit(token: str, household_id: int, account_id: int, mapping: dict,
                 category_id = cats.get(txn["csv_category"].strip().lower())
                 if category_id:
                     source = "manual"  # came from the bank's own category: treat as deliberate
+            # Preferences: a CSV row is "new", and whether it asks for a review is the
+            # household's switch, not an assumption.
+            hp = prefs.for_household(household_id)
+            needs_review = 1 if hp.get("mark_new_review") else 0
+            if not category_id and hp.get("mark_uncategorized_review"):
+                needs_review = 1
             cur = conn.execute(
                 """INSERT INTO transactions(household_id, account_id, posted_on, amount_cents, merchant,
                        raw_merchant, notes, category_id, category_source, fingerprint, import_batch_id,
-                       created_at, updated_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                       needs_review, created_at, updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (household_id, account_id, txn["posted_on"], txn["amount_cents"],
                  alias or txn["merchant"], txn["merchant"], txn["memo"], category_id,
-                 source, fp, batch, now, now),
+                 source, fp, batch, needs_review, now, now),
             )
             new_ids.append(cur.lastrowid)
             inserted += 1

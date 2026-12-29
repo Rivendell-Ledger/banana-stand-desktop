@@ -3,27 +3,105 @@
   <div class="set-card-head">
     <div>
       <h2>Merchants</h2>
-      <p class="set-lead">{{ merchant_count }} merchant{{ '' if merchant_count == 1 else 's' }} in the ledger. A merchant's name comes from the bank's statement line; renaming and merging live with the rules that do it.</p>
+      <p class="set-lead">{{ merchant_count }} merchant{{ '' if merchant_count == 1 else 's' }} in the ledger. A merchant is one row per shop, so renaming it moves every transaction and merging two cleans the reports. The bank's original statement line is kept either way.</p>
     </div>
-    <a class="btn btn-ghost btn-sm" href="/rules">Open rules &amp; aliases</a>
+    <a class="btn btn-ghost btn-sm" href="/transactions?range=all">Open the ledger</a>
   </div>
+
+  {% if request.query_params.get('error') %}<div class="alert alert-error" role="alert">{{ request.query_params.get('error') }}</div>{% endif %}
+  {% if request.query_params.get('renamed') %}<div class="alert alert-ok">{{ request.query_params.get('renamed') }} transaction{{ '' if request.query_params.get('renamed') == '1' else 's' }} renamed.</div>{% endif %}
+  {% if request.query_params.get('merged') %}<div class="alert alert-ok">{{ request.query_params.get('merged') }} transaction{{ '' if request.query_params.get('merged') == '1' else 's' }} moved. The merge is undoable below.</div>{% endif %}
+  {% if request.query_params.get('unmerged') %}<div class="alert alert-ok">{{ request.query_params.get('unmerged') }} transaction{{ '' if request.query_params.get('unmerged') == '1' else 's' }} moved back.</div>{% endif %}
+
+  {% if duplicates %}
+  <h3 class="set-subhead">Possible duplicate merchants ({{ duplicates|length }})</h3>
+  <p class="set-lead">Names that normalise to nearly the same shop. Merging keeps one name, moves every transaction and keeps each row's original statement.</p>
+  <ul class="mg-dupes">
+    {% for pair in duplicates %}
+    <li class="mg-dupe">
+      <div class="mg-dupe-names">
+        <span class="mg-name" title="{{ pair.left.name }}">
+          <span class="tx-avatar" aria-hidden="true">{{ pair.left.name[0]|upper }}</span>
+          <span class="mg-trunc">{{ shorten(pair.left.name) }}</span>
+          <span class="muted">· {{ pair.left.n }}</span>
+        </span>
+        <span class="mg-vs" aria-hidden="true">↔</span>
+        <span class="mg-name" title="{{ pair.right.name }}">
+          <span class="tx-avatar" aria-hidden="true">{{ pair.right.name[0]|upper }}</span>
+          <span class="mg-trunc">{{ shorten(pair.right.name) }}</span>
+          <span class="muted">· {{ pair.right.n }}</span>
+        </span>
+        <span class="pill pill-muted">{{ (pair.score * 100)|round(0)|int }}% alike</span>
+      </div>
+      <div class="mg-dupe-actions">
+        <form method="post" action="/settings/merchants/{{ pair.right.id }}/merge">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="to_id" value="{{ pair.left.id }}">
+          <button class="btn btn-ghost btn-sm" type="submit" title="Keep {{ pair.left.name }}">Keep the left one</button>
+        </form>
+        <form method="post" action="/settings/merchants/{{ pair.left.id }}/merge">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="to_id" value="{{ pair.right.id }}">
+          <button class="btn btn-ghost btn-sm" type="submit" title="Keep {{ pair.right.name }}">Keep the right one</button>
+        </form>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+
+  {% if merge_log %}
+  <h3 class="set-subhead">Recent merges</h3>
+  <ul class="mg-log">
+    {% for entry in merge_log %}
+    <li>
+      <span>“{{ entry.from_name }}” → “{{ entry.to_name }}” <span class="muted">· {{ entry.created_at[:16]|replace('T', ' ') }}</span></span>
+      <form method="post" action="/settings/merchants/merge/undo">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="merge_id" value="{{ entry.id }}">
+        <button class="btn btn-ghost btn-sm" type="submit">Undo</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
 
   {% if merchant_rows %}
   <div class="tbl-wrap">
-    <table class="tbl">
-      <thead><tr><th>Merchant</th><th class="num">Transactions</th><th class="num">Total</th></tr></thead>
+    <table class="tbl mg-table">
+      <thead><tr><th>Merchant</th><th class="num">Transactions</th><th class="num">Total</th><th>Last seen</th><th>Rename</th></tr></thead>
       <tbody>
         {% for m in merchant_rows %}
         <tr>
-          <td><a href="/transactions?merchant={{ m.merchant|urlencode }}">{{ m.merchant }}</a></td>
+          <td>
+            <span class="mg-name">
+              <span class="tx-avatar" aria-hidden="true">{{ m.letter }}</span>
+              <a href="/transactions?merchant={{ m.name|urlencode }}&range=all">{{ m.name }}</a>
+              {% if m.recurring %}<span class="pill pill-muted">recurring</span>{% endif %}
+            </span>
+            <form method="post" action="/settings/merchants/{{ m.id }}/recurring" class="mg-rec">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="value" value="{{ '0' if m.recurring else '1' }}">
+              <button class="link-btn" type="submit">{{ 'Stop marking recurring' if m.recurring else 'Mark recurring' }}</button>
+            </form>
+          </td>
           <td class="num">{{ m.n }}</td>
           <td class="num">{{ m.total_cents|money(signed=True) }}</td>
+          <td>{{ m.last_on|datefmt if m.last_on else '—' }}</td>
+          <td>
+            <form method="post" action="/settings/merchants/{{ m.id }}/rename" class="tx-inline">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <label class="sr-only" for="mg-{{ m.id }}">Rename {{ m.name }}</label>
+              <input class="input" id="mg-{{ m.id }}" name="name" value="{{ m.name }}" maxlength="120">
+              <button class="btn btn-ghost btn-sm" type="submit">Save</button>
+            </form>
+          </td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
-  <p class="field-hint">The forty busiest merchants, newest ledger first. Rename one with an alias on the Rules page; the ledger follows.</p>
+  <p class="field-hint">A rename moves every transaction and keeps the original statement; it never changes an amount.</p>
   {% else %}
   <div class="empty">
     <span class="empty-ico">{{ icon('building') }}</span>
@@ -31,13 +109,4 @@
     <p class="empty-body">They appear here as soon as a bank sync or a CSV import brings transactions in.</p>
   </div>
   {% endif %}
-</section>
-
-<section class="card set-card">
-  <h2>Merge duplicates</h2>
-  <p class="set-lead">Two statement lines for one shop — "SQ *COFFEE" and "COFFEE SHOP" — are merged by the alias tool.</p>
-  <div class="coming-card">
-    <p class="coming-kicker">Next build step</p>
-    <p class="coming-body">The duplicate-merchant review with a merge preview arrives with the transactions rebuild. Until then, aliases on the Rules page rename them one at a time.</p>
-  </div>
 </section>

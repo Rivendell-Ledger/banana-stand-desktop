@@ -124,6 +124,8 @@ def test_sidebar_collapse_persists_across_a_reload(browser, gui_household, shots
     page = browser.page
     sign_in(page, gui_household, 1440, 900)
     assert not page.eval("document.body.classList.contains('is-nav-collapsed')")
+    # shell.js binds the toggle; clicking before it runs is a test race, not a bug.
+    page.wait_for("typeof window.bsToast === 'function'")
     click(page, "[data-sidebar-toggle]")
     assert page.eval("document.body.classList.contains('is-nav-collapsed')")
     time.sleep(0.2)
@@ -134,6 +136,7 @@ def test_sidebar_collapse_persists_across_a_reload(browser, gui_household, shots
                  (gui_household["user_id"],))
     assert row and row["sidebar_collapsed"] == 1
     # And back, so the rest of the run sees labels.
+    page.wait_for("typeof window.bsToast === 'function'")
     click(page, "[data-sidebar-toggle]")
     page.goto(gui_household["url"] + "/")
     assert not page.eval("document.body.classList.contains('is-nav-collapsed')")
