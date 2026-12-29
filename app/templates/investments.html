@@ -286,6 +286,8 @@
                 {% if r.id %}<a href="/investments?tab=holdings&amp;group={{ group_key }}&amp;period={{ period }}&amp;holding={{ r.id }}"><strong>{{ r.symbol }}</strong></a>
                 {% else %}<strong>{{ r.symbol }}</strong>{% endif %}
                 <span class="muted">{{ r.security_name }}{% if r.informational %} · tracking only{% endif %}</span>
+                {% if r.price_stale %}<span class="chip chip-muted"
+                  title="No quote for this symbol in the last 3 days — the price shown is the last one the feed gave">stale since {{ r.priced_on|datefmt }}</span>{% endif %}
                 {% endif %}
               </span>
             </td>

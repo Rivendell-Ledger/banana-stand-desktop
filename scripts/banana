@@ -230,7 +230,7 @@ def cmd_quotes(_args) -> int:
     failures = 0
     for household in households:
         result = quotes.refresh_manual(household["id"])
-        if not result["priced"] and not result["missed"]:
+        if not result["priced"] and not result["missed"] and not result.get("flagged"):
             print(f"  {DIM}{household['name']}: no manual holdings{OFF}")
             continue
         for symbol, cents in result["priced"]:
@@ -238,6 +238,11 @@ def cmd_quotes(_args) -> int:
         for symbol in result["missed"]:
             failures += 1
             print(f"  {BAD} {symbol:<6} no quote")
+        # A jump no market makes in a day is not applied: the stored price stays and
+        # the row keeps its "stale since" marker until someone looks at it.
+        for symbol, cents, last in result.get("flagged") or []:
+            print(f"  {BAD} {symbol:<6} {money.format_money(cents)} is more than "
+                  f"{quotes.MAX_MOVE_PCT:.0f}% from {money.format_money(last)} — kept the stored price")
     return 1 if failures else 0
 
 

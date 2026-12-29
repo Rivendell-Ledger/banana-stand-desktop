@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date
 import math
 
-from . import db, networth
+from . import db, networth, quotes
 
 INVESTMENT_TYPES = {"brokerage", "retirement", "hsa", "crypto"}
 KINDS = [
@@ -67,6 +67,17 @@ def holdings(household_id: int) -> list[dict]:
         # A position typed into a connected account is there to watch, not to revalue
         # the account: the broker's balance already covers that money.
         item["informational"] = bool(item["plaid_item_id"]) and item["source"] != "plaid"
+        # A price is only as good as its date. When the quote chain stops answering,
+        # the row must say how old its price is instead of quietly looking current.
+        item["price_age_days"] = None
+        if item.get("priced_on"):
+            try:
+                item["price_age_days"] = (db.local_today() - date.fromisoformat(str(item["priced_on"])[:10])).days
+            except (ValueError, TypeError):
+                item["price_age_days"] = None
+        item["price_stale"] = bool(
+            item["price_age_days"] is not None and item["price_age_days"] > quotes.STALE_PRICE_DAYS
+        )
         out.append(item)
     return out
 
