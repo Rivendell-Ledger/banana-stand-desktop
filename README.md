@@ -58,6 +58,11 @@ Download `BananaStandSetup.exe` from the [Releases](../../releases) page and run
 per-user install — no administrator password. Windows SmartScreen may warn because the installer is
 not yet code-signed: choose **More info → Run anyway**.
 
+For a scripted install or upgrade, use Inno Setup's silent switches:
+`BananaStandSetup-2.0.1.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS`. An
+upgrade only replaces program files; the data folder is never touched. The full list, and the silent
+uninstall, are in [SETUP-WINDOWS.txt](SETUP-WINDOWS.txt).
+
 The app starts a small local server and opens in your browser at `http://127.0.0.1:8093`. A banana
 icon stays in the system tray; closing the window hides it there.
 

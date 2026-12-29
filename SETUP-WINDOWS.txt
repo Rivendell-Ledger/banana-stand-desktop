@@ -107,3 +107,27 @@ UPDATING (your data and bank connections are kept)
 UNINSTALLING
    Settings -> Apps -> The Banana Stand. Your data folder is kept; delete it by
    hand if you want a clean removal.
+
+SILENT (SCRIPTED) INSTALL AND UPGRADE
+   The installer takes Inno Setup's standard switches. For an unattended install
+   or upgrade, run from a normal (non-elevated) command prompt:
+
+     BananaStandSetup-2.0.1.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS
+
+     /VERYSILENT         no wizard and no progress window
+     /SUPPRESSMSGBOXES   take the default answer for every prompt
+     /CLOSEAPPLICATIONS  close a running Banana Stand (it lives in the tray)
+     /NORESTART          never reboot, even if a file was in use
+     /LOG="C:\path\setup.log"   optional, writes what the installer did
+
+   Then launch it from the Start menu. A silent install skips the optional
+   desktop-shortcut and start-with-Windows tasks; the Start menu entry is always
+   created, and both options stay available in Settings.
+
+   Silent uninstall (the data folder is still kept):
+
+     "%LOCALAPPDATA%\Programs\BananaStand\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+
+   Check the version it installed: open Settings -> About, or
+   http://127.0.0.1:8093/healthz while the app is running ("version").
+
