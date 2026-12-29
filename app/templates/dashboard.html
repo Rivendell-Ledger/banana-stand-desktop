@@ -1,0 +1,546 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_goal_macro.html" import goal_mini %}
+{% block title %}Dashboard · {{ app_name }}{% endblock %}
+
+{% macro empty_state(title, body, href, label) -%}
+<div class="empty-state dash-empty">
+  <span class="empty-mark" aria-hidden="true">{{ icon('spark', 22) }}</span>
+  <p class="empty-title">{{ title }}</p>
+  <p class="empty-body">{{ body }}</p>
+  {% if href %}<a class="btn btn-ghost btn-sm" href="{{ href }}">{{ label }}</a>{% endif %}
+</div>
+{%- endmacro %}
+
+{% block content %}
+<div class="page-head dash-head">
+  <div>
+    <p class="eyebrow">{{ month.label }} · day {{ month.day }} of {{ month.days }}</p>
+    <h1>{{ greeting }}, {{ user.display_name.split(' ')[0] }}</h1>
+  </div>
+  <div class="head-actions dash-actions">
+    <button class="btn btn-ghost btn-sm" type="button" data-customize
+            aria-pressed="false">Customize</button>
+    <button class="icon-btn dash-help" type="button" data-shortcuts-open
+            aria-label="Keyboard shortcuts" title="Keyboard shortcuts">?</button>
+    <div class="till-block">
+      <div class="till" data-pct="{{ month.pct }}" role="progressbar" aria-label="Month elapsed"
+           aria-valuenow="{{ month.pct }}" aria-valuemin="0" aria-valuemax="100">
+        <span class="till-fill"></span>
+      </div>
+      <div class="till-note">
+        <span>{{ month.pct }}% of month</span>
+        <span>{{ month.days - month.day }} days left</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% if setup_pending or alert_counts.total %}
+<div class="banner-stack">
+  {% if setup_pending %}
+  <a class="alert-strip" href="/setup/connect" data-banner="setup">
+    <span class="alert-strip-dot"></span>
+    <span>Finish setting up: connect a bank and make a recovery kit</span>
+    <span class="alert-strip-go">→</span>
+  </a>
+  {% endif %}
+  {% if alert_counts.total %}
+  <a class="alert-strip" href="/alerts" data-banner="alerts">
+    <span class="alert-strip-dot"></span>
+    <span>{{ alert_counts.total }} thing{{ '' if alert_counts.total == 1 else 's' }} {{ 'needs' if alert_counts.total == 1 else 'need' }} a look</span>
+    <span class="alert-strip-go">→</span>
+  </a>
+  {% endif %}
+</div>
+{% endif %}
+
+{# ---------------------------------------------------------------- needs attention #}
+<section class="card dash-tray" id="tray" aria-labelledby="tray-title">
+  <div class="tray-head">
+    <h2 class="tray-title" id="tray-title">
+      {{ 'Needs attention' if tray else 'All clear' }}
+      {% if tray %}<span class="pill pill-warn" data-tray-count>{{ tray|length }}</span>{% endif %}
+    </h2>
+    <button class="tray-toggle icon-btn" type="button" data-tray-toggle aria-expanded="true"
+            aria-controls="tray-body" title="Collapse">{{ icon('chevron-right', 16) }}</button>
+  </div>
+  <div class="tray-body" id="tray-body" data-tray-body>
+    {% if tray %}
+    <ul class="tray-list">
+      {% for item in tray %}
+      <li class="tray-item" data-tray-item="{{ item.key }}">
+        <a class="tray-link" href="{{ item.href }}">
+          <span class="tray-dot tone-{{ item.tone }}" aria-hidden="true"></span>
+          <span class="tray-main">
+            <span class="tray-label"><b>{{ item.count }}</b> {{ item.label }}</span>
+            <span class="tray-detail">{{ item.detail }}</span>
+          </span>
+          <span class="tray-go" aria-hidden="true">{{ icon('arrow-right', 15) }}</span>
+        </a>
+        <form method="post" action="/dashboard/tray" class="tray-actions">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="key" value="{{ item.key }}">
+          <input type="hidden" name="signature" value="{{ item.signature }}">
+          <input type="hidden" name="next" value="/">
+          <button class="link-btn" type="submit" name="action" value="snooze" data-tray-snooze
+                  title="Hide for 7 days">Snooze</button>
+          <button class="link-btn" type="submit" name="action" value="dismiss" data-tray-dismiss
+                  title="Hide until this number changes">Dismiss</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div class="tray-clear" data-tray-clear>
+      <span class="tray-clear-mark" aria-hidden="true">{{ icon('check', 20) }}</span>
+      <div>
+        <p class="tray-clear-title">All clear.</p>
+        <p class="tray-detail">No review queue, no broken bank connection, no bill in the next week.</p>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</section>
+
+{% if first_run %}
+<section class="card next dash-first-run">
+  <h2>Getting started</h2>
+  <ol class="steps">
+    <li><span class="step-n">1</span><span><a href="/accounts/new">Add your accounts</a> — checking, cards, mortgage, brokerage</span></li>
+    <li><span class="step-n">2</span><span><a href="/import">Import a few months of CSV history</a>, or connect a bank in <a href="/settings">Settings</a></span></li>
+    <li><span class="step-n">3</span><span><a href="/budget">Set this month's budgets</a></span></li>
+  </ol>
+</section>
+{% endif %}
+
+<div class="dash-editbar" data-editbar hidden>
+  <div class="dash-edit-copy">
+    <strong>Customize</strong>
+    <span>Drag a card to move it, use S / M / L to resize, and hide what you do not need. Saved to this household.</span>
+  </div>
+  <div class="dash-edit-tools">
+    <button class="btn btn-ghost btn-sm" type="button" data-gallery-toggle
+            aria-expanded="false">Card gallery</button>
+    <form method="post" action="/dashboard/layout/reset" class="inline-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn btn-ghost btn-sm" type="submit" data-reset-layout>Reset to default</button>
+    </form>
+    <button class="btn btn-primary btn-sm" type="button" data-customize-done>Done</button>
+  </div>
+</div>
+
+<div class="dash-gallery" data-gallery hidden>
+  <p class="dash-gallery-title">Cards — untick to hide</p>
+  <div class="dash-gallery-grid">
+    {% for card in cards.values() %}
+    <label class="dash-gallery-item">
+      <input type="checkbox" data-gallery-card="{{ card.key }}"
+             {% if layout|selectattr('key', 'equalto', card.key)|selectattr('hidden', 'equalto', 0)|list %}checked{% endif %}>
+      <span>{{ card.label }}</span>
+    </label>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="dash-grid" data-dash-grid data-csrf="{{ csrf }}" data-endpoint="/dashboard/layout">
+  {% for item in layout %}
+  {% set card = cards[item.key] %}
+  <section class="card dash-card span-{{ item.size }}" id="card-{{ item.key }}"
+           data-card="{{ item.key }}" data-size="{{ item.size }}"
+           {% if item.hidden %}hidden{% endif %} aria-labelledby="h-{{ item.key }}">
+    <header class="dash-card-head">
+      <div class="dash-card-titles">
+        <h2 class="dash-card-title" id="h-{{ item.key }}">{{ card.label }}</h2>
+        <p class="dash-card-sub">{{ card.desc }}</p>
+      </div>
+      <div class="dash-card-tools">
+        <span class="dash-drag" data-drag-handle draggable="false" title="Drag to reorder"
+              aria-hidden="true">{{ icon('dots', 16) }}</span>
+        <span class="dash-sizes" role="group" aria-label="Card size">
+          {% for size in ('s', 'm', 'l') %}
+          <button class="dash-size{{ ' is-on' if item.size == size else '' }}" type="button"
+                  data-size-set="{{ size }}" aria-pressed="{{ 'true' if item.size == size else 'false' }}"
+                  title="{{ {'s': 'Small', 'm': 'Medium', 'l': 'Full width'}[size] }}">{{ size|upper }}</button>
+          {% endfor %}
+        </span>
+        <button class="dash-hide icon-btn" type="button" data-card-hide
+                aria-label="Hide {{ card.label }}" title="Hide">{{ icon('close', 15) }}</button>
+      </div>
+    </header>
+
+    <div class="dash-card-body">
+    {% if item.key == 'networth' %}
+      {% if networth.accounts %}
+      <div class="dash-figure-row">
+        <p class="figure dash-figure" data-networth-value>{{ networth.totals.net|money }}</p>
+        {% if networth.frame %}
+        <span class="pill {{ 'pill-pos' if networth.frame.delta >= 0 else 'pill-neg' }}"
+              data-networth-delta>{{ networth.frame.delta|money(signed=True) }}</span>
+        {% endif %}
+      </div>
+      <p class="dash-note">{{ networth.frame.label if networth.frame else 'No history yet' }}
+        {% if networth.frame and networth.frame.approx %}· since {{ networth.frame.since|datefmt }}{% endif %}</p>
+      {% if networth.chart %}
+      <svg class="dash-spark" viewBox="0 0 320 110" preserveAspectRatio="none" role="img"
+           aria-label="Net worth trend">
+        <polygon class="dash-area" points="{{ networth.chart.net.area }}"></polygon>
+        <polyline class="dash-line" points="{{ networth.chart.net.points }}"
+                  vector-effect="non-scaling-stroke"></polyline>
+      </svg>
+      {% else %}
+      <p class="dash-note">The trend starts once a few nightly snapshots exist; the balance above is live.</p>
+      {% endif %}
+      <div class="dash-chips" role="group" aria-label="Net worth period">
+        {% for tab in networth.ranges %}
+          {% if tab.available %}
+          <a class="dash-chip{{ ' is-on' if tab.active else '' }}" href="/?range={{ tab.key }}#card-networth">{{ tab.label }}</a>
+          {% else %}
+          <span class="dash-chip is-off">{{ tab.label }}</span>
+          {% endif %}
+        {% endfor %}
+      </div>
+      <a class="dash-link" href="/accounts">Accounts {{ icon('arrow-right', 14) }}</a>
+      {% else %}
+      {{ empty_state('No accounts yet', 'Add a checking account, a card or a mortgage and net worth becomes real.', '/accounts/new', 'Add an account') }}
+      {% endif %}
+
+    {% elif item.key == 'spending' %}
+      <p class="label dash-keep">This month</p>
+      <div class="dash-figure-row">
+        <p class="figure dash-figure" data-spend-value>{{ spending.totals.expense_cents|money }}</p>
+        <span class="pill {{ 'pill-neg' if spending.totals.expense_cents > spending.last.expense_cents else 'pill-pos' }}"
+              data-spend-delta>{{ (spending.totals.expense_cents - spending.last.expense_cents)|money(signed=True) }}</span>
+      </div>
+      <p class="dash-note">Against {{ spending.curve.last_label }} ·
+        pace about {{ (spending.totals.expense_cents / month.day * month.days)|round|int|money }} by month end</p>
+      {% if spending.curve %}
+      <svg class="dash-spark dash-curve" viewBox="0 0 320 120" preserveAspectRatio="none" role="img"
+           aria-label="Cumulative spending this month against last month"
+           data-scrub data-format="money"
+           data-labels='{{ spending.curve.labels|tojson }}'
+           data-series='{{ spending.curve.series|tojson }}'
+           data-geom='{{ {"lo": 0, "hi": spending.curve.hi, "w": 320, "h": 120, "pad": 6}|tojson }}'>
+        <polyline class="curve-line last" points="{{ spending.curve.last.points }}" vector-effect="non-scaling-stroke"></polyline>
+        <polyline class="curve-line this" points="{{ spending.curve.this.points }}" vector-effect="non-scaling-stroke"></polyline>
+        <g class="perf-pick" aria-hidden="true">
+          <line class="perf-rule" x1="0" x2="0" y1="0" y2="120" vector-effect="non-scaling-stroke"></line>
+          <circle class="perf-pdot perf-portfolio" r="4.5" cx="-20" cy="-20"></circle>
+          <circle class="perf-pdot perf-last" r="4.5" cx="-20" cy="-20"></circle>
+        </g>
+      </svg>
+      <div class="flow-legend dash-legend">
+        <span>{{ spending.curve.this_short }} <b data-chart-value="this">{{ spending.curve.this.total_cents|money }}</b></span>
+        <span>{{ spending.curve.last_short }} <b data-chart-value="last">{{ spending.curve.last.total_cents|money }}</b></span>
+      </div>
+      {% endif %}
+      <a class="dash-link" href="/cash-flow">Cash Flow {{ icon('arrow-right', 14) }}</a>
+
+    {% elif item.key == 'budget' %}
+      {% if budget.grid.expected_income_cents or budget.grid.budgeted_cents %}
+      <div class="dash-bars">
+        <div class="dash-bar-row">
+          <span class="dash-bar-label">Income</span>
+          <span class="prog" role="progressbar" aria-label="Income planned against actual"
+                aria-valuenow="{{ budget.grid.actual_income_cents }}" aria-valuemin="0"
+                aria-valuemax="{{ budget.grid.expected_income_cents or 1 }}">
+            <span class="prog-fill income" data-pct="{{ (100 * budget.grid.actual_income_cents / budget.grid.expected_income_cents)|round(1) if budget.grid.expected_income_cents else 0 }}"></span>
+          </span>
+          <span class="dash-bar-fig">{{ budget.grid.actual_income_cents|money }} <em>of {{ budget.grid.expected_income_cents|money }}</em></span>
+        </div>
+        <div class="dash-bar-row">
+          <span class="dash-bar-label">Expenses</span>
+          <span class="prog {{ 'is-over' if budget.grid.all_spent_cents > budget.grid.budgeted_cents else '' }}"
+                role="progressbar" aria-label="Expenses planned against actual"
+                aria-valuenow="{{ budget.grid.all_spent_cents }}" aria-valuemin="0"
+                aria-valuemax="{{ budget.grid.budgeted_cents or 1 }}">
+            <span class="prog-fill {{ 'over' if budget.grid.all_spent_cents > budget.grid.budgeted_cents else 'ok' }}"
+                  data-pct="{{ (100 * budget.grid.all_spent_cents / budget.grid.budgeted_cents)|round(1) if budget.grid.budgeted_cents else 0 }}"></span>
+          </span>
+          <span class="dash-bar-fig">{{ budget.grid.all_spent_cents|money }} <em>of {{ budget.grid.budgeted_cents|money }}</em></span>
+        </div>
+      </div>
+      <div class="dash-split">
+        <div>
+          <p class="dash-mini-label">Left to budget</p>
+          <p class="dash-mini-fig" data-budget-left>
+            {% if budget.grid.left_to_budget_cents is not none %}{{ budget.grid.left_to_budget_cents|money }}
+            {% else %}—{% endif %}
+          </p>
+        </div>
+        <div>
+          <p class="dash-mini-label">Safe to spend</p>
+          <button class="pill {{ 'pill-neg' if budget.safe.is_deficit else 'pill-pos' }} dash-safe"
+                  type="button" data-pop-toggle="safe-pop" aria-expanded="false"
+                  data-budget-safe>
+            {{ budget.safe.available_cents|money }}
+          </button>
+          <div class="pop dash-pop" id="safe-pop" hidden>
+            <p class="pop-title">Safe to spend</p>
+            <p class="pop-body">Cash {{ budget.safe.cash_cents|money }}, less the
+              {{ budget.safe.buffer_cents|money }} buffer, {{ budget.safe.budget_remaining_cents|money }}
+              still unspent in budgets and {{ budget.safe.bills_uncovered_cents|money }} of bills
+              no budget covers.</p>
+          </div>
+        </div>
+      </div>
+      <a class="dash-link" href="/budget">Budget {{ icon('arrow-right', 14) }}</a>
+      {% else %}
+      {{ empty_state('No plan for this month', 'Set an income expectation and a few category budgets, then this card tracks them.', '/budget', 'Open the budget') }}
+      {% endif %}
+
+    {% elif item.key == 'recent' %}
+      {% if recent %}
+      <ul class="dash-rows">
+        {% for t in recent %}
+        <li class="dash-row">
+          <a class="dash-row-main" href="/transactions?open={{ t.id }}">
+            <span class="dash-dot {{ 'is-due' if t.needs_review or t.is_pending else '' }}"
+                  title="{{ 'Needs review' if t.needs_review or t.is_pending else 'Reviewed' }}"></span>
+            <span class="dash-row-text">
+              <span class="dash-row-name">{{ t.merchant or 'No merchant' }}</span>
+              <span class="dash-row-meta">{{ t.effective_on|datefmt }} · {{ t.category_name or 'Uncategorized' }}</span>
+            </span>
+            <span class="dash-row-amt {{ 'pos' if t.amount_cents > 0 else '' }}">{{ t.amount_cents|money(signed=True) }}</span>
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+      <a class="dash-link" href="/transactions">All transactions {{ icon('arrow-right', 14) }}</a>
+      {% else %}
+      {{ empty_state('No transactions yet', 'Import a CSV or connect a bank and the ledger fills in.', '/import', 'Import a CSV') }}
+      {% endif %}
+
+    {% elif item.key == 'cashflow' %}
+      {% if cashflow.chart and cashflow.chart.bars %}
+      <p class="dash-mini-label">Last six months</p>
+      <svg class="dash-flow" viewBox="0 0 {{ cashflow.chart.width }} {{ cashflow.chart.height }}"
+           preserveAspectRatio="none" role="img" aria-label="Income and expenses by month">
+        {% for bar in cashflow.chart.bars %}
+        <rect class="dash-flow-in" x="{{ bar.x }}" y="{{ bar.income_y }}" width="{{ bar.w }}"
+              height="{{ bar.income_h }}" rx="2"></rect>
+        <rect class="dash-flow-out" x="{{ bar.x }}" y="{{ bar.expense_y }}" width="{{ bar.w }}"
+              height="{{ bar.expense_h }}" rx="2"></rect>
+        {% endfor %}
+        <polyline class="dash-flow-net" points="{{ cashflow.chart.net }}"
+                  vector-effect="non-scaling-stroke"></polyline>
+      </svg>
+      <div class="dash-axis">
+        {% for bar in cashflow.chart.bars %}<span>{{ bar.short }}</span>{% endfor %}
+      </div>
+      <a class="dash-link" href="/cash-flow">Cash Flow {{ icon('arrow-right', 14) }}</a>
+      {% else %}
+      {{ empty_state('No cash flow yet', 'Six months of income and spending appear here once the ledger has rows.', '/transactions', 'Open transactions') }}
+      {% endif %}
+
+    {% elif item.key == 'investments' %}
+      {% if investments.rows %}
+      <div class="dash-figure-row">
+        <p class="figure dash-figure" data-inv-value>{{ investments.totals.value_cents|money }}</p>
+        {% if investments.day.pct is not none %}
+        <span class="pill {{ 'pill-pos' if investments.day.cents >= 0 else 'pill-neg' }}">
+          {{ investments.day.cents|money(signed=True) }} · {{ '%+.2f%%'|format(investments.day.pct) }} today
+        </span>
+        {% endif %}
+      </div>
+      {% if investments.movers %}
+      <ul class="dash-rows dash-movers">
+        {% for m in investments.movers %}
+        <li class="dash-row">
+          <span class="dash-row-main">
+            <span class="dash-row-text">
+              <span class="dash-row-name">{{ m.symbol }}</span>
+              <span class="dash-row-meta">{{ m.value_cents|money }}</span>
+            </span>
+            <span class="dash-row-amt {{ 'pos' if m.day_pct >= 0 else 'neg' }}">{{ '%+.2f%%'|format(m.day_pct) }}</span>
+          </span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="dash-note">No cached closing prices yet, so there is no day move to show.</p>
+      {% endif %}
+      <a class="dash-link" href="/investments">Investments {{ icon('arrow-right', 14) }}</a>
+      {% else %}
+      {{ empty_state('No holdings yet', 'Add a symbol and shares, or opt an account into the portfolio.', '/investments', 'Add a holding') }}
+      {% endif %}
+
+    {% elif item.key == 'recurring' %}
+      <p class="label dash-coming">Coming up</p>
+      {% if recurring.upcoming %}
+      <ul class="dash-rows">
+        {% for e in recurring.upcoming %}
+        <li class="dash-row">
+          <a class="dash-row-main" href="/recurring">
+            <span class="dash-row-text">
+              <span class="dash-row-name">{{ e.name }}</span>
+              <span class="dash-row-meta">{{ e.due_on|datefmt }} · {{ 'today' if e.days == 0 else ('in ' ~ e.days ~ ' day' if e.days == 1 else 'in ' ~ e.days ~ ' days') }}</span>
+            </span>
+            <span class="dash-row-amt {{ 'pos' if e.kind == 'income' else '' }}">{{ e.amount_cents|money(signed=(e.kind == 'income')) }}</span>
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="dash-note">Nothing scheduled in the next 7 days.</p>
+      {% endif %}
+      {% if recurring.overdue %}
+      <p class="dash-alert"><b>{{ recurring.overdue }}</b> overdue · <a href="/recurring">review</a></p>
+      {% endif %}
+      <a class="dash-link" href="/recurring">Bills &amp; income {{ icon('arrow-right', 14) }}</a>
+
+    {% elif item.key == 'goals' %}
+      {% if goals %}
+      <ul class="goal-mini-list">
+        {% for g in goals %}{{ goal_mini(g) }}{% endfor %}
+      </ul>
+      <a class="dash-link" href="/goals">Goals {{ icon('arrow-right', 14) }}</a>
+      {% else %}
+      {{ empty_state('No goals yet', 'Name what the money is for — an emergency fund, a trip, a paid-off card.', '/goals', 'Add a goal') }}
+      {% endif %}
+
+    {% elif item.key == 'accounts_health' %}
+      <p class="dash-figure-row"><span class="dash-figure-sm" data-accounts-count>{{ accounts_health.accounts }}</span>
+        <span class="dash-note">accounts · {{ accounts_health.connected }} connected, {{ accounts_health.manual }} manual</span></p>
+      {% if accounts_health.banks %}
+      <ul class="dash-rows">
+        {% for item in accounts_health.banks %}
+        <li class="dash-row">
+          <span class="dash-row-main">
+            <span class="dash-dot {{ 'is-ok' if item.status == 'good' else 'is-due' }}"></span>
+            <span class="dash-row-text">
+              <span class="dash-row-name">{{ item.institution_name or 'A bank' }}</span>
+              <span class="dash-row-meta">
+                {% if item.status == 'good' %}
+                  synced {% if item.days is none %}never{% elif item.days == 0 %}today{% else %}{{ item.days }} day{{ '' if item.days == 1 else 's' }} ago{% endif %}
+                {% elif item.status == 'login_required' %}needs a login
+                {% else %}stopped syncing{% endif %}
+              </span>
+            </span>
+            {% if item.status != 'good' %}<span class="pill pill-warn">Fix</span>{% endif %}
+          </span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="dash-note">No bank connections. Balances you type in are still counted.</p>
+      {% endif %}
+      <a class="dash-link" href="/settings/institutions">Institutions {{ icon('arrow-right', 14) }}</a>
+
+    {% elif item.key == 'review' %}
+      <div class="dash-figure-row">
+        <p class="figure dash-figure" data-review-count>{{ review.review }}</p>
+        <span class="pill {{ 'pill-warn' if review.review else 'pill-pos' }}">{{ 'to review' if review.review else 'queue clear' }}</span>
+      </div>
+      <div class="dash-split">
+        <div><p class="dash-mini-label">Pending charges</p><p class="dash-mini-fig">{{ review.pending }}</p></div>
+        <div><p class="dash-mini-label">Uncategorized</p><p class="dash-mini-fig">{{ review.uncategorized }}</p></div>
+      </div>
+      {% if review.pending_rows %}
+      {# The old Home pending queue still lives here, with the same one-tap review. #}
+      <ul class="pending-list dash-pending" id="pending-review">
+        {% for t in review.pending_rows %}
+        <li class="pending-row">
+          <span class="pending-main">
+            <span class="pending-name">{{ t.merchant }}</span>
+            <span class="pending-meta">{{ t.effective_on|datefmt }} · {{ t.account_name }}</span>
+          </span>
+          <span class="pending-amount">{{ t.amount_cents|money }}</span>
+          <form method="post" action="/transactions/{{ t.id }}/posted" class="pending-review" data-inline-review>
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="next" value="/#pending-review">
+            <button class="btn btn-ghost btn-sm" type="submit" title="Mark that you have looked at it">Review</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+      {% if review.pending_rows|length > 1 %}
+      <form method="post" action="/transactions/review-all" class="inline-form" data-inline-review-all>
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="next" value="/#pending-review">
+        <button class="chip chip-btn" type="submit"
+                title="Mark all {{ review.pending_rows|length }} pending charges as reviewed">Reviewed all</button>
+      </form>
+      {% endif %}
+      {% endif %}
+      <a class="dash-link" href="/transactions?needs_review=1">Open the review queue {{ icon('arrow-right', 14) }}</a>
+
+    {% elif item.key == 'recap' %}
+      <div class="recap-grid">
+        <div class="recap-lead">
+          <p class="dash-mini-label">Spent in {{ recap.label }}</p>
+          <p class="figure dash-figure" data-recap-spent>{{ recap.spent_cents|money }}</p>
+          <p class="dash-note">
+            {{ recap.delta_cents|money(signed=True) }} against {{ recap.last_label }}
+            {% if recap.last_spent_cents %}({{ (recap.delta_cents / recap.last_spent_cents * 100)|round(1) }}%){% endif %}
+          </p>
+          <p class="dash-note">
+            {% if recap.savings_rate is not none %}Savings rate {{ recap.savings_rate }}%{% else %}No income recorded this month{% endif %}
+            · longest no-spend streak {{ recap.streak }} day{{ '' if recap.streak == 1 else 's' }}
+          </p>
+        </div>
+        <div class="recap-block">
+          <p class="dash-mini-label">Top categories</p>
+          {% if recap.top %}
+          <ul class="recap-list">
+            {% for row in recap.top %}
+            <li><span>{{ row.name }}</span><b>{{ row.cents|money }}</b></li>
+            {% endfor %}
+          </ul>
+          {% else %}<p class="dash-note">No spending recorded yet.</p>{% endif %}
+        </div>
+        <div class="recap-block">
+          <p class="dash-mini-label">Biggest change</p>
+          {% if recap.biggest %}
+          <p class="dash-mini-fig">{{ recap.biggest.change_cents|money(signed=True) }}</p>
+          <p class="dash-note">{{ recap.biggest.name }} against {{ recap.last_label }}</p>
+          {% else %}<p class="dash-note">Nothing to compare yet.</p>{% endif %}
+        </div>
+        <div class="recap-block">
+          <p class="dash-mini-label">Largest transaction</p>
+          {% if recap.largest %}
+          <p class="dash-mini-fig">{{ recap.largest.cents|money }}</p>
+          <p class="dash-note">{{ recap.largest.merchant }} · {{ recap.largest.on|datefmt }}</p>
+          {% else %}<p class="dash-note">No expenses this month.</p>{% endif %}
+        </div>
+      </div>
+      <a class="dash-link" href="/reports">Reports {{ icon('arrow-right', 14) }}</a>
+
+    {% elif item.key == 'retirement' %}
+      {% if retirement.ready %}
+      <p class="dash-mini-label">{{ 'Projected at retirement' if retirement.result.succeeded else 'Money runs out' }}</p>
+      <p class="dash-figure-sm">
+        {% if retirement.result.succeeded %}{{ retirement.result.balance_at_retirement_cents|money }}
+        {% else %}{{ retirement.result.fail_year }}{% endif %}
+      </p>
+      <p class="dash-note">
+        {% if retirement.result.succeeded %}
+          In {{ retirement.result.retirement_year }} ({{ retirement.result.years_to_retirement }} year{{ '' if retirement.result.years_to_retirement == 1 else 's' }} away),
+          spending {{ retirement.result.spend_at_retirement_cents|money }}/yr in that year &gt;&gt; {{ retirement.result.final_cents|money }} left at age {{ retirement.max_age }}.
+        {% else %}
+          Spending outruns the portfolio in {{ retirement.result.fail_year }} — before age {{ retirement.max_age }}.
+        {% endif %}
+      </p>
+      <a class="dash-link" href="/forecasting">The plan {{ icon('arrow-right', 14) }}</a>
+      {% else %}
+      {{ empty_state('The plan needs a birth year', retirement.reason, '/forecasting', 'Open the planner') }}
+      {% endif %}
+
+    {% elif item.key == 'chat' %}
+      <div class="dash-chat">
+        <p class="dash-note">Ask about the ledger in plain words — the assistant reads the same numbers these cards do.</p>
+        <button class="btn btn-yellow btn-sm" type="button" data-chat-open>Ask Dobby</button>
+      </div>
+    {% endif %}
+    </div>
+  </section>
+  {% endfor %}
+</div>
+
+<div class="dash-skeleton" data-dash-skeleton hidden aria-hidden="true">
+  <span class="skeleton skeleton-card"></span><span class="skeleton skeleton-card"></span>
+  <span class="skeleton skeleton-card"></span>
+</div>
+{% endblock %}
+
+{% block scripts %}<script src="/static/js/dashboard.js?v={{ asset_v }}" defer></script>{% endblock %}

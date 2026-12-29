@@ -64,13 +64,22 @@ def dismiss(household_id: int, keys, day: str | None = None) -> int:
 
 def evaluate(household_id: int, today: date | None = None,
              include_dismissed: bool = False) -> list[dict]:
+    from . import notify   # lazy: notify imports this module for its settings helpers
+
     today = today or db.local_today()
+    # Log any threshold event that is true right now, once, before the bell is built —
+    # otherwise a needs-review reminder would only exist on a day with a bank sync.
+    try:
+        notify.evaluate(household_id, today)
+    except Exception:
+        pass
+    prefs = notify.get(household_id)
     alerts: list[dict] = []
 
     # --- budgets over their envelope
     g = budgets.grid(household_id, budgets.month_key(today))
     for row in g["rows"]:
-        if row["has_row"] and row["remaining_cents"] < 0:
+        if prefs["over_budget"] and row["has_row"] and row["remaining_cents"] < 0:
             alerts.append({
                 "kind": "budget_over",
                 "severity": "warning",
@@ -89,6 +98,8 @@ def evaluate(household_id: int, today: date | None = None,
            WHERE household_id = ? AND status != 'good'""",
         (household_id,),
     ):
+        if not prefs["account_disconnected"]:
+            continue
         needs_login = item["status"] == "login_required"
         bank = item["institution_name"] or "A bank connection"
         last = (item["last_sync_at"] or "")[:10]
@@ -116,9 +127,9 @@ def evaluate(household_id: int, today: date | None = None,
         })
 
     # --- bills due soon (a settled occurrence is not still due)
-    horizon = int(get_setting(household_id, "alert_low_days") or 3)
-    for bill in recurring.bills_between(household_id, today, today + timedelta(days=horizon),
-                                       unpaid_only=True):
+    horizon = int(prefs["bill_days"] or 3)
+    for bill in (recurring.bills_between(household_id, today, today + timedelta(days=horizon),
+                                        unpaid_only=True) if prefs["bill_due"] else []):
         days = (date.fromisoformat(bill["due_on"]) - today).days
         when = "today" if days == 0 else ("tomorrow" if days == 1 else f"in {days} days")
         alerts.append({
@@ -131,7 +142,7 @@ def evaluate(household_id: int, today: date | None = None,
         })
 
     # --- unusually large transactions in the last 7 days (today and the six before)
-    threshold = int(get_setting(household_id, "alert_large_txn_cents") or 50000)
+    threshold = int(prefs["large_txn_cents"] or 50000)
     rows = db.query_all(
         """SELECT id, merchant, amount_cents, COALESCE(authorized_on, posted_on) AS effective_on
            FROM transactions
@@ -139,7 +150,7 @@ def evaluate(household_id: int, today: date | None = None,
              AND deleted_at IS NULL AND is_pending = 0 AND is_transfer = 0 AND excluded = 0
            ORDER BY COALESCE(authorized_on, posted_on) DESC LIMIT 5""",
         (household_id, (today - timedelta(days=7)).isoformat(), -threshold),
-    )
+    ) if prefs["large_txn"] else []
     for row in rows:
         alerts.append({
             "kind": "large_txn",
@@ -161,6 +172,15 @@ def evaluate(household_id: int, today: date | None = None,
                 "amount_cents": goal["remaining_cents"],
                 "href": "/goals",
             })
+
+    # --- threshold notifications the household asked for (deposit/expense/needs review).
+    # They are logged once per event by notify.evaluate (on sync and on this page), so
+    # the bell keeps showing one until it ages out or is read.
+    kind_gate = {"notify_deposit": "deposit", "notify_expense": "expense",
+                 "notify_review": "needs_review"}
+    for item in notify.recent(household_id):
+        if prefs.get(kind_gate.get(item["kind"], ""), 1):
+            alerts.append(item)
 
     alerts.sort(key=lambda a: (SEVERITY_ORDER.get(a["severity"], 3), -(a.get("amount_cents") or 0)))
     for alert in alerts:

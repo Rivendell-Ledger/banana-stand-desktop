@@ -10,8 +10,10 @@ effective date, the transfer flag and the split rules.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import time
 import secrets
 import sqlite3
 from datetime import date, timedelta
@@ -547,6 +549,10 @@ def undo_merge(household_id: int, merge_id: int, *, user_id: int | None = None) 
     return len(moved)
 
 
+_DUP_CACHE: dict = {}
+_DUP_TTL = 300.0
+
+
 def possible_duplicates(household_id: int, threshold: float = 0.86) -> list[dict]:
     """Merchant pairs whose normalised names are similar enough to be one shop.
 
@@ -558,6 +564,20 @@ def possible_duplicates(household_id: int, threshold: float = 0.86) -> list[dict
         """SELECT m.id, m.name, m.normalized, COUNT(t.id) AS n
              FROM merchants m LEFT JOIN transactions t ON t.merchant_id = m.id AND t.deleted_at IS NULL
             WHERE m.household_id = ? GROUP BY m.id ORDER BY n DESC LIMIT 600""", (household_id,))]
+    # The pair loop is O(n²) over the merchant list (~800 on the live household, half a
+    # second). The Dashboard's tray asks on every load and the ledger banner asks again,
+    # so memoise on the names themselves: a rename, merge or new merchant changes the
+    # digest and the next call recomputes; an unchanged list costs one query.
+    digest = hashlib.sha1("|".join(f"{r['id']}:{r['normalized']}" for r in rows)
+                          .encode(), usedforsecurity=False).hexdigest()
+    try:
+        stamp = config.DB_PATH.stat().st_mtime_ns
+    except OSError:
+        stamp = 0
+    cache_key = (household_id, threshold, digest, stamp)
+    hit = _DUP_CACHE.get(cache_key)
+    if hit and time.time() - hit[0] < _DUP_TTL:
+        return hit[1]
     pairs: list[dict] = []
     for i, left in enumerate(rows):
         for right in rows[i + 1:]:
@@ -579,7 +599,12 @@ def possible_duplicates(household_id: int, threshold: float = 0.86) -> list[dict
             if score >= threshold:
                 pairs.append({"left": left, "right": right, "score": round(score, 3)})
     pairs.sort(key=lambda p: p["score"], reverse=True)
-    return pairs[:40]
+    result = pairs[:40]
+    _DUP_CACHE[cache_key] = (time.time(), result)
+    if len(_DUP_CACHE) > 8:
+        _DUP_CACHE.clear()
+        _DUP_CACHE[cache_key] = (time.time(), result)
+    return result
 
 
 # ------------------------------------------------------------------ attachments

@@ -1935,7 +1935,13 @@ html.is-private .trend-plot,
 /* P3's charts: the Cash Flow bars (axis ticks live inside the SVG, so blurring the
    plot takes them too) and the Reports line chart. */
 html.is-private .cf-chart,
-html.is-private .rpt-line {
+html.is-private .rpt-line,
+/* P5's dashboard charts and the budget bars' figures. */
+html.is-private .dash-spark,
+html.is-private .dash-flow,
+html.is-private .dash-axis,
+html.is-private .dash-bar-fig,
+html.is-private .dash-bars .prog {
   filter: blur(7px);
   user-select: none;
   pointer-events: none;

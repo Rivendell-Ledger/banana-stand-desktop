@@ -109,7 +109,15 @@ def _where(household_id: int, f: dict[str, Any]) -> tuple[str, list[Any]]:
         clauses.append(f"t.account_id IN ({_marks(account_ids)})")
         params.extend(account_ids)
     category_ids = _ids(f.get("category_id"))
-    if f.get("category_id") == "none":
+    if f.get("uncategorized") == "1":
+        # The Dashboard's tray needs one filter that means exactly what the count means:
+        # a row with no category at all, or the system "Uncategorized" every bank row
+        # lands on. `category_id=none` only covers the first, so it is not the same queue.
+        clauses.append(
+            "(t.category_id IS NULL OR t.category_id IN"
+            " (SELECT c2.id FROM categories c2 WHERE c2.household_id = t.household_id"
+            " AND c2.name = 'Uncategorized'))")
+    elif f.get("category_id") == "none":
         clauses.append("t.category_id IS NULL AND NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id)")
     elif category_ids:
         marks = _marks(category_ids)

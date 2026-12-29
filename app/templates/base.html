@@ -132,6 +132,7 @@
 
   {% if features.chat and user %}{% include "chat_panel.html" %}{% endif %}
   {% if user %}{% include "_palette.html" %}{% endif %}
+  {% if user %}{% include "_shortcuts.html" %}{% endif %}
 
   <script src="/static/js/app.js?v={{ asset_v }}" defer></script>
   {% if user %}<script src="/static/js/shell.js?v={{ asset_v }}" defer></script>{% endif %}

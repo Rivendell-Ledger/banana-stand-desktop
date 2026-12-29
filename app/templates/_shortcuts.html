@@ -1,0 +1,40 @@
+{# The global keyboard map. Rendered once per page so the overlay can be opened before
+   any fetch; `shell.js` owns the keys and the open/close. #}
+<div class="shortcut-veil" data-shortcuts-panel hidden role="dialog" aria-modal="true"
+     aria-labelledby="shortcuts-title">
+  <div class="shortcut-card">
+    <div class="shortcut-head">
+      <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+      <button class="icon-btn" type="button" data-shortcuts-close aria-label="Close">✕</button>
+    </div>
+    <div class="shortcut-grid">
+      <div class="shortcut-group">
+        <p class="shortcut-label">Go to</p>
+        <p class="shortcut-row"><kbd>g</kbd><kbd>d</kbd><span>Dashboard</span></p>
+        <p class="shortcut-row"><kbd>g</kbd><kbd>t</kbd><span>Transactions</span></p>
+        <p class="shortcut-row"><kbd>g</kbd><kbd>b</kbd><span>Budget</span></p>
+        <p class="shortcut-row"><kbd>g</kbd><kbd>a</kbd><span>Accounts</span></p>
+        <p class="shortcut-row"><kbd>g</kbd><kbd>r</kbd><span>Reports</span></p>
+        <p class="shortcut-row"><kbd>g</kbd><kbd>c</kbd><span>Cash Flow</span></p>
+        <p class="shortcut-row"><kbd>g</kbd><kbd>i</kbd><span>Investments</span></p>
+        <p class="shortcut-row"><kbd>g</kbd><kbd>g</kbd><span>Goals</span></p>
+      </div>
+      <div class="shortcut-group">
+        <p class="shortcut-label">Anywhere</p>
+        <p class="shortcut-row"><kbd>/</kbd><span>Search everything</span></p>
+        <p class="shortcut-row"><kbd>Ctrl</kbd><kbd>K</kbd><span>Command palette</span></p>
+        <p class="shortcut-row"><kbd>n</kbd><span>New transaction</span></p>
+        <p class="shortcut-row"><kbd>?</kbd><span>This list</span></p>
+        <p class="shortcut-row"><kbd>Esc</kbd><span>Close what is open</span></p>
+      </div>
+      <div class="shortcut-group">
+        <p class="shortcut-label">Transactions</p>
+        <p class="shortcut-row"><kbd>j</kbd><kbd>k</kbd><span>Move down / up</span></p>
+        <p class="shortcut-row"><kbd>r</kbd><span>Mark reviewed</span></p>
+        <p class="shortcut-row"><kbd>c</kbd><span>Category</span></p>
+        <p class="shortcut-row"><kbd>e</kbd><span>Edit the merchant</span></p>
+      </div>
+    </div>
+    <p class="shortcut-foot">Shortcuts pause while you are typing in a field.</p>
+  </div>
+</div>

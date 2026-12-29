@@ -358,6 +358,10 @@ def sync_item(household_id: int, item: dict) -> dict:
                 " last_sync_at = ?, last_sync_summary = ?, updated_at = ? WHERE id = ?",
                 (cursor, db.utcnow(), note, db.utcnow(), item_pk),
             )
+        # The dashboard's notification thresholds are evaluated on the sync that could
+        # have crossed them. Best effort: a bell problem never fails a sync.
+        from . import notify
+        notify.hook(household_id)
         return summary
     except plaid.PlaidError as exc:
         status = "login_required" if exc.code in {"ITEM_LOGIN_REQUIRED", "INVALID_ACCESS_TOKEN"} else "error"

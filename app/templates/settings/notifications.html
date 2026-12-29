@@ -1,33 +1,122 @@
 {% from "_icons.html" import icon %}
 <section class="card set-card">
   <h2>Notifications</h2>
-  <p class="set-lead">What earns a dot on the bell in the header. The bell lists the app's own alerts — over-budget groups, a bank that stopped syncing, a cash dip, bills due, large charges and goals behind pace.</p>
+  <p class="set-lead">What earns a dot on the bell in the header, and how big a deposit or charge has to be
+    before it is worth telling you about.</p>
+  <p class="set-note">Delivery is <strong>in-app only</strong>: this build has no email or push transport, so the
+    bell and the Dashboard's needs-attention tray are where these arrive. Nothing is sent off this machine.</p>
   {% if saved == 'notifications' %}<div class="alert alert-ok">Notification settings saved.</div>{% endif %}
 
   <form method="post" action="/alerts/settings" class="form-grid" data-save>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="next" value="/settings/notifications">
+    <input type="hidden" name="notify_form" value="1">
 
     <div class="form-row">
       <div class="form-row-main">
-        <span class="form-row-title">Large charge</span>
-        <span class="form-row-hint">A single expense above this amount in the last seven days.</span>
+        <span class="form-row-title">Account disconnected</span>
+        <span class="form-row-hint">A bank that needs a login or stopped syncing. The one failure the app cannot fix on its own.</span>
       </div>
       <div class="form-row-control">
-        <input class="input input-money" name="large_txn" inputmode="decimal"
-               value="{{ (alert_settings.alert_large_txn_cents or 0)|money_input }}"
-               aria-label="Large charge threshold">
+        <label class="switch">
+          <input type="checkbox" name="account_disconnected" value="1"
+                 {% if notify_prefs.account_disconnected %}checked{% endif %}>
+          <span class="switch-track" aria-hidden="true"></span>
+          <span class="sr-only">Account disconnected</span>
+        </label>
       </div>
     </div>
 
     <div class="form-row">
       <div class="form-row-main">
-        <span class="form-row-title">Bills due</span>
-        <span class="form-row-hint">Days of warning before a bill is due.</span>
+        <span class="form-row-title">Deposit alert</span>
+        <span class="form-row-hint">Tell me when money lands at or above this amount.</span>
+      </div>
+      <div class="form-row-control form-row-pair">
+        <label class="switch">
+          <input type="checkbox" name="deposit" value="1" {% if notify_prefs.deposit %}checked{% endif %}>
+          <span class="switch-track" aria-hidden="true"></span>
+          <span class="sr-only">Deposit alert</span>
+        </label>
+        <input class="input input-money" name="deposit_min" inputmode="decimal"
+               value="{{ notify_prefs.deposit_min_cents|money_input }}" aria-label="Deposit minimum">
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="form-row-main">
+        <span class="form-row-title">Expense alert</span>
+        <span class="form-row-hint">Tell me when a single charge is at or above this amount.</span>
+      </div>
+      <div class="form-row-control form-row-pair">
+        <label class="switch">
+          <input type="checkbox" name="expense" value="1" {% if notify_prefs.expense %}checked{% endif %}>
+          <span class="switch-track" aria-hidden="true"></span>
+          <span class="sr-only">Expense alert</span>
+        </label>
+        <input class="input input-money" name="expense_min" inputmode="decimal"
+               value="{{ notify_prefs.expense_min_cents|money_input }}" aria-label="Expense minimum">
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="form-row-main">
+        <span class="form-row-title">Needs-review reminder</span>
+        <span class="form-row-hint">One reminder a day while the review queue is not empty.</span>
       </div>
       <div class="form-row-control">
+        <label class="switch">
+          <input type="checkbox" name="needs_review" value="1" {% if notify_prefs.needs_review %}checked{% endif %}>
+          <span class="switch-track" aria-hidden="true"></span>
+          <span class="sr-only">Needs-review reminder</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="form-row-main">
+        <span class="form-row-title">Bill due soon</span>
+        <span class="form-row-hint">Days of warning before a bill is due.</span>
+      </div>
+      <div class="form-row-control form-row-pair">
+        <label class="switch">
+          <input type="checkbox" name="bill_due" value="1" {% if notify_prefs.bill_due %}checked{% endif %}>
+          <span class="switch-track" aria-hidden="true"></span>
+          <span class="sr-only">Bill due soon</span>
+        </label>
         <input class="input input-narrow" name="bill_days" type="number" min="1" max="30"
-               value="{{ alert_settings.alert_low_days }}" aria-label="Days before a bill is due">
+               value="{{ notify_prefs.bill_days }}" aria-label="Days before a bill is due">
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="form-row-main">
+        <span class="form-row-title">Over budget</span>
+        <span class="form-row-hint">A category past its envelope this month.</span>
+      </div>
+      <div class="form-row-control">
+        <label class="switch">
+          <input type="checkbox" name="over_budget" value="1" {% if notify_prefs.over_budget %}checked{% endif %}>
+          <span class="switch-track" aria-hidden="true"></span>
+          <span class="sr-only">Over budget</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="form-row-main">
+        <span class="form-row-title">Large transaction</span>
+        <span class="form-row-hint">A single expense above this amount in the last seven days.</span>
+      </div>
+      <div class="form-row-control form-row-pair">
+        <label class="switch">
+          <input type="checkbox" name="large_txn_alert" value="1" {% if notify_prefs.large_txn %}checked{% endif %}>
+          <span class="switch-track" aria-hidden="true"></span>
+          <span class="sr-only">Large transaction</span>
+        </label>
+        <input class="input input-money" name="large_txn" inputmode="decimal"
+               value="{{ (alert_settings.alert_large_txn_cents or 0)|money_input }}"
+               aria-label="Large charge threshold">
       </div>
     </div>
 
@@ -51,10 +140,8 @@
 </section>
 
 <section class="card set-card">
-  <h2>Deposit and expense alerts</h2>
-  <p class="set-lead">Threshold alerts — "tell me when a deposit over $X lands" — are wired to the notification service in the next build step.</p>
-  <div class="coming-card">
-    <p class="coming-kicker">Next build step</p>
-    <p class="coming-body">The three settings above already drive the bell. Per-deposit and per-expense thresholds join them with the dashboard work.</p>
-  </div>
+  <h2>Once per event</h2>
+  <p class="set-lead">Each deposit, charge or bill is logged once, under a key made from the transaction,
+    so a bank sync that reads the same row again cannot ring the bell twice. Read events stay quiet;
+    the Dashboard tray keeps counting what is still open.</p>
 </section>

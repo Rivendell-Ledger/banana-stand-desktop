@@ -31,10 +31,10 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.gzip import GZipMiddleware
 
 from . import (acctviews, alerts, bitcoin, budgets, cashflow, categories, config, csv_import,
-               db, extensions, forecast, forecasting, goals, investing, maintenance, market, money,
-               nav, networth, performance, plaid, plaid_sync, portfolio, prefs, quotes, recview,
-               recovery, recurring, reports, retirement, rules, search, security, settings_store,
-               txledger, txns, uistate, updates)
+               dashboard, db, extensions, forecast, forecasting, goals, investing, maintenance,
+               market, money, nav, networth, notify, performance, plaid, plaid_sync, portfolio,
+               prefs, quotes, recview, recovery, recurring, reports, retirement, rules, search,
+               security, settings_store, txledger, txns, uistate, updates)
 
 # ---------------------------------------------------------------- logging
 logger = logging.getLogger("banana")
@@ -555,37 +555,26 @@ def home(request: Request):
     if user is None:
         return redirect("/login")
     _refresh_btc(user["household_id"])
+    # The notification thresholds are cheap and idempotent; evaluating here means the
+    # bell is honest even on a day with no bank sync.
+    try:
+        notify.evaluate(user["household_id"])
+    except Exception:
+        logger.warning("notification evaluation failed", exc_info=True)
+    data = dashboard.page_data(user, config.EDITION,
+                               range_key=(request.query_params.get("range") or "30d"))
     accounts = networth.list_accounts(user["household_id"])
-    held = portfolio.holdings(user["household_id"])
-    held += portfolio.account_value_rows(user["household_id"], held)
     return render(
         request,
-        "home.html",
-        accounts=len(accounts),
-        transactions=db.count("transactions"),
-        totals=networth.totals(accounts),
-        change=networth.change_since(user["household_id"]),
-        safe=budgets.safe_to_spend(user["household_id"]),
-        next_bill=forecast.next_bill(user["household_id"]),
-        held=held,
-        portfolio_totals=portfolio.totals(held),
+        "dashboard.html",
+        **data,
         alert_counts=alerts.counts(_request_alerts(request, user["household_id"])),
-        pending_review=db.query_all(
-            """SELECT t.id, t.merchant, t.amount_cents,
-                      COALESCE(t.authorized_on, t.posted_on) AS effective_on,
-                      COALESCE(a.display_name, a.name) AS account_name
-               FROM transactions t JOIN accounts a ON a.id = t.account_id
-               WHERE t.household_id = ? AND t.is_pending = 1 AND t.deleted_at IS NULL
-               ORDER BY COALESCE(t.authorized_on, t.posted_on) DESC, t.id DESC""",
-            (user["household_id"],),
-        ),
         month=month_progress(),
-        spend_curve=budgets.month_spend_curve(user["household_id"]),
-        upcoming=forecast.events(user["household_id"], db.local_today(),
-                                 db.local_today() + timedelta(days=30))[:4],
-        upcoming_days=30,
         setup_pending=config.features()["setup_wizard"] and not settings_store.get(
             user["household_id"], "desktop_setup_done", False),
+        account_count=len(accounts),
+        transaction_count=db.count("transactions"),
+        first_run=not accounts,
     )
 
 
@@ -1416,6 +1405,7 @@ FILTER_KEYS = (
     "q", "account_id", "category_id", "group_id", "merchant", "merchants", "tag", "tags",
     "from", "to", "pending", "kind", "owner", "amount_min", "amount_max", "reviewed",
     "hidden", "notes", "attachments", "split", "recurring", "needs_review",
+    "uncategorized",
 )
 
 
@@ -2890,6 +2880,7 @@ def settings_page(request: Request, linked: int = 0, error: str = "", tab: str =
             (hid,))
     elif section == "notifications":
         extra["alert_settings"] = {key: alerts.get_setting(hid, key) for key in alerts.DEFAULT_SETTINGS}
+        extra["notify_prefs"] = notify.get(hid)
     elif section == "data":
         extra["export_month"] = budgets.month_key(db.local_today())
         extra["database_bytes"] = db.db_size_bytes()
@@ -6013,8 +6004,18 @@ def alerts_dismiss(request: Request, csrf: str = Form(""), key: str = Form(""),
 @app.post("/alerts/settings")
 def alerts_settings(request: Request, csrf: str = Form(""), large_txn: str = Form(""),
                     bill_days: str = Form(""), forecast_days: str = Form(""),
-                    next: str = Form("")):
-    """Alert thresholds. Shared by /alerts and Settings → Notifications."""
+                    next: str = Form(""), notify_form: str = Form(""),
+                    account_disconnected: str = Form(""), deposit: str = Form(""),
+                    deposit_min: str = Form(""), expense: str = Form(""),
+                    expense_min: str = Form(""), needs_review: str = Form(""),
+                    bill_due: str = Form(""), over_budget: str = Form(""),
+                    large_txn_alert: str = Form("")):
+    """Alert thresholds. Shared by /alerts and Settings → Notifications.
+
+    `notify_form=1` marks the Settings page's form. Without it the toggles are not
+    written: every older caller posts only the three numeric fields, and an absent
+    checkbox would otherwise switch all seven streams off.
+    """
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
@@ -6035,6 +6036,25 @@ def alerts_settings(request: Request, csrf: str = Form(""), large_txn: str = For
         alerts.set_setting(hid, "alert_low_days", max(1, min(30, int(bill_days))))
     if forecast_days.isdigit():
         alerts.set_setting(hid, "alert_forecast_days", max(7, min(180, int(forecast_days))))
+    if notify_form:
+        values: dict[str, Any] = {
+            "account_disconnected": account_disconnected,
+            "deposit": deposit,
+            "expense": expense,
+            "needs_review": needs_review,
+            "bill_due": bill_due,
+            "over_budget": over_budget,
+            "large_txn": large_txn_alert,
+        }
+        for field, key in (("deposit_min", "deposit_min_cents"),
+                           ("expense_min", "expense_min_cents")):
+            raw = (deposit_min if field == "deposit_min" else expense_min).strip()
+            if raw:
+                try:
+                    values[key] = int(round(money.parse_money(raw) or 0))
+                except (TypeError, ValueError):
+                    continue
+        notify.save(hid, values)
     if _wants_json(request):
         return JSONResponse({"ok": True, "message": "Notification settings saved."})
     if next.startswith("/settings"):
@@ -6094,6 +6114,66 @@ def audit_page(request: Request, action: str = ""):
 @app.get("/dashboard")
 def legacy_dashboard():
     return redirect("/", status=302)
+
+
+@app.post("/dashboard/layout")
+async def dashboard_layout_save(request: Request, csrf: str = Form(""), layout: str = Form("")):
+    """Save the card grid: order, size and hidden flag, one row per user.
+
+    The browser sends the whole arrangement as JSON in one form field; the server
+    validates every key against the registry, so a hand-written payload cannot inject a
+    card or a size the CSS does not know.
+    """
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return JSONResponse({"ok": False, "error": "Session expired. Reload the page."},
+                            status_code=400)
+    try:
+        items = json.loads(layout or "[]")
+    except (TypeError, ValueError):
+        return JSONResponse({"ok": False, "error": "That layout is not readable."}, status_code=400)
+    if not isinstance(items, list):
+        return JSONResponse({"ok": False, "error": "That layout is not readable."}, status_code=400)
+    saved = dashboard.save_layout(user["id"], items, config.EDITION)
+    return JSONResponse({"ok": True, "layout": saved})
+
+
+@app.post("/dashboard/layout/reset")
+def dashboard_layout_reset(request: Request, csrf: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/?error=csrf")
+    dashboard.reset_layout(user["id"], config.EDITION)
+    return redirect("/?reset=1")
+
+
+@app.post("/dashboard/tray")
+def dashboard_tray(request: Request, csrf: str = Form(""), key: str = Form(""),
+                   action: str = Form("dismiss"), signature: str = Form(""),
+                   days: str = Form("7"), next: str = Form("/")):
+    """Dismiss or snooze one needs-attention item. Stored per user, in the DB."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        if _wants_json(request):
+            return JSONResponse({"ok": False, "error": "Session expired. Reload the page."},
+                                status_code=400)
+        return redirect("/?error=csrf")
+    if not key or not re.fullmatch(r"[a-z_]{2,40}", key):
+        return JSONResponse({"ok": False, "error": "Unknown item."}, status_code=400)
+    try:
+        day_count = int(days or 7)
+    except ValueError:
+        day_count = 7
+    dashboard.set_tray_state(user["id"], key, action, signature[:24], day_count)
+    if _wants_json(request):
+        return JSONResponse({"ok": True})
+    return redirect(safe_next(next, "/") + "#tray")
 
 
 @app.get("/recurring/classic")

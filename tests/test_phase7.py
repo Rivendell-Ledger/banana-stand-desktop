@@ -229,7 +229,8 @@ def test_home_shows_portfolio_value(client):
     portfolio.add_holding(hid, account, "SCHG", 10, 100000, 12000)
     home = client.get("/")
     assert "$1,200.00" in home.text
-    assert "/portfolio" in home.text
+    # P5 moved the tile into the Investments card; the old /portfolio URL still redirects.
+    assert "/investments" in home.text
 
 
 def test_account_value_rows_take_the_account_type(client):

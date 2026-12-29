@@ -523,6 +523,87 @@
   /* Preferences forms that save in place (Settings → Display/Preferences). They use the
      same data-save contract as the rest of Settings, which app.js already handles. */
 
+  /* ---------------------------------------------------------------- shortcuts (P5)
+     `?` opens the map, `g` then a key navigates, `/` opens the palette on its search,
+     `n` starts a new transaction, Esc closes whatever this file opened. Every handler
+     bails while an input/select/textarea/contenteditable has focus, so typing a
+     merchant that starts with "g" never navigates away. On the ledger, P2's own `?`
+     opens the help card — that page keeps it. */
+  const shortcuts = document.querySelector("[data-shortcuts-panel]");
+  const GOTO = {
+    d: "/", t: "/transactions", b: "/budget", a: "/accounts", r: "/reports",
+    c: "/cash-flow", i: "/investments", g: "/goals",
+  };
+  let gPending = 0;
+
+  function openShortcuts() {
+    if (!shortcuts) return;
+    shortcuts.hidden = false;
+    document.body.classList.add("shortcuts-open");
+    const close = shortcuts.querySelector("[data-shortcuts-close]");
+    if (close) close.focus({ preventScroll: true });
+  }
+  function closeShortcuts() {
+    if (!shortcuts || shortcuts.hidden) return;
+    shortcuts.hidden = true;
+    document.body.classList.remove("shortcuts-open");
+    const opener = document.querySelector("[data-shortcuts-open]");
+    if (opener) opener.focus({ preventScroll: true });
+  }
+  document.querySelectorAll("[data-shortcuts-open]").forEach((btn) =>
+    btn.addEventListener("click", openShortcuts));
+  if (shortcuts) {
+    shortcuts.querySelectorAll("[data-shortcuts-close]").forEach((el) =>
+      el.addEventListener("click", closeShortcuts));
+    shortcuts.addEventListener("click", (event) => {
+      if (event.target === shortcuts) closeShortcuts();
+    });
+  }
+
+  function typing(event) {
+    const el = event.target;
+    if (!el) return false;
+    const tag = (el.tagName || "").toLowerCase();
+    return tag === "input" || tag === "textarea" || tag === "select" || el.isContentEditable;
+  }
+
+  document.addEventListener("keydown", (event) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key === "Escape") {
+      if (shortcuts && !shortcuts.hidden) { event.preventDefault(); closeShortcuts(); }
+      return;
+    }
+    if (typing(event)) return;
+    const key = (event.key || "").toLowerCase();
+    if (gPending) {
+      clearTimeout(gPending);
+      gPending = 0;
+      if (GOTO[key]) {
+        event.preventDefault();
+        window.location.href = GOTO[key];
+      }
+      return;
+    }
+    if (key === "g") {
+      gPending = window.setTimeout(() => { gPending = 0; }, 900);
+      return;
+    }
+    if (key === "?" && !document.querySelector(".tx-help-card")) {
+      event.preventDefault();
+      openShortcuts();
+      return;
+    }
+    if (key === "/") {
+      event.preventDefault();
+      openPalette();
+      return;
+    }
+    if (key === "n") {
+      event.preventDefault();
+      window.location.href = "/transactions?panel=new-txn";
+    }
+  });
+
   /* Every handler above is bound by now. Pages and tests use this flag instead of
      guessing from a toast helper that was assigned earlier in the file. */
   window.bsShellReady = true;

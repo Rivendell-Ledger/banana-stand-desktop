@@ -345,3 +345,41 @@ plus one missing dimension (category groups). These are the calls behind the fix
   and the afford card says so. Payments are standard amortisation in integer cents.
 - **Scenario income is not taxed as income.** An Income-change event reduces spending in the
   engine; it never enters AGI, so the page labels the events "cash-flow changes", not salary.
+
+## P5 — Dashboard and extras (app 1.29.0)
+
+- **The Dashboard is Home.** `/` renders the card grid and `/dashboard` still redirects to it;
+  every block the old Home page carried is a card (net worth, this month's spend with the pace
+  curve, coming up, portfolio value, the pending queue, getting started). Nothing was deleted to
+  make room for the grid.
+- **The arrangement is a row, not a browser setting.** `dashboard_layout.layout_json` is one row
+  per user, validated against the card registry on every read: an unknown key is dropped, a
+  missing card is appended at its default size. That is what lets a new card ship without
+  rewriting anyone's layout, and a second browser opens the same dashboard.
+- **Sizes are spans of a 12-column grid.** s=4, m=6, l=12; under 1120px an s card takes half a
+  row, under 720px every card is full width in DOM order. One saved layout answers 1440/1024/390
+  — there is no per-breakpoint arrangement to keep in sync.
+- **Cards in a row share the row's height.** A short card stretches its surface instead of
+  leaving a hole, and its footer link is pinned to the bottom (`margin-top: auto`). The first
+  build used `align-items: start` and the gap under Budget read as a broken column.
+- **A tray dismissal sticks to a number, not to a category.** `tray_state.signature` is the
+  count (or amount) at dismissal; the item returns when the number moves. "I know about these
+  five" is not "never tell me about a hundred". Snooze is a date; both are DB rows per user.
+- **The tray links to the ledger's own predicate.** `?uncategorized=1` is a real filter in
+  `txns._where` (NULL category *or* the system Uncategorized row), so the count on the tray and
+  the rows on the page cannot disagree. `category_id=none` only covers the first half.
+- **The recap is spend.py, including the comparison.** Spend, top categories, the biggest swing,
+  the savings rate, the no-spend streak and the largest charge all read the same month totals
+  every other page reads; the largest merchant is rendered on screen and nowhere else.
+- **Notifications have one home for numbers and one for switches.** Toggles and the deposit /
+  expense floors live in `notify_prefs`; the bill-due days and large-charge amount stay in the
+  alert settings they already had, so the bell and Settings cannot quote two different numbers.
+  Only the Settings form carries `notify_form=1`; an older caller posting the three numeric
+  fields cannot switch every stream off by omission.
+- **One event, one bell item.** Every threshold event is inserted into `notification_log` under a
+  dedupe key built from the transaction id (or the day, for the review reminder), so re-reading
+  the same bank page cannot ring twice. Delivery is **in-app only** — there is no email or push
+  transport, and the page says so instead of drawing dead toggles.
+- **The shortcut map is one global handler.** `g` then a key navigates, `/` opens the palette,
+  `n` starts a transaction, `?` opens the map except on the ledger where P2's help card owns it,
+  and any input focus pauses the lot. There is no second keymap per page.
