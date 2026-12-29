@@ -564,40 +564,68 @@ def possible_duplicates(household_id: int, threshold: float = 0.86) -> list[dict
         """SELECT m.id, m.name, m.normalized, COUNT(t.id) AS n
              FROM merchants m LEFT JOIN transactions t ON t.merchant_id = m.id AND t.deleted_at IS NULL
             WHERE m.household_id = ? GROUP BY m.id ORDER BY n DESC LIMIT 600""", (household_id,))]
-    # The pair loop is O(n²) over the merchant list (~800 on the live household, half a
-    # second). The Dashboard's tray asks on every load and the ledger banner asks again,
-    # so memoise on the names themselves: a rename, merge or new merchant changes the
-    # digest and the next call recomputes; an unchanged list costs one query.
+    # The pair loop is O(n²) over the merchant list (~950 on the live household) and the
+    # Dashboard's tray and the ledger banner both ask on every page. Memoise on the names
+    # themselves — a rename, merge or new merchant changes the digest and the next call
+    # recomputes — and *not* on the database's mtime: the app writes a session heartbeat
+    # on every request, so an mtime key never survives one page load.
     digest = hashlib.sha1("|".join(f"{r['id']}:{r['normalized']}" for r in rows)
                           .encode(), usedforsecurity=False).hexdigest()
-    try:
-        stamp = config.DB_PATH.stat().st_mtime_ns
-    except OSError:
-        stamp = 0
-    cache_key = (household_id, threshold, digest, stamp)
+    cache_key = (household_id, threshold, digest)
     hit = _DUP_CACHE.get(cache_key)
     if hit and time.time() - hit[0] < _DUP_TTL:
         return hit[1]
+    by_letter: dict[str, list[dict]] = {}
+    for row in rows:
+        name = row["normalized"] or ""
+        if name:
+            by_letter.setdefault(name[0], []).append(row)
+    candidates: list[tuple[dict, dict]] = []
+    for group in by_letter.values():
+        for i, left in enumerate(group):
+            for right in group[i + 1:]:
+                candidates.append((left, right))
+    # A name that *contains* another can start with a different letter ("the coffee shop"
+    # vs "coffee shop"), which the bucket would miss. Those are whole-word matches worth
+    # 0.9 anyway, so pair them explicitly with a substring test (no ratio needed).
+    contained: list[tuple[dict, dict]] = []
+    lowered = [(row, row["normalized"]) for row in rows if row["normalized"]]
+    for row, name in lowered:
+        if len(name) < 5:
+            continue
+        for other, other_name in lowered:
+            if other["id"] != row["id"] and name in other_name and other_name[0] != name[0]:
+                contained.append((row, other))
     pairs: list[dict] = []
-    for i, left in enumerate(rows):
-        for right in rows[i + 1:]:
-            a, b = left["normalized"], right["normalized"]
-            if not a or not b or a == b:
-                continue
-            longest = max(len(a), len(b))
-            # Cheap band first: two names more than 40% apart in length are never one
-            # shop, and this keeps the pair loop linear-ish on a household with hundreds
-            # of merchants instead of quadratic-and-slow.
-            if abs(len(a) - len(b)) > max(4, longest * 0.4):
-                continue
-            if a[0] != b[0] and not (a in b or b in a):
-                continue
-            score = SequenceMatcher(None, a, b).ratio()
-            shorter, longer = (a, b) if len(a) <= len(b) else (b, a)
-            if len(shorter) >= 5 and re.search(rf"\b{re.escape(shorter)}\b", longer):
-                score = max(score, 0.9)
-            if score >= threshold:
-                pairs.append({"left": left, "right": right, "score": round(score, 3)})
+    for left, right in candidates:
+        a, b = left["normalized"], right["normalized"]
+        if not a or not b or a == b:
+            continue
+        longest = max(len(a), len(b))
+        # Cheap band first: two names more than 40% apart in length are never one shop.
+        if abs(len(a) - len(b)) > max(4, longest * 0.4):
+            continue
+        score = SequenceMatcher(None, a, b).ratio()
+        shorter, longer = (a, b) if len(a) <= len(b) else (b, a)
+        if len(shorter) >= 5 and re.search(rf"\b{re.escape(shorter)}\b", longer):
+            score = max(score, 0.9)
+        if score >= threshold:
+            pairs.append({"left": left, "right": right, "score": round(score, 3)})
+    for left, right in contained:
+        if left["id"] == right["id"]:
+            continue
+        pairs.append({"left": left, "right": right, "score": 0.9})
+    # The containment pass can pair the same two merchants twice (once from each side).
+    seen: set[tuple[int, int]] = set()
+    unique: list[dict] = []
+    for pair in pairs:
+        key = (min(pair["left"]["id"], pair["right"]["id"]),
+               max(pair["left"]["id"], pair["right"]["id"]))
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(pair)
+    pairs = unique
     pairs.sort(key=lambda p: p["score"], reverse=True)
     result = pairs[:40]
     _DUP_CACHE[cache_key] = (time.time(), result)

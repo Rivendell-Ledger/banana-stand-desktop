@@ -198,6 +198,14 @@ def migrate() -> list[str]:
                 logger.info("migration %s was already in the schema; recorded", version)
                 continue
             applied_now.append(version)
+        # Query-planner statistics. Without them SQLite can pick a pathological plan: a
+        # merchant join read 950 x 7k rows and took 1.4 s until `ANALYZE` made the same
+        # query 8 ms. Cheap (tens of ms on this ledger), so it runs on every start.
+        try:
+            conn.execute("ANALYZE")
+            conn.commit()
+        except sqlite3.Error:  # statistics are an optimisation, never a startup gate
+            logger.warning("ANALYZE failed", exc_info=True)
     finally:
         conn.close()
     return applied_now
