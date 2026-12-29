@@ -383,3 +383,39 @@ plus one missing dimension (category groups). These are the calls behind the fix
 - **The shortcut map is one global handler.** `g` then a key navigates, `/` opens the palette,
   `n` starts a transaction, `?` opens the map except on the ledger where P2's help card owns it,
   and any input focus pauses the lot. There is no second keymap per page.
+
+## Import from Monarch (P6)
+
+- **The import is a ledger, never a balance.** A mapped live account keeps exactly the balance Plaid
+  last wrote; the imported rows add history behind it. The Accounts data-health card already says
+  "transactions behind balance" when the ledger drifts, and that note is the honest read after a
+  history import — do not recompute a live balance from imported rows.
+- **A "history-only" account is archived on purpose.** For a Monarch account the Stand no longer has,
+  the wizard creates an account with `history_only = 1`, `archived_at` set, `include_in_net_worth = 0`
+  and `include_in_budget = 0`, and balance 0. Its rows stay in the ledger (they are the history), but
+  the account holds no money, so net worth and safe-to-spend cannot move.
+- **Dedupe is account + amount + effective date within ±3 days, one to one, closest date first.**
+  A matched row is never re-imported; it may only *enrich* fields the Stand leaves empty (notes, tags,
+  owner, reviewed). Category, amount, date and every other Stand edit always win. Monarch's row Id is
+  hashed into `monarch_import_rows.row_hash`, so running the same file twice imports nothing twice —
+  the second run reports "already imported".
+- **Monarch's transfer categories become transfer rows.** `Transfer`, `Credit Card Payment`,
+  `Balance Adjustments`, `Savings` and, by the same logic, `College Savings`, `Investing` and `Bitcoin`
+  default to transfer handling: a 529 contribution is money moving between the household's own
+  pockets, not spending. The mapping screen shows it and any category can be re-mapped before the
+  preview.
+- **An imported category is `manual`.** Monarch's category is the household's own choice, so the rules
+  engine must not re-file it (the P2 rule: `manual` rows are sacred). Rows imported with no category
+  are `import`, and rules can categorise them.
+- **One transaction, one batch, one undo.** `import_batches.kind = 'monarch'` carries the counts and a
+  payload; `monarch_import_rows.before_json` records what an enrichment changed. Undo deletes exactly
+  the rows the batch created, replays the recorded before values only for the fields it wrote, and
+  removes an account/category/tag it created that nothing points at any more. It never touches a row
+  the household edited afterwards.
+- **The balance-history CSV only fills gaps.** A row is written only when that account has no balance
+  on that date, and for a bank-synced account only when the date is *before* the bank's first recorded
+  balance. A file whose header is not `Date, Balance, Account` is skipped with the reason shown, not
+  guessed at.
+- **No scan, no flood.** The import never runs recurring detection: after years of history every
+  merchant looks like a pattern. Detection also now requires a cadence to have continued inside the
+  last 120 days (`recurring.RECENT_DAYS`), so old history cannot resurrect a bill that stopped.

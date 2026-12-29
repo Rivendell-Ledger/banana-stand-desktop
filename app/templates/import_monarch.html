@@ -1,0 +1,285 @@
+{% extends "base.html" %}
+{% block title %}Import from Monarch · {{ app_name }}{% endblock %}
+
+{% macro stepper(step_index) %}
+<ol class="mi-steps" aria-label="Import steps">
+  <li class="mi-step{% if step_index == 1 %} is-current{% elif step_index > 1 %} is-done{% endif %}"{% if step_index == 1 %} aria-current="step"{% endif %}>
+    <span class="mi-step-n">{% if step_index > 1 %}✓{% else %}1{% endif %}</span>
+    <span class="mi-step-name">Files</span>
+  </li>
+  <li class="mi-step{% if step_index == 2 %} is-current{% elif step_index > 2 %} is-done{% endif %}"{% if step_index == 2 %} aria-current="step"{% endif %}>
+    <span class="mi-step-n">{% if step_index > 2 %}✓{% else %}2{% endif %}</span>
+    <span class="mi-step-name">Accounts</span>
+  </li>
+  <li class="mi-step{% if step_index == 3 %} is-current{% elif step_index > 3 %} is-done{% endif %}"{% if step_index == 3 %} aria-current="step"{% endif %}>
+    <span class="mi-step-n">{% if step_index > 3 %}✓{% else %}3{% endif %}</span>
+    <span class="mi-step-name">Categories</span>
+  </li>
+  <li class="mi-step{% if step_index == 4 %} is-current{% endif %}"{% if step_index == 4 %} aria-current="step"{% endif %}>
+    <span class="mi-step-n">4</span>
+    <span class="mi-step-name">Preview</span>
+  </li>
+</ol>
+{% endmacro %}
+
+{% block content %}
+<div class="page-head mi-head">
+  <div>
+    <p class="eyebrow"><a href="/settings/data">Settings</a> › Data</p>
+    <h1>Import from Monarch</h1>
+    <p class="sub">Bring the household's whole history into the Stand. Nothing is written until the preview is confirmed.</p>
+  </div>
+</div>
+
+{% if error %}
+<div class="alert alert-error" role="alert">{{ error|replace('+', ' ') }}</div>
+{% endif %}
+
+{{ stepper(step_index) }}
+
+{% if step == 'upload' %}
+<section class="card mi-card">
+  <h2 class="card-title">1 · The two Monarch files</h2>
+  <p class="set-lead">In Monarch: <strong>Settings → Data → Download transactions</strong>. The account-balances file
+    (<strong>Download account balances</strong>) is optional and only fills gaps in history — it never touches a balance
+    the bank synced.</p>
+  <form method="post" action="/settings/data/import/monarch/upload" enctype="multipart/form-data" class="form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="field">
+      <label for="mi-file">Transactions CSV <span class="req">required</span></label>
+      <input class="input" id="mi-file" name="file" type="file" accept=".csv,text/csv,text/plain" required>
+      <p class="field-hint">Date, Merchant, Category, Account, Original Statement, Notes, Amount, Tags, Owner, Reviewed, Pending, Id. 10 MB max.</p>
+    </div>
+    <div class="field">
+      <label for="mi-balances">Account balances CSV <span class="optional">optional</span></label>
+      <input class="input" id="mi-balances" name="balances" type="file" accept=".csv,text/csv,text/plain">
+      <p class="field-hint">Date, Balance, Account. Only dates the Stand has no balance for. A file in another shape is skipped and you are told.</p>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">Read the files</button>
+      <a class="btn btn-ghost" href="/settings/data">Cancel</a>
+    </div>
+  </form>
+</section>
+
+<section class="card mi-card">
+  <h2 class="card-title">What happens next</h2>
+  <ol class="steps">
+    <li><span class="step-n">1</span><span>Accounts: each Monarch account is matched to a Stand account, or created as history-only.<em>No bank connection is touched.</em></span></li>
+    <li><span class="step-n">2</span><span>Categories: Monarch's categories map onto the Stand's, or become new ones in a group.<em>Transfers stay out of spending.</em></span></li>
+    <li><span class="step-n">3</span><span>Preview: exact counts, per-year totals and warnings — nothing written yet.</span></li>
+    <li><span class="step-n">4</span><span>Import, then undo the whole batch from Import history if anything looks wrong.</span></li>
+  </ol>
+</section>
+
+{% elif step == 'accounts' %}
+<section class="card mi-card">
+  <h2 class="card-title">2 · Where each account's rows land</h2>
+  <p class="set-lead">{{ parsed.rows|length }} rows across {{ accounts|length }} accounts. The suggestion is by mask, name and
+    type. <strong>Keep</strong> writes the history into an account you already have; <strong>History-only</strong> creates an
+    archived account for one the Stand no longer holds — no balance, out of net worth and safe-to-spend.</p>
+  {% if balances and not balances.recognised %}
+  <p class="alert alert-info" role="status">The balances file was skipped: {{ balances.reason }}</p>
+  {% elif balances %}
+  <p class="field-hint">{{ balances.rows|length }} balance rows read from the balances file.</p>
+  {% endif %}
+  <form method="post" action="/settings/data/import/monarch/accounts">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="bal_token" value="{{ bal_token }}">
+    <input type="hidden" name="filename" value="{{ filename }}">
+    <div class="mi-table-wrap">
+      <table class="mi-table">
+        <thead>
+          <tr><th>Monarch account</th><th class="num">Rows</th><th>Dates</th><th>Import into</th><th>Type if new</th></tr>
+        </thead>
+        <tbody>
+          {% for a in accounts %}
+          {% set cur = acct_values.get(a.label) or ('keep:' ~ a.suggested.account_id if a.suggested.mode == 'keep' else 'create') %}
+          <tr>
+            <td>
+              <span class="mi-name">{{ a.name }}</span>
+              {% if a.mask %}<span class="mi-mask">••{{ a.mask }}</span>{% endif %}
+            </td>
+            <td class="num">{{ a.count }}</td>
+            <td class="mi-span">{{ a.first_on[:10] }} → {{ a.last_on[:10] }}</td>
+            <td>
+              <span class="select-wrap">
+                <select class="input" name="acct_{{ loop.index0 }}" aria-label="Import {{ a.name }} into">
+                  {% for existing in accounts_choices %}
+                  <option value="keep:{{ existing.id }}"{% if cur == 'keep:' ~ existing.id %} selected{% endif %}>{{ existing.label }}{% if existing.mask %} ••{{ existing.mask }}{% endif %}</option>
+                  {% endfor %}
+                  <option value="create"{% if cur == 'create' %} selected{% endif %}>Create history-only account</option>
+                  <option value="skip"{% if cur == 'skip' %} selected{% endif %}>Skip these rows</option>
+                </select>
+              </span>
+            </td>
+            <td>
+              <span class="select-wrap">
+                <select class="input" name="acct_type_{{ loop.index0 }}" aria-label="Type for a new {{ a.name }}">
+                  {% for key, label in account_types %}
+                  <option value="{{ key }}"{% if a.suggested.type == key %} selected{% endif %}>{{ label }}</option>
+                  {% endfor %}
+                </select>
+              </span>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">Continue to categories</button>
+      <a class="btn btn-ghost" href="/settings/data/import/monarch">Start over</a>
+    </div>
+  </form>
+</section>
+
+{% elif step == 'categories' %}
+<section class="card mi-card">
+  <h2 class="card-title">3 · Monarch categories → the Stand's</h2>
+  <p class="set-lead">{{ categories|length }} categories. Matching is exact name, a known synonym, then the same group.
+    <strong>Transfer</strong> keeps money that only moved between the household's own pockets out of spending.</p>
+  <form method="post" action="/settings/data/import/monarch/categories">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="bal_token" value="{{ bal_token }}">
+    <input type="hidden" name="filename" value="{{ filename }}">
+    {% for a in accounts %}
+    <input type="hidden" name="acct_{{ loop.index0 }}" value="{{ acct_values.get(a.label) or ('keep:' ~ a.suggested.account_id if a.suggested.mode == 'keep' else 'create') }}">
+    <input type="hidden" name="acct_type_{{ loop.index0 }}" value="{{ a.suggested.type }}">
+    {% endfor %}
+    <div class="mi-table-wrap">
+      <table class="mi-table">
+        <thead>
+          <tr><th>Monarch category</th><th class="num">Rows</th><th>Map to</th></tr>
+        </thead>
+        <tbody>
+          {% for c in categories %}
+          {% set cur = cat_values.get(c.name) or (('existing:' ~ c.suggested.category_id) if c.suggested.mode == 'existing' else ('new:' ~ c.suggested.group if c.suggested.mode == 'new' else c.suggested.mode)) %}
+          <tr>
+            <td><span class="mi-name">{{ c.name or 'No category' }}</span></td>
+            <td class="num">{{ c.count }}</td>
+            <td>
+              <span class="select-wrap">
+                <select class="input" name="cat_{{ loop.index0 }}" aria-label="Map {{ c.name or 'no category' }}">
+                  <option value="transfer"{% if cur == 'transfer' %} selected{% endif %}>Transfer (not spending)</option>
+                  {% for g in groups %}
+                  {% if g.rows %}
+                  <optgroup label="{{ g.name }}">
+                    {% for cat in g.rows %}
+                    <option value="existing:{{ cat.id }}"{% if cur == 'existing:' ~ cat.id %} selected{% endif %}>{{ cat.name }}</option>
+                    {% endfor %}
+                  </optgroup>
+                  {% endif %}
+                  {% endfor %}
+                  <optgroup label="Create a new category">
+                    {% for g in groups %}
+                    <option value="new:{{ g.name }}"{% if cur == 'new:' ~ g.name %} selected{% endif %}>Create in {{ g.name }}</option>
+                    {% endfor %}
+                  </optgroup>
+                  <option value="none"{% if cur == 'none' %} selected{% endif %}>Leave uncategorized</option>
+                </select>
+              </span>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">Preview the import</button>
+      <button class="btn btn-ghost" type="submit" formaction="/settings/data/import/monarch/back" name="to" value="accounts">← Back to accounts</button>
+    </div>
+  </form>
+</section>
+
+{% elif step == 'review' %}
+<section class="card mi-card">
+  <h2 class="card-title">4 · Preview — nothing written yet</h2>
+  <div class="mi-tiles">
+    <div class="mi-tile"><span class="mi-tile-label">Rows in the file</span><span class="mi-tile-value">{{ plan.rows_total }}</span></div>
+    <div class="mi-tile is-accent"><span class="mi-tile-label">To import</span><span class="mi-tile-value">{{ plan.counts.import }}</span></div>
+    <div class="mi-tile"><span class="mi-tile-label">Already in the Stand</span><span class="mi-tile-value">{{ plan.counts.duplicate }}</span></div>
+    <div class="mi-tile"><span class="mi-tile-label">Enriching a Stand row</span><span class="mi-tile-value">{{ plan.counts.enrich }}</span></div>
+    <div class="mi-tile"><span class="mi-tile-label">Dates</span><span class="mi-tile-value mi-tile-small">{{ plan.date_min }} → {{ plan.date_max }}</span></div>
+  </div>
+  {% if plan.counts.already_imported %}
+  <p class="field-hint">{{ plan.counts.already_imported }} rows were imported by an earlier run and are skipped, so re-running the same file adds nothing.</p>
+  {% endif %}
+  {% if plan.counts.skipped_account %}
+  <p class="field-hint">{{ plan.counts.skipped_account }} rows belong to an account you chose to skip.</p>
+  {% endif %}
+
+  {% if plan.warnings %}
+  <ul class="mi-warnings" role="status">
+    {% for w in plan.warnings %}<li>{{ w }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+
+  <h3 class="mi-h3">Per account</h3>
+  <div class="mi-table-wrap">
+    <table class="mi-table">
+      <thead><tr><th>Monarch account</th><th>Lands in</th><th class="num">Rows</th><th class="num">Matched</th><th>Dates</th></tr></thead>
+      <tbody>
+        {% for a in plan.by_account %}
+        <tr>
+          <td>{{ a.label }}</td>
+          <td>{% if a.history_only %}<span class="chip">History-only</span>{% else %}{{ a.stand_label or '—' }}{% endif %}</td>
+          <td class="num">{{ a.count }}</td>
+          <td class="num">{{ a.matched }}</td>
+          <td class="mi-span">{{ a.first_on }} → {{ a.last_on }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <h3 class="mi-h3">Per year</h3>
+  <div class="mi-table-wrap">
+    <table class="mi-table">
+      <thead><tr><th>Year</th><th class="num">Rows</th><th class="num">Income</th><th class="num">Spending</th><th class="num">Transfers</th></tr></thead>
+      <tbody>
+        {% for y in plan.by_year %}
+        <tr>
+          <td>{{ y.year }}</td>
+          <td class="num">{{ y.count }}</td>
+          <td class="num">{{ y.income_cents|money }}</td>
+          <td class="num">{{ y.expense_cents|money }}</td>
+          <td class="num">{{ y.transfers }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if plan.new_categories or plan.new_tags or plan.new_merchants %}
+  <h3 class="mi-h3">What will be created</h3>
+  <ul class="mi-new">
+    {% for c in plan.new_categories %}<li><span class="chip">{{ c.group }}</span> {{ c.name }} <span class="muted">{{ c.count }} rows</span></li>{% endfor %}
+    {% for t in plan.new_tags %}<li><span class="chip">Tag</span> {{ t.name }} <span class="muted">{{ t.count }} rows</span></li>{% endfor %}
+    {% if plan.new_merchants %}<li><span class="chip">Merchants</span> {{ plan.new_merchants }} new names</li>{% endif %}
+  </ul>
+  {% endif %}
+
+  {% if balances %}
+  <h3 class="mi-h3">Balance history</h3>
+  <p class="field-hint">{{ balances.rows }} balance rows for {{ balances.accounts }} accounts will be added to history.
+    {{ balances.skipped_existing }} dates already have a balance and {{ balances.skipped_live }} are inside a bank-synced
+    range, so they are left exactly as they are.</p>
+  {% endif %}
+
+  <form method="post" action="/settings/data/import/monarch/apply" class="mi-apply">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="bal_token" value="{{ bal_token }}">
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">Import {{ plan.counts.import }} rows</button>
+      <button class="btn btn-ghost" type="submit" formaction="/settings/data/import/monarch/back" name="to" value="categories">← Back to categories</button>
+      <a class="btn btn-ghost" href="/settings/data/import/monarch">Start over</a>
+    </div>
+    <p class="field-hint">One transaction: either the whole import lands, or none of it. You can undo it from Import history.</p>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

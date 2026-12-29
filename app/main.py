@@ -32,8 +32,10 @@ from starlette.middleware.gzip import GZipMiddleware
 
 from . import (acctviews, alerts, bitcoin, budgets, cashflow, categories, config, csv_import,
                dashboard, db, extensions, forecast, forecasting, goals, investing, maintenance,
-               market, money, nav, networth, notify, performance, plaid, plaid_sync, portfolio,
+               market, monarch_import, money, nav, networth, notify, performance, plaid,
+               plaid_sync, portfolio,
                prefs, quotes, recview, recovery, recurring, reports, retirement, rules, search,
+               spend,
                security, settings_store, txledger, txns, uistate, updates)
 
 # ---------------------------------------------------------------- logging
@@ -4155,6 +4157,295 @@ def _mapping_from(form) -> dict:
     }
 
 
+# ---------------------------------------------------------------- Import from Monarch
+MONARCH_STEPS = ("upload", "accounts", "categories", "review")
+
+
+def _monarch_extra(hid: int) -> dict:
+    """The pickers every wizard step needs: Stand accounts, account types, category groups."""
+    accounts = [dict(a) for a in networth.list_accounts(hid)]
+    groups = [dict(g, rows=g["categories"]) for g in categories.by_group(hid)]
+    types = [(key, label) for key, label in networth.TYPE_LABELS.items()
+             if key in ("checking", "savings", "credit_card", "loan", "mortgage", "brokerage",
+                        "retirement", "529", "crypto", "real_estate", "other_asset")]
+    return {"accounts_choices": accounts, "account_types": types, "groups": groups}
+
+
+def _monarch_map_path(token: str):
+    return csv_import.imports_dir() / f"{token}.map.json"
+
+
+def _monarch_save_map(token: str, payload: dict) -> None:
+    path = _monarch_map_path(token)
+    path.write_text(json.dumps(payload, default=str), encoding="utf-8")
+    try:
+        path.chmod(0o600)
+    except OSError:
+        pass
+
+
+def _monarch_load_map(token: str) -> dict:
+    path = _monarch_map_path(token)
+    if not path.exists():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return {}
+
+
+def _monarch_cleanup(token: str, bal_token: str = "") -> None:
+    """Delete the uploads and the decision file the moment the import is applied."""
+    for candidate in (token, bal_token):
+        if not candidate:
+            continue
+        try:
+            csv_import.file_path(candidate).unlink()
+        except Exception:
+            pass
+        try:
+            _monarch_map_path(candidate).unlink()
+        except OSError:
+            pass
+
+
+def _monarch_account_counts(parsed: dict) -> list[dict]:
+    counts: dict[str, dict] = {}
+    for row in parsed["rows"]:
+        entry = counts.setdefault(row["account"], {"label": row["account"], "count": 0,
+                                                   "first_on": row["date"], "last_on": row["date"]})
+        entry["count"] += 1
+        entry["first_on"] = min(entry["first_on"], row["date"])
+        entry["last_on"] = max(entry["last_on"], row["date"])
+    return sorted(counts.values(), key=lambda r: (-r["count"], r["label"]))
+
+
+def _monarch_category_counts(parsed: dict) -> list[dict]:
+    counts: dict[str, int] = {}
+    for row in parsed["rows"]:
+        name = row["category"] or ""
+        counts[name] = counts.get(name, 0) + 1
+    return [{"name": name, "count": n} for name, n in counts.items()]
+
+
+@app.get("/settings/data/import/monarch", response_class=HTMLResponse)
+def monarch_import_page(request: Request):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    hid = user["household_id"]
+    return render(request, "import_monarch.html", **_monarch_extra(hid), step="upload", token="", bal_token="",
+                  parsed=None, accounts=[], categories=[], plan=None, batch=None,
+                  history=monarch_import.history(hid), error=request.query_params.get("error", ""),
+                  balances=None, result=None, step_index=1, acct_values={}, cat_values={},
+                  filename="")
+
+
+@app.post("/settings/data/import/monarch/upload", response_class=HTMLResponse)
+async def monarch_import_upload(request: Request, csrf: str = Form(""),
+                                file: UploadFile = File(default=None),
+                                balances: UploadFile = File(default=None)):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/settings/data/import/monarch?error=csrf")
+    hid = user["household_id"]
+    if file is None or not (file.filename or "").strip():
+        return redirect("/settings/data/import/monarch?error=Pick+the+transactions+CSV.")
+    content = b""
+    while True:
+        chunk = await file.read(64 * 1024)
+        if not chunk:
+            break
+        content += chunk
+        if len(content) > csv_import.MAX_BYTES:
+            return redirect("/settings/data/import/monarch?error=That+file+is+larger+than+10+MB.")
+    try:
+        parsed = monarch_import.parse_transactions(content)
+    except csv_import.ImportError_ as exc:
+        return redirect(f"/settings/data/import/monarch?error={quote(str(exc))}")
+    except monarch_import.ImportError_ as exc:
+        return redirect(f"/settings/data/import/monarch?error={quote(str(exc))}")
+    token = csv_import.save_upload(file.filename or "monarch.csv", content)
+    bal_token = ""
+    balance_summary = None
+    if balances is not None and (balances.filename or "").strip():
+        bal_content = b""
+        while True:
+            chunk = await balances.read(64 * 1024)
+            if not chunk:
+                break
+            bal_content += chunk
+            if len(bal_content) > csv_import.MAX_BYTES:
+                return redirect(
+                    "/settings/data/import/monarch?error=The+balances+file+is+larger+than+10+MB.")
+        balance_summary = monarch_import.parse_balances(bal_content)
+        if balance_summary.get("recognised"):
+            bal_token = csv_import.save_upload(balances.filename or "balances.csv", bal_content)
+    accounts = monarch_import.suggest_accounts(hid, _monarch_account_counts(parsed))
+    _monarch_save_map(token, {"balances_token": bal_token,
+                              "accounts": [dict(a["suggested"], label=a["label"]) for a in accounts]})
+    audit("monarch.parsed", request, user, rows=len(parsed["rows"]),
+          accounts=len(accounts), balances=bool(bal_token))
+    return render(request, "import_monarch.html", **_monarch_extra(hid), step="accounts", token=token,
+                  bal_token=bal_token, parsed=parsed, accounts=accounts,
+                  categories=[], plan=None, batch=None, history=[], error="",
+                  balances=balance_summary, result=None, step_index=2,
+                  acct_values={}, cat_values={}, filename=file.filename or "monarch.csv")
+
+
+@app.post("/settings/data/import/monarch/accounts", response_class=HTMLResponse)
+async def monarch_import_accounts(request: Request):
+    form = await request.form()
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, str(form.get("csrf") or "")):
+        return redirect("/settings/data/import/monarch?error=csrf")
+    hid = user["household_id"]
+    token = str(form.get("token") or "")
+    bal_token = str(form.get("bal_token") or "")
+    try:
+        parsed = monarch_import.parse_transactions(csv_import.file_path(token).read_bytes())
+    except (csv_import.ImportError_, monarch_import.ImportError_) as exc:
+        return redirect(f"/settings/data/import/monarch?error={quote(str(exc))}")
+    accounts = monarch_import.suggest_accounts(hid, _monarch_account_counts(parsed))
+    acct_map = monarch_import.account_map_from_form(form, accounts)
+    categories_rows = monarch_import.suggest_categories(hid, _monarch_category_counts(parsed))
+    _monarch_save_map(token, {
+        "balances_token": bal_token,
+        "filename": str(form.get("filename") or ""),
+        "accounts": [dict(acct_map[a["label"]], label=a["label"]) for a in accounts],
+        "categories": [dict(c["suggested"], name=c["name"]) for c in categories_rows],
+    })
+    return render(request, "import_monarch.html", **_monarch_extra(hid), step="categories", token=token,
+                  bal_token=bal_token, parsed=parsed, accounts=accounts,
+                  categories=categories_rows, plan=None, batch=None, history=[], error="",
+                  balances=None, result=None, step_index=3, acct_values={}, cat_values={},
+                  filename=str(form.get("filename") or ""))
+
+
+@app.post("/settings/data/import/monarch/categories", response_class=HTMLResponse)
+async def monarch_import_categories(request: Request):
+    form = await request.form()
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, str(form.get("csrf") or "")):
+        return redirect("/settings/data/import/monarch?error=csrf")
+    hid = user["household_id"]
+    token = str(form.get("token") or "")
+    bal_token = str(form.get("bal_token") or "")
+    try:
+        parsed = monarch_import.parse_transactions(csv_import.file_path(token).read_bytes())
+    except (csv_import.ImportError_, monarch_import.ImportError_) as exc:
+        return redirect(f"/settings/data/import/monarch?error={quote(str(exc))}")
+    accounts = monarch_import.suggest_accounts(hid, _monarch_account_counts(parsed))
+    categories_rows = monarch_import.suggest_categories(hid, _monarch_category_counts(parsed))
+    acct_map = monarch_import.account_map_from_form(form, accounts)
+    cat_map = monarch_import.category_map_from_form(form, categories_rows)
+    saved = _monarch_load_map(token)
+    saved.update({
+        "balances_token": bal_token,
+        "filename": str(form.get("filename") or saved.get("filename") or ""),
+        "accounts": [dict(acct_map[a["label"]], label=a["label"]) for a in accounts],
+        "categories": [dict(cat_map[c["name"]], name=c["name"]) for c in categories_rows],
+    })
+    _monarch_save_map(token, saved)
+    plan = monarch_import.build_plan(hid, parsed, acct_map, cat_map,
+                                     filename=saved.get("filename") or "")
+    balance_plan = None
+    if bal_token:
+        try:
+            raw = monarch_import.parse_balances(csv_import.file_path(bal_token).read_bytes())
+        except csv_import.ImportError_:
+            raw = {"recognised": False}
+        if raw.get("recognised"):
+            balance_plan = monarch_import.plan_balances(hid, raw, acct_map)
+    return render(request, "import_monarch.html", **_monarch_extra(hid), step="review", token=token,
+                  bal_token=bal_token, parsed=None, accounts=accounts, categories=categories_rows,
+                  plan=plan, batch=None, history=[], error="", balances=balance_plan,
+                  result=None, step_index=4, acct_values={}, cat_values={},
+                  filename=saved.get("filename") or "")
+
+
+@app.post("/settings/data/import/monarch/apply")
+async def monarch_import_apply(request: Request):
+    form = await request.form()
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, str(form.get("csrf") or "")):
+        return redirect("/settings/data/import/monarch?error=csrf")
+    hid = user["household_id"]
+    token = str(form.get("token") or "")
+    bal_token = str(form.get("bal_token") or "")
+    saved = _monarch_load_map(token)
+    if not saved:
+        return redirect("/settings/data/import/monarch?error=That+upload+expired.+Start+again.")
+    try:
+        parsed = monarch_import.parse_transactions(csv_import.file_path(token).read_bytes())
+    except (csv_import.ImportError_, monarch_import.ImportError_) as exc:
+        return redirect(f"/settings/data/import/monarch?error={quote(str(exc))}")
+    acct_map = {row["label"]: dict(row) for row in saved.get("accounts") or []}
+    cat_map = {row["name"]: dict(row) for row in saved.get("categories") or []}
+    plan = monarch_import.build_plan(hid, parsed, acct_map, cat_map,
+                                     filename=saved.get("filename") or "")
+    result = monarch_import.apply(hid, plan, user_id=user["id"],
+                                  filename=saved.get("filename") or "monarch.csv")
+    if bal_token:
+        try:
+            raw = monarch_import.parse_balances(csv_import.file_path(bal_token).read_bytes())
+        except csv_import.ImportError_:
+            raw = {"recognised": False}
+        if raw.get("recognised"):
+            balance_plan = monarch_import.plan_balances(hid, raw, acct_map)
+            result["balances_written"] = monarch_import.apply_balances(hid, balance_plan)
+            result["balances_skipped"] = (balance_plan["skipped_existing"]
+                                          + balance_plan["skipped_live"])
+    audit("monarch.imported", request, user, batch=result["batch_id"],
+          imported=result["imported"], matched=result["matched"], enriched=result["enriched"])
+    _monarch_cleanup(token, bal_token)
+    return redirect(f"/settings/data/import/history?batch={result['batch_id']}&done=1")
+
+
+@app.get("/settings/data/import/history", response_class=HTMLResponse)
+def monarch_import_history(request: Request, batch: int = 0, done: int = 0):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    hid = user["household_id"]
+    today = db.local_now().date()
+    month_start = today.replace(day=1).isoformat()
+    return render(request, "import_history.html", history=monarch_import.history(hid),
+                  batch=monarch_import.latest_batch(hid, batch) if batch else None,
+                  done=bool(done), undone=request.query_params.get("undone"),
+                  month_key=budgets.month_key(""), month_totals=spend.totals(hid, month_start, today.isoformat()),
+                  ledger_rows=db.query_one(
+                      "SELECT count(*) AS n FROM transactions WHERE household_id = ?"
+                      " AND deleted_at IS NULL", (hid,))["n"],
+                  net=networth.totals(networth.list_accounts(hid)),
+                  error=request.query_params.get("error", ""))
+
+
+@app.post("/settings/data/import/history/{batch_id}/undo")
+def monarch_import_undo(request: Request, batch_id: int, csrf: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/settings/data/import/history?error=csrf")
+    hid = user["household_id"]
+    try:
+        result = monarch_import.undo(hid, batch_id)
+    except monarch_import.ImportError_ as exc:
+        return redirect(f"/settings/data/import/history?error={quote(str(exc))}")
+    audit("monarch.undone", request, user, batch=batch_id, removed=result["removed"],
+          restored=result["restored"], **result["dropped"])
+    return redirect(f"/settings/data/import/history?undone={result['removed']}")
+
+
 
 # ---------------------------------------------------------------- budgets
 BUDGET_VIEWS = ("month", "year", "decade")
@@ -6407,6 +6698,67 @@ def styleguide(request: Request):
         return redirect("/login")
     return render(request, "styleguide.html")
 
+
+
+# ---------------------------------------------------------------- Monarch wizard: back
+def _monarch_values(saved: dict, accounts: list[dict], categories_rows: list[dict]) -> tuple[dict, dict]:
+    """The selects' current values, from the saved decisions when there are any."""
+    acct = {row.get("label"): row for row in saved.get("accounts") or []}
+    cat = {row.get("name"): row for row in saved.get("categories") or []}
+    acct_values, cat_values = {}, {}
+    for entry in accounts:
+        row = acct.get(entry["label"]) or entry["suggested"]
+        if row.get("mode") == "keep":
+            acct_values[entry["label"]] = f"keep:{row['account_id']}"
+        elif row.get("mode") == "skip":
+            acct_values[entry["label"]] = "skip"
+        else:
+            acct_values[entry["label"]] = "create"
+    for entry in categories_rows:
+        row = cat.get(entry["name"]) or entry["suggested"]
+        mode = row.get("mode")
+        if mode == "existing" and row.get("category_id"):
+            cat_values[entry["name"]] = f"existing:{row['category_id']}"
+        elif mode == "transfer":
+            cat_values[entry["name"]] = "transfer"
+        elif mode == "new":
+            cat_values[entry["name"]] = f"new:{row.get('group') or 'Other'}"
+        else:
+            cat_values[entry["name"]] = "none"
+    return acct_values, cat_values
+
+
+@app.post("/settings/data/import/monarch/back", response_class=HTMLResponse)
+async def monarch_import_back(request: Request):
+    form = await request.form()
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, str(form.get("csrf") or "")):
+        return redirect("/settings/data/import/monarch?error=csrf")
+    hid = user["household_id"]
+    token = str(form.get("token") or "")
+    bal_token = str(form.get("bal_token") or "")
+    to = str(form.get("to") or "accounts")
+    try:
+        parsed = monarch_import.parse_transactions(csv_import.file_path(token).read_bytes())
+    except (csv_import.ImportError_, monarch_import.ImportError_) as exc:
+        return redirect(f"/settings/data/import/monarch?error={quote(str(exc))}")
+    saved = _monarch_load_map(token)
+    accounts = monarch_import.suggest_accounts(hid, _monarch_account_counts(parsed))
+    categories_rows = monarch_import.suggest_categories(hid, _monarch_category_counts(parsed))
+    acct_values, cat_values = _monarch_values(saved, accounts, categories_rows)
+    if to == "accounts":
+        return render(request, "import_monarch.html", **_monarch_extra(hid), step="accounts", token=token,
+                      bal_token=bal_token, parsed=parsed, accounts=accounts, categories=[],
+                      plan=None, batch=None, history=[], error="", balances=None, result=None,
+                      step_index=2, acct_values=acct_values, cat_values={},
+                      filename=saved.get("filename") or "")
+    return render(request, "import_monarch.html", **_monarch_extra(hid), step="categories", token=token,
+                  bal_token=bal_token, parsed=parsed, accounts=accounts,
+                  categories=categories_rows, plan=None, batch=None, history=[], error="",
+                  balances=None, result=None, step_index=3, acct_values=acct_values,
+                  cat_values=cat_values, filename=saved.get("filename") or "")
 
 
 @app.exception_handler(404)

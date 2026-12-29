@@ -29,6 +29,8 @@ ACTIONS: tuple[dict, ...] = (
      "href": "/rules/new", "icon": "sliders"},
     {"key": "import-csv", "label": "Import a CSV", "hint": "Backfill from a card export",
      "href": "/import", "icon": "upload"},
+    {"key": "import-monarch", "label": "Import from Monarch", "hint": "Bring the whole history over",
+     "href": "/settings/data/import/monarch", "icon": "upload"},
     {"key": "toggle-privacy", "label": "Toggle privacy mode", "hint": "Hide every amount",
      "action": "privacy", "icon": "eye"},
     {"key": "toggle-theme", "label": "Toggle light / dark", "hint": "Applies to this account",

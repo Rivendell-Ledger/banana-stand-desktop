@@ -27,6 +27,10 @@ BANDS = [
 
 MIN_TXNS = 3
 MIN_SPAN_DAYS = 21
+# A cadence not seen for this long is history, not a suggestion: after a full Monarch
+# import every merchant has years of rows, and only current bills belong in review.
+RECENT_DAYS = 120
+
 MIN_AMOUNT_CENTS = 100       # under a dollar is interest dust, not a bill
 AMOUNT_TOLERANCE = 0.30      # max spread around the median, as a fraction
 INTERVAL_TOLERANCE = 0.20    # max deviation from the median interval
@@ -390,6 +394,10 @@ def detect(household_id: int) -> list[dict]:
     known = {(r["merchant_key"], r.get("series") or 0) for r in list_recurring(household_id)}
     found: list[dict] = []
     for key, rows in _merchant_groups(household_id).items():
+        # Years of imported history must not resurrect a cadence that stopped: a pattern
+        # counts only while it continued inside the last 120 days.
+        if rows and (db.local_today() - date.fromisoformat(rows[-1]["effective_on"])).days > RECENT_DAYS:
+            continue
         for series, chunk in _split_series(rows):
             if (key, series) in known:
                 continue

@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}Import history · {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="page-head mi-head">
+  <div>
+    <p class="eyebrow"><a href="/settings/data">Settings</a> › Data</p>
+    <h1>Import history</h1>
+    <p class="sub">Every CSV and Monarch import, and the undo that puts it back exactly as it was.</p>
+  </div>
+  <div class="head-actions">
+    <a class="btn btn-yellow" href="/settings/data/import/monarch">Import from Monarch</a>
+  </div>
+</div>
+
+{% if error %}<div class="alert alert-error" role="alert">{{ error|replace('+', ' ') }}</div>{% endif %}
+{% if undone %}<div class="alert alert-info" role="status">{{ undone }} rows removed. The batch is undone.</div>{% endif %}
+
+{% if batch and done %}
+<section class="card mi-card" data-import-result>
+  <h2 class="card-title">{{ 'Undone' if batch.undone_at else 'Imported' }} · batch {{ batch.id }}</h2>
+  <p class="set-lead">
+    {{ batch.imported_count }} row{{ '' if batch.imported_count == 1 else 's' }} added{% if batch.duplicate_count %},
+    {{ batch.duplicate_count }} matched a Stand row instead of being duplicated{% endif %}{% if batch.payload and batch.payload.by_year %};
+    {{ batch.payload.date_min }} → {{ batch.payload.date_max }} of history is in the ledger now{% endif %}.
+    Live balances, net worth and every bank connection were left alone.
+  </p>
+  <div class="mi-tiles">
+    <div class="mi-tile is-accent"><span class="mi-tile-label">Rows added</span><span class="mi-tile-value">{{ batch.imported_count }}</span></div>
+    <div class="mi-tile"><span class="mi-tile-label">Matched, not duplicated</span><span class="mi-tile-value">{{ batch.duplicate_count }}</span></div>
+    <div class="mi-tile"><span class="mi-tile-label">Rows in the ledger now</span><span class="mi-tile-value">{{ ledger_rows }}</span></div>
+    <div class="mi-tile"><span class="mi-tile-label">Ledger income · this month</span><span class="mi-tile-value">{{ month_totals.income_cents|money }}</span></div>
+    <div class="mi-tile"><span class="mi-tile-label">Ledger spending · this month</span><span class="mi-tile-value">{{ month_totals.expense_cents|money }}</span></div>
+  </div>
+
+  {% if batch.payload and batch.payload.by_year %}
+  <h3 class="mi-h3">History by year</h3>
+  <div class="mi-table-wrap">
+    <table class="mi-table">
+      <thead><tr><th>Year</th><th class="num">Rows</th><th class="num">Income</th><th class="num">Spending</th><th class="num">Transfers</th></tr></thead>
+      <tbody>
+        {% for y in batch.payload.by_year %}
+        <tr><td>{{ y.year }}</td><td class="num">{{ y.count }}</td>
+          <td class="num">{{ y.income_cents|money }}</td>
+          <td class="num">{{ y.expense_cents|money }}</td>
+          <td class="num">{{ y.transfers }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
+  <h3 class="mi-h3">Reconciliation</h3>
+  <ul class="mi-new">
+    <li><span class="chip">Net worth</span> {{ net.net|money }} <span class="muted">read from the same snapshots every page uses — history rows never change it</span></li>
+    <li><span class="chip">Balances</span> <span class="muted">no bank-synced balance was written or overwritten by this import</span></li>
+    <li><span class="chip">This month</span> <span class="muted">the two figures above are this month's ledger (not the import's years) — the same numbers Dashboard, Reports, Cash Flow and the ledger print</span></li>
+  </ul>
+
+  {% if not batch.undone_at %}
+  <form method="post" action="/settings/data/import/history/{{ batch.id }}/undo" class="mi-apply">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="form-actions">
+      <button class="btn btn-ghost" type="submit" data-confirm="Remove every row this import added?">Undo this import</button>
+      <a class="btn btn-ghost" href="/transactions">See the ledger</a>
+    </div>
+    <p class="field-hint">Undo deletes only the rows this batch created, restores the fields it filled on existing rows, and
+      removes any account, category or tag it made that is now unused.</p>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="card mi-card">
+  <h2 class="card-title">Batches</h2>
+  {% if history %}
+  <div class="mi-table-wrap">
+    <table class="mi-table">
+      <thead><tr><th>When</th><th>Source</th><th>File</th><th class="num">Rows</th><th class="num">Added</th><th class="num">Matched</th><th></th></tr></thead>
+      <tbody>
+        {% for b in history %}
+        <tr>
+          <td class="mi-span">{{ b.created_at[:16]|replace('T', ' ') }}</td>
+          <td>{{ 'Monarch' if b.kind == 'monarch' else 'CSV' }}</td>
+          <td class="mi-file">{{ b.filename or '—' }}</td>
+          <td class="num">{{ b.row_count }}</td>
+          <td class="num">{{ b.imported_count }}</td>
+          <td class="num">{{ b.duplicate_count }}</td>
+          <td>
+            {% if b.undone_at %}<span class="chip">Undone</span>
+            {% elif b.kind == 'monarch' %}
+            <form method="post" action="/settings/data/import/history/{{ b.id }}/undo" class="mi-inline">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <button class="btn btn-ghost btn-sm" type="submit" data-confirm="Undo this import?">Undo</button>
+            </form>
+            {% else %}<a class="mi-link" href="/settings/data/import/history?batch={{ b.id }}&done=1">View</a>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="set-lead">No imports yet. <a href="/settings/data/import/monarch">Import from Monarch</a> brings the household's history over.</p>
+  {% endif %}
+</section>
+{% endblock %}
