@@ -129,7 +129,8 @@ def _bills_due(hid: int, today: date) -> dict:
     return {"overdue": len(overdue), "soon": len(soon), "total": len(overdue) + len(soon)}
 
 
-def tray_items(hid: int, user_id: int, today: date | None = None) -> list[dict]:
+def tray_items(hid: int, user_id: int, today: date | None = None,
+               grid_data: dict | None = None) -> list[dict]:
     """Live counts, each with the exact prefiltered screen that fixes it.
 
     `signature` is what a dismissal sticks to: the item returns when its number moves,
@@ -166,7 +167,8 @@ def tray_items(hid: int, user_id: int, today: date | None = None) -> list[dict]:
 
     over = 0
     try:
-        g = budgets.grid(hid, budgets.month_key(today))
+        # The Dashboard's own Budget card needs this grid too; page_data computes it once.
+        g = grid_data if grid_data is not None else budgets.grid(hid, budgets.month_key(today))
         over = sum(1 for r in g["rows"] if r["has_row"] and r["remaining_cents"] < 0)
     except Exception:
         over = 0
@@ -329,9 +331,9 @@ def _spending(hid: int, today: date) -> dict:
     }
 
 
-def _budget(hid: int, today: date) -> dict:
+def _budget(hid: int, today: date, grid_data: dict | None = None) -> dict:
     month = budgets.month_key(today)
-    g = budgets.grid(hid, month)
+    g = grid_data if grid_data is not None else budgets.grid(hid, month)
     safe = budgets.safe_to_spend(hid, month, plan_grid=g)
     return {"grid": g, "safe": safe}
 
@@ -435,13 +437,16 @@ def page_data(user: dict, edition: str, today: date | None = None,
               range_key: str = "30d") -> dict:
     hid = user["household_id"]
     today = today or db.local_today()
+    # One month grid feeds the tray's "over budget" count and the Budget card; it used to
+    # be built twice, at ~90 ms a piece on a three-year ledger.
+    grid_data = budgets.grid(hid, budgets.month_key(today))
     return {
         "layout": load_layout(user["id"], edition),
         "cards": {c["key"]: c for c in cards_for(edition)},
-        "tray": tray_items(hid, user["id"], today),
+        "tray": tray_items(hid, user["id"], today, grid_data=grid_data),
         "networth": _networth(hid, range_key),
         "spending": _spending(hid, today),
-        "budget": _budget(hid, today),
+        "budget": _budget(hid, today, grid_data=grid_data),
         "cashflow": _cashflow(hid, today),
         "investments": _investments(hid),
         "recurring": _recurring(hid, today),
