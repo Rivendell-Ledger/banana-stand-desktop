@@ -100,7 +100,7 @@
   <div class="inv-mini">
     <p class="tile-label">Unrealised</p>
     <p class="inv-mini-figure {{ 'pos' if totals.gain_cents >= 0 else 'neg' }}">{{ totals.gain_cents|money(signed=True) }}</p>
-    {% if totals.gain_pct is not none %}<p class="field-hint">{{ '%.1f'|format(totals.gain_pct) }}% on the counted rows</p>{% endif %}
+    {% if totals.gain_pct is not none %}<p class="field-hint">{{ ('%.2f' if totals.gain_pct|abs < 1 else '%.1f')|format(totals.gain_pct) }}% on the counted rows</p>{% endif %}
   </div>
 </section>
 

@@ -309,8 +309,9 @@ def totals(rows: list[dict]) -> dict:
     value = sum(r["value_cents"] for r in counted)
     cost = sum(r["cost_basis_cents"] for r in counted)
     gain = value - cost
-    long_cost = sum(r["cost_basis_cents"] for r in counted if (r.get("quantity") or 0) >= 0
-                    and not r.get("is_account_value"))
+    # A balance-only account (no positions) is a long holding too: leaving it out made the
+    # "Long X, short Y" hint add up to less than the net cost basis printed above it.
+    long_cost = sum(r["cost_basis_cents"] for r in counted if (r.get("quantity") or 0) >= 0)
     short_cost = sum(r["cost_basis_cents"] for r in counted if (r.get("quantity") or 0) < 0)
     return {
         "value_cents": value,

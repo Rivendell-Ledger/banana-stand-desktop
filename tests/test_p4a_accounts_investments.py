@@ -816,3 +816,16 @@ def test_the_page_explains_a_portfolio_total_that_differs_from_the_cards(client)
     rows += portfolio.account_value_rows(hid, rows)
     assert investing.balance_note(hid, rows) is None
     assert "investment cards read" not in client.get("/investments").text
+
+
+def test_the_cost_basis_split_adds_up_to_the_net_cost_basis(client):
+    """Long + short must equal the headline net cost basis, balance-only accounts included."""
+    hid = sign_up(client)
+    broker = add_account(client, name="P4a Broker", type="brokerage", balance="0.00")
+    add_holding(hid, broker, "P4AA", 10, 100000, 10000)
+    rows = portfolio.holdings(hid)
+    rows += portfolio.account_value_rows(hid, rows)
+    totals = portfolio.totals(rows)
+    assert totals["long_cost_cents"] + totals["short_cost_cents"] == totals["cost_cents"]
+    page = client.get("/investments").text
+    assert "Long " in page and "net cost basis" in page.lower()
