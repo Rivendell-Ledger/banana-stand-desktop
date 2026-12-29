@@ -139,8 +139,16 @@ def test_sidebar_collapse_persists_across_a_reload(browser, gui_household, shots
     shot(page, shots, "14-sidebar-collapsed-1440-dark")
     page.goto(gui_household["url"] + "/")
     assert page.wait_for("document.body.classList.contains('is-nav-collapsed')")
-    row = db_row(gui_household["db"], "SELECT sidebar_collapsed FROM user_prefs WHERE user_id = ?",
-                 (gui_household["user_id"],))
+    # The POST is async: poll the row instead of reading it once (a 20 ms race, not a bug).
+    end = time.time() + 6
+    row = None
+    while time.time() < end:
+        row = db_row(gui_household["db"],
+                     "SELECT sidebar_collapsed FROM user_prefs WHERE user_id = ?",
+                     (gui_household["user_id"],))
+        if row and row["sidebar_collapsed"] == 1:
+            break
+        time.sleep(0.12)
     assert row and row["sidebar_collapsed"] == 1
     # And back, so the rest of the run sees labels.
     page.wait_for("window.bsShellReady === true")

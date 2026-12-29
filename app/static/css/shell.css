@@ -1906,3 +1906,5 @@ a.bud-actual-link:hover { color: var(--accent-text); }
    moves into the subtitle line instead of disappearing with it. */
 .acct-owner-inline { display: none; }
 @media (max-width: 980px) { .acct-owner-inline { display: inline; } }
+
+.inv-balance-note { font-size: 12px; max-width: 92ch; }

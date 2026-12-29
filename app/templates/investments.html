@@ -104,6 +104,20 @@
   </div>
 </section>
 
+{% if balance_note %}
+<p class="sub inv-balance-note">
+  This total is what the portfolio holds; the Accounts page's investment cards read
+  {{ balance_note.cards_cents|money }}. The difference is by design:
+  {% if balance_note.outside %}{{ balance_note.outside|length }} account{{ '' if balance_note.outside|length == 1 else 's' }} marked
+  “add to portfolio” that {{ 'is' if balance_note.outside|length == 1 else 'are' }} not typed as an investment
+  ({{ balance_note.outside|map(attribute='label')|join(', ') }}){% endif %}
+  {%- if balance_note.outside and balance_note.missing %}; and {% endif %}
+  {%- if balance_note.missing %}{{ balance_note.missing|length }} investment account{{ '' if balance_note.missing|length == 1 else 's' }}
+  not marked “add to portfolio” ({{ balance_note.missing|map(attribute='label')|join(', ') }}){% endif %}.
+  Each account's own page has both switches.
+</p>
+{% endif %}
+
 {# ---------------------------------------------------------------- tabs #}
 <nav class="page-tabs inv-tabs" role="tablist" aria-label="Investments sections">
   {% for key, label in inv_tabs %}
@@ -273,7 +287,7 @@
             <td class="num">{% if r.price_cents is not none %}<span class="mny">{{ r.price_cents|money_plain }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
             <td class="num">{% if r.quantity is not none %}{{ '%.6g'|format(r.quantity) }}{% else %}<span class="muted">—</span>{% endif %}</td>
             <td class="num">{{ r.value_cents|money }}</td>
-            <td class="num">{{ r.weight_pct }}%</td>
+            <td class="num">{% if r.weight_pct is not none %}{{ r.weight_pct }}%{% else %}<span class="muted" title="Tracking only — the broker's balance already counts this account">—</span>{% endif %}</td>
             <td class="num">
               {% if r.change_3m_pct is not none %}
               <span class="{{ 'pos' if r.change_3m_pct >= 0 else 'neg' }}">{{ '%+.1f%%'|format(r.change_3m_pct) }}</span>

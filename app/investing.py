@@ -254,7 +254,10 @@ def holdings_view(hid: int, rows: list[dict], *, group: str = "class", sort: str
     for row in rows:
         item = dict(row)
         value = int(item.get("value_cents") or 0)
-        item["weight_pct"] = round(value / total_value * 100, 1) if total_value else 0.0
+        # A "tracking only" row sits in a connected account the broker already values, so
+        # it has no weight: giving it one made the column add up to 115% on live data.
+        item["weight_pct"] = (None if item.get("informational") or not total_value
+                              else round(value / total_value * 100, 1))
         symbol = (item.get("symbol") or "").upper()
         bars = cached.get(symbol) or {}
         change = _pct_change(bars, 91, today) if bars else None
@@ -295,6 +298,7 @@ def holdings_view(hid: int, rows: list[dict], *, group: str = "class", sort: str
             "value_cents": sum(int(r.get("value_cents") or 0) for r in items
                                if not r.get("informational")),
             "weight_pct": round(sum(float(r.get("weight_pct") or 0) for r in items), 1),
+            "has_weight": any(r.get("weight_pct") is not None for r in items),
             "gain_cents": sum(int(r.get("gain_cents") or 0) for r in items
                               if not r.get("informational") and not r.get("is_account_value")),
         })
@@ -387,6 +391,38 @@ def allocation(rows: list[dict]) -> dict:
             "classified": sum(1 for r in counted if (r.get("sector") or "").strip()),
             "unclassified": sum(1 for r in counted if not (r.get("sector") or "").strip()),
             "sector_known": any((r.get("sector") or "").strip() for r in counted)}
+
+
+INVEST_TYPES = {"brokerage", "retirement", "hsa", "529", "crypto"}
+
+
+def balance_note(hid: int, rows: list[dict]) -> dict | None:
+    """Why the portfolio total can differ from the Accounts page's investment cards.
+
+    Both numbers are right; they answer different questions. The portfolio is every
+    account marked "add to portfolio" plus every position it holds; the cards are the
+    accounts *typed* as investments. A checking account opted into the portfolio, or a
+    brokerage left out of it, moves one and not the other — so the page says which.
+    """
+    accounts = networth.list_accounts(hid)
+    counted = [a for a in accounts if a.get("include_in_net_worth")]
+    cards_cents = sum(int(a.get("current_balance_cents") or 0) for a in counted
+                      if a.get("type") in INVEST_TYPES)
+    portfolio_cents = portfolio.totals(rows)["value_cents"]
+    if cards_cents == portfolio_cents:
+        return None
+    outside = [a for a in counted if a.get("include_in_portfolio")
+               and a.get("type") not in INVEST_TYPES]
+    # An investment account with positions already contributes them (holdings ignore the
+    # flag), so it is only "missing" when it has no position row to contribute at all.
+    missing = [a for a in counted if a.get("type") in INVEST_TYPES
+               and not a.get("include_in_portfolio")
+               and not any(r.get("account_id") == a["id"] for r in rows)]
+    return {
+        "cards_cents": cards_cents, "portfolio_cents": portfolio_cents,
+        "difference": portfolio_cents - cards_cents,
+        "outside": outside, "missing": missing,
+    }
 
 
 def bitcoin_holdings(hid: int) -> dict:

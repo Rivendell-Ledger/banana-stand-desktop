@@ -772,3 +772,46 @@ def test_net_worth_agrees_on_every_surface(client):
     assets = sum(c["total_cents"] for c in cards if c["kind"] == "asset")
     liabilities = sum(c["total_cents"] for c in cards if c["kind"] == "liability")
     assert assets - liabilities == snapshot["net_cents"]
+
+
+def test_a_tracking_only_position_has_no_weight(client):
+    """The weight column adds up to 100 over the counted rows, not 115 like it did live."""
+    hid = sign_up(client)
+    connected = add_account(client, name="P4a Connected", type="brokerage", balance="10,000.00")
+    db.execute("INSERT INTO plaid_items(plaid_item_id, household_id, institution_name, status,"
+               " access_token_enc, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+               ("item-p4a", hid, "P4a Bank", "good", "x", db.utcnow(), db.utcnow()))
+    db.execute("UPDATE accounts SET plaid_item_id = 'item-p4a' WHERE id = ?", (connected,))
+    manual = add_account(client, name="P4a Manual", type="brokerage", balance="0.00")
+    add_holding(hid, connected, "P4AA", 10, 100000, 10000)          # informational
+    add_holding(hid, manual, "P4AB", 5, 50000, 10000)               # counted
+    rows = portfolio.holdings(hid)
+    rows += portfolio.account_value_rows(hid, rows)
+    view = investing.holdings_view(hid, rows)
+    weights = [r["weight_pct"] for g in view["groups"] for r in g["rows"]]
+    assert None in weights, "a tracking-only row must not claim a weight"
+    assert abs(sum(w for w in weights if w is not None) - 100) < 1.5
+
+
+def test_the_page_explains_a_portfolio_total_that_differs_from_the_cards(client):
+    """A checking account opted into the portfolio moves one number, not the other."""
+    hid = sign_up(client)
+    checking = add_account(client, name="P4a Checking", type="checking", balance="1,000.00")
+    broker = add_account(client, name="P4a Brokerage", type="brokerage", balance="0.00")
+    add_holding(hid, broker, "P4AA", 10, 100000, 10000)
+    db.execute("UPDATE accounts SET include_in_portfolio = 1 WHERE id = ?", (checking,))
+    rows = portfolio.holdings(hid)
+    rows += portfolio.account_value_rows(hid, rows)
+    note = investing.balance_note(hid, rows)
+    assert note is not None
+    assert [a["label"] for a in note["outside"]] == ["P4a Checking"]
+    assert note["missing"] == []
+    page = client.get("/investments").text
+    assert "add to portfolio" in page
+    assert "P4a Checking" in page
+    # With the flag off, the two agree and no note is printed.
+    db.execute("UPDATE accounts SET include_in_portfolio = 0 WHERE id = ?", (checking,))
+    rows = portfolio.holdings(hid)
+    rows += portfolio.account_value_rows(hid, rows)
+    assert investing.balance_note(hid, rows) is None
+    assert "This total is what the portfolio holds" not in client.get("/investments").text
