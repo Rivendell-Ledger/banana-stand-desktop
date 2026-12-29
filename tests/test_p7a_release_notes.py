@@ -49,7 +49,7 @@ def test_page_renders_plain_language_and_no_personal_data(client):
     body = page.text
     assert "What's new in the Stand 2.0" in body
     for topic in ("Dashboard", "Transactions", "Cash Flow", "Reports", "Budget",
-                  "Recurring", "Goals", "Investments", "Forecasting", "Privacy mode"):
+                  "Recurring", "Goals", "Investments", "Retirement", "Privacy mode"):
         assert topic in body, topic
     assert "Notes Household" not in body          # no household name in a release note
     assert re.search(r"\$[\d,]+\.\d\d", body) is None, "a real balance leaked into the notes"

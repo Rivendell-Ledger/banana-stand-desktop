@@ -120,7 +120,7 @@ def test_protected_pages_redirect_to_login(client):
     sign_up(client)
     anonymous = TestClient(app)
     for path in ("/", "/accounts", "/transactions", "/reports", "/budget", "/settings/data",
-                 "/goals", "/forecasting", "/investments", "/cash-flow", "/recurring"):
+                 "/goals", "/retirement", "/investments", "/cash-flow", "/recurring"):
         resp = anonymous.get(path, follow_redirects=False)
         assert resp.status_code in (302, 303), path
         assert "/login" in resp.headers.get("location", ""), path

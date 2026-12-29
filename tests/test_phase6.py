@@ -244,10 +244,9 @@ def test_bills_flow_and_pages(client):
     client.post(f"/bills/{rid}/confirm", data={"csrf": csrf}, follow_redirects=False)
     assert recurring.get(hid, rid)["status"] == "confirmed"
 
-    fc = client.get("/forecast")
-    assert fc.status_code == 200
-    assert "Netflix" in fc.text
-    assert "Low point" in fc.text
+    # 2.0.2 retired the separate cash forecast: one Retirement destination.
+    fc = client.get("/forecast", follow_redirects=False)
+    assert fc.status_code == 301 and fc.headers["location"] == "/retirement"
 
     home = client.get("/")
     assert "Coming up" in home.text and "Netflix" in home.text
