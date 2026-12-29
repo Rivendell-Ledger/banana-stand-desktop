@@ -5,7 +5,7 @@ import hashlib
 import json
 from datetime import date, timedelta
 
-from . import budgets, db, forecast, goals, recurring
+from . import budgets, config, db, forecast, goals, recurring
 
 SEVERITY_ORDER = {"critical": 0, "warning": 1, "info": 2}
 DEFAULT_SETTINGS = {
@@ -75,6 +75,21 @@ def evaluate(household_id: int, today: date | None = None,
         pass
     prefs = notify.get(household_id)
     alerts: list[dict] = []
+
+    # One-time: the release note, until the household has opened it. A settings key,
+    # not a session flag, so it retires for good rather than on every sign-in.
+    try:
+        if get_setting(household_id, "whats_new_seen") != config.WHATS_NEW_KEY:
+            alerts.append({
+                "kind": "whats_new",
+                "severity": "info",
+                "title": "What's new in the Stand 2.0",
+                "detail": "Ten screens, the whole history, in plain language",
+                "amount_cents": None,
+                "href": "/whats-new",
+            })
+    except Exception:  # never let the announcement take the bell down
+        pass
 
     # --- budgets over their envelope
     g = budgets.grid(household_id, budgets.month_key(today))

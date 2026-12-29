@@ -173,9 +173,23 @@
       });
       if (!any) { check.textContent = ""; check.className = "split-check"; return; }
       const diff = sum - total;
-      check.textContent = diff === 0
-        ? `Lines total ${asMoney(sum)} — that adds up.`
-        : `Lines total ${asMoney(sum)} · ${asMoney(diff)} off`;
+      // The figure is its own .mny span: privacy mode veils that class, and a plain
+      // text node left "Lines total −$134.86" legible on a page of hidden amounts.
+      const money = (cents) => {
+        const span = document.createElement("span");
+        span.className = "mny";
+        span.textContent = asMoney(cents);
+        return span;
+      };
+      check.textContent = "Lines total ";
+      check.append(money(sum));
+      if (diff === 0) {
+        check.append(document.createTextNode(" — that adds up."));
+      } else {
+        check.append(document.createTextNode(" · "));
+        check.append(money(diff));
+        check.append(document.createTextNode(" off"));
+      }
       check.className = "split-check " + (diff === 0 ? "ok" : "bad");
     };
     inputs.forEach((input) => input.addEventListener("input", update));

@@ -394,7 +394,15 @@ html[data-theme="dark"] .theme-glyph-moon { display: inline-flex; }
 }
 .set-nav-link:hover { background: var(--surface-2); color: var(--ink); text-decoration: none; }
 .set-nav-link.is-active { background: color-mix(in srgb, var(--accent) 14%, var(--surface-2)); color: var(--ink); font-weight: 650; }
-.set-body { display: grid; gap: var(--sp-4); min-width: 0; }
+/* The body's single track must be able to shrink to the column: an `auto` track
+   grows to the widest child (a merchant table, a long regex) and drags the whole
+   card past the viewport, which is what clipped Merchants and Rules on a phone. */
+/* `clip` (not `hidden`): the column contains a table that scrolls inside its own
+   wrapper, so nothing is lost, but a wide child can no longer pan the whole page. */
+.set-body {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4);
+  min-width: 0; overflow-x: clip;
+}
 .set-card { padding: var(--sp-5); }
 .set-card h2 { font-size: 16px; margin-bottom: 2px; }
 .set-card .set-lead { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
@@ -975,9 +983,12 @@ body.tx-multi .tx-pick, .tx-row-wrap.is-picked .tx-pick { visibility: visible; }
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
   padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2);
 }
-.mg-dupe-names { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.mg-dupe-names { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+/* The duplicate rows are the widest thing on Merchants: two names, a count and a
+   score pill. Each piece may shrink, or the list pushes past the card on a phone. */
+.mg-dupes { min-width: 0; padding-left: 0; list-style: none; display: grid; gap: 8px; }
 .mg-dupe-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-.mg-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.mg-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
 .mg-table .input { height: 30px; }
 .mg-log li {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -1035,7 +1046,7 @@ body.tx-multi .tx-pick, .tx-row-wrap.is-picked .tx-pick { visibility: visible; }
 
 .mg-dupe { align-items: stretch; }
 .mg-dupe-names { flex: 1 1 320px; }
-.mg-trunc { display: inline-block; max-width: 300px; overflow: hidden; text-overflow: ellipsis;
+.mg-trunc { display: inline-block; max-width: min(300px, 100%); overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; vertical-align: bottom; }
 .mg-vs { color: var(--faint); }
 .mg-dupe-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; flex: 0 0 auto; }

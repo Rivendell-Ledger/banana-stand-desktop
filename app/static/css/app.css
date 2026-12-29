@@ -1044,7 +1044,12 @@ textarea.input { min-height: 88px; resize: vertical; }
 .rule-main { min-width: 0; flex: 1 1 280px; }
 .rule-name { font-weight: 600; }
 .rule-name a { color: var(--ink); }
-.rule-when { color: var(--ink-2); font-size: 13px; margin-top: 2px; }
+.rule-when {
+  color: var(--ink-2); font-size: 13px; margin-top: 2px;
+  /* A merchant regex is one long unbroken token; without this it pushes the card
+     past the phone's width and the row is clipped mid-pattern. */
+  overflow-wrap: anywhere; word-break: break-word;
+}
 .rule-meta { color: var(--faint); font-size: 12px; margin-top: 3px; }
 .rule-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 
@@ -2772,3 +2777,27 @@ a.flow-opt.is-on { background: var(--accent); color: #000; }
   /* Ten year labels cannot sit on one phone-width row; the ends are the ones that orient. */
   .fc-years span:not(:first-child):not(:last-child) { display: none; }
 }
+
+/* ---------------------------------------------------------------- release notes */
+/* One page of plain-language notes, two columns when there is room and one on a
+   phone. Lists, key caps and code-ish URLs get their own rules so the page does not
+   lean on classes that belong to another screen. */
+.release-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-4);
+  margin-top: var(--sp-4);
+}
+@media (min-width: 900px) {
+  .release-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+}
+.release-grid .card p { margin: 0 0 var(--sp-3); color: var(--muted); line-height: 1.55; }
+.bullets { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: var(--sp-2); }
+.bullets li { color: var(--muted); line-height: 1.5; }
+.bullets strong { color: var(--ink); }
+kbd {
+  font: inherit; font-size: 0.85em; padding: 1px 6px; border-radius: 5px;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--ink);
+  white-space: nowrap;
+}
+.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.9em; }

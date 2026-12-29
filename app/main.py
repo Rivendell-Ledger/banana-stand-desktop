@@ -6263,6 +6263,25 @@ def goal_delete(request: Request, goal_id: int, csrf: str = Form("")):
     return redirect("/goals")
 
 
+# ---------------------------------------------------------------- release notes
+@app.get("/whats-new", response_class=HTMLResponse)
+def whats_new_page(request: Request):
+    """The 2.0 release notes, linked from Settings › About and the bell once.
+
+    Opening the page is the read receipt that retires the bell's one-time note. It
+    writes one settings row and nothing else; the page is behind the session gate, so
+    this cannot be triggered by a crawler.
+    """
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    try:
+        alerts.set_setting(user["household_id"], "whats_new_seen", config.WHATS_NEW_KEY)
+    except Exception:  # a read receipt must never take the page down
+        logger.warning("whats-new receipt failed", exc_info=True)
+    return render(request, "whats_new.html")
+
+
 # ---------------------------------------------------------------- alerts
 @app.get("/alerts", response_class=HTMLResponse)
 def alerts_page(request: Request):
@@ -6405,6 +6424,20 @@ def audit_page(request: Request, action: str = ""):
 @app.get("/dashboard")
 def legacy_dashboard():
     return redirect("/", status=302)
+
+
+@app.get("/networth")
+def legacy_networth(request: Request):
+    """The pre-2.0 net-worth address; the hero moved to Accounts and the page kept."""
+    query = str(request.url.query or "")
+    return redirect("/net-worth" + (f"?{query}" if query else ""), status=301)
+
+
+@app.get("/cashflow")
+def legacy_cashflow(request: Request):
+    """The no-hyphen spelling people type and older links carry."""
+    query = str(request.url.query or "")
+    return redirect("/cash-flow" + (f"?{query}" if query else ""), status=301)
 
 
 @app.post("/dashboard/layout")

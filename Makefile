@@ -1,7 +1,12 @@
 PY := .venv/bin/python
 EDITION ?= desktop
 
-.PHONY: install run test test-home test-all deploy-home doctor backup migrate clean
+.PHONY: install run test test-home test-all deploy-home doctor backup migrate clean gui-qa
+
+# A GUI run needs a COPY of a database (and its fernet key) handed in; never the live
+# file. Screenshots go outside the tree when BANANA_GUI_SHOTS is set.
+GUI_DB ?= $(BANANA_GUI_DB)
+GUI_KEY ?= $(BANANA_GUI_KEY)
 
 install:
 	python3 -m venv --system-site-packages .venv
@@ -27,6 +32,15 @@ test-all:
 # verified backup (db + key) -> live migrations -> restart -> smoke checks.
 deploy-home:
 	scripts/deploy_home.sh
+
+# Every page, three widths, light and dark, both editions. Fails on a console error,
+# a CSP refusal, a horizontal overflow or a money figure privacy mode left legible.
+gui-qa:
+	@test -n "$(GUI_DB)" || (echo "set BANANA_GUI_DB to a COPY of the database" && exit 1)
+	BANANA_GUI_DB="$(GUI_DB)" BANANA_GUI_KEY="$(GUI_KEY)" BANANA_EDITION=desktop \
+		$(PY) tests/gui/sweep.py --edition desktop
+	BANANA_GUI_DB="$(GUI_DB)" BANANA_GUI_KEY="$(GUI_KEY)" BANANA_EDITION=home \
+		$(PY) tests/gui/sweep.py --edition home
 
 doctor:
 	banana doctor

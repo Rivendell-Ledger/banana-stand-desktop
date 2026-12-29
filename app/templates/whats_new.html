@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}What's new in 2.0 · The Banana Stand{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <p class="eyebrow">Release notes</p>
+    <h1 class="page-title">What's new in the Stand 2.0</h1>
+    <p class="sub">The same ledger, laid out the way you already think about money. Nothing was moved
+    out of your account, and every old address still works.</p>
+  </div>
+  <div class="head-actions">
+    <a class="btn btn-ghost" href="/">Back to the dashboard</a>
+  </div>
+</header>
+
+<div class="release-grid">
+  <section class="card">
+    <h2 class="card-title">A place for everything</h2>
+    <ul class="bullets">
+      <li><strong>Dashboard</strong> — the day's money in cards you can arrange. Hide the ones you
+        do not use; the tray at the top says what needs you.</li>
+      <li><strong>Accounts</strong> — every balance in one place, grouped by type, with a net-worth
+        hero and a data-health card that tells you which bank is behind.</li>
+      <li><strong>Transactions</strong> — day-by-day with running totals, saved views, a details
+        drawer, and a filter panel you can keep open.</li>
+      <li><strong>Cash Flow</strong> — month, quarter or year: what came in, what went out, and what
+        was left, with the current month projected rather than guessed.</li>
+      <li><strong>Reports</strong> — cash flow, spending and income with a Sankey, a donut, a line,
+        a treemap or a plain table, and saved reports you can come back to.</li>
+      <li><strong>Budget</strong> — plan against actual, grouped, with a pace marker, unbudgeted
+        categories one click away and a "left to budget" panel that stays with you.</li>
+      <li><strong>Recurring</strong> — bills and income by month or calendar, what is paid, what is
+        left, and new merchants to review (or ignore).</li>
+      <li><strong>Goals</strong> — save up or pay down, with the pace shown against the calendar.</li>
+      <li><strong>Investments</strong> — holdings, performance against a benchmark, the options
+        desk and bitcoin, each on its own tab.</li>
+      <li><strong>Forecasting</strong> — the retirement plan plus life events you can switch on and
+        off to see what changes.</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2 class="card-title">The numbers agree</h2>
+    <p>Income and spending for a month are the same figure on Cash Flow, Reports, the Budget's
+    actuals, the Transactions summary and the dashboard. They are computed once and reused, and a
+    test checks every month in the ledger against every one of those screens. Transfers are never
+    income or spending; a pending charge counts the moment it leaves the account.</p>
+    <p class="field-hint">Amounts are whole cents everywhere, so a total can never drift by a
+    rounding error.</p>
+  </section>
+
+  <section class="card">
+    <h2 class="card-title">Your history, in one place</h2>
+    <p>Settings › Data › <strong>Import from Monarch</strong> reads Monarch's transaction export and
+    the account-balances file, maps the accounts and categories, shows you a dry run and then writes
+    one batch you can undo in a click. Old years appear in the ledger, the reports and the budget
+    without inventing balances.</p>
+    <p class="field-hint">Import history lists every batch — CSV or Monarch — with what it did.</p>
+  </section>
+
+  <section class="card">
+    <h2 class="card-title">Made to be used</h2>
+    <ul class="bullets">
+      <li><strong>Light and dark</strong>, following the system or pinned in Settings › Display.</li>
+      <li><strong>Privacy mode</strong> hides every amount and chart in one tap — including tooltips —
+        and stays on across pages because it is stored with your account, not in the browser.</li>
+      <li><strong>Command palette</strong> with <kbd>Ctrl</kbd>+<kbd>K</kbd>: jump to a page, find a
+        merchant, add a transaction.</li>
+      <li><strong>Keyboard</strong>: <kbd>j</kbd>/<kbd>k</kbd> move through the ledger,
+        <kbd>r</kbd> marks reviewed, <kbd>c</kbd> changes the category, <kbd>e</kbd> opens the row,
+        <kbd>?</kbd> lists every shortcut. <kbd>Esc</kbd> closes any panel.</li>
+      <li><strong>Undo</strong> after anything destructive, and an audit log of every change.</li>
+      <li><strong>A phone layout</strong> that keeps the tab strip and swipe, and a desktop sidebar
+        that collapses when you want the width back.</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2 class="card-title">Settings, in sections</h2>
+    <p>Profile, Display, Notifications, Security, Household, Members, Preferences, Institutions,
+    Categories, Merchants, Rules, Tags and Data each have their own page. Rules can match a merchant,
+    an amount, an account or a category and then recategorise, rename, tag, hide, mark for review or
+    link a goal — with a preview before anything is applied.</p>
+  </section>
+
+  <section class="card">
+    <h2 class="card-title">Nothing lost</h2>
+    <p>Every address from before 2.0 still resolves: <span class="mono">/bills</span>,
+    <span class="mono">/portfolio</span>, <span class="mono">/retirement</span>,
+    <span class="mono">/forecast</span>, <span class="mono">/networth</span>,
+    <span class="mono">/cash-flow</span> and the old settings tabs land on the screen that replaced
+    them. The desktop build has the same screens plus the recovery kit and the installer; the server
+    build adds the chat panel.</p>
+  </section>
+</div>
+
+<p class="sub"><a href="/settings/about">Settings · About</a> has the version and where your data
+lives.</p>
+{% endblock %}

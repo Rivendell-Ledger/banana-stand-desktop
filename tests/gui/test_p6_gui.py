@@ -168,9 +168,12 @@ def test_wizard_walks_every_step_applies_and_undoes(browser, gui_household, shot
     shot(page, shots, "06-result-1440-dark")
 
     with sqlite(gui_household["db"]) as conn:
+        # Count this run's batch, not every batch in the database: the fixture may be a
+        # copy of a household that has imported before.
+        batch_id = conn.execute("SELECT MAX(id) FROM import_batches").fetchone()[0]
         imported = conn.execute(
-            "SELECT COUNT(*) FROM transactions WHERE household_id = ? AND import_batch_id IS NOT NULL",
-            (gui_household["household_id"],)).fetchone()[0]
+            "SELECT COUNT(*) FROM transactions WHERE household_id = ? AND import_batch_id = ?",
+            (gui_household["household_id"], batch_id)).fetchone()[0]
         transfer = conn.execute(
             "SELECT is_transfer FROM transactions WHERE household_id = ? AND merchant ="
             " 'GUI Monarch Transfer'", (gui_household["household_id"],)).fetchone()
@@ -194,8 +197,8 @@ def test_wizard_walks_every_step_applies_and_undoes(browser, gui_household, shot
     page.wait_for("document.body.innerText.includes('rows removed')", timeout=15)
     with sqlite(gui_household["db"]) as conn:
         left = conn.execute(
-            "SELECT COUNT(*) FROM transactions WHERE household_id = ? AND import_batch_id IS NOT NULL",
-            (gui_household["household_id"],)).fetchone()[0]
+            "SELECT COUNT(*) FROM transactions WHERE household_id = ? AND import_batch_id = ?",
+            (gui_household["household_id"], batch["id"])).fetchone()[0]
         undone = conn.execute("SELECT undone_at FROM import_batches WHERE id = ?",
                               (batch["id"],)).fetchone()[0]
     assert left == 0 and undone

@@ -15,23 +15,40 @@ are not yet packaged.
 
 ## What it does
 
-- **Accounts and net worth** — checking, savings, credit, loans, assets. Liability math and net worth
-  snapshots handled properly.
-- **Transactions** — full-text search, inline edits, tags, splits, bulk actions, soft delete with
-  restore, and CSV import with duplicate detection.
-- **Budgets** — monthly envelopes per category, rollover, auto-budget from the last three months, and
-  a "safe to spend" figure that accounts for bills still to come.
-- **Bills and forecast** — recurring charges detected from history, plus a 30/60/90-day and 6-month
-  cash-flow projection with a low-point warning.
-- **Reports** — monthly income, expenses, savings rate, category deltas against the previous month,
-  top merchants, a 12-month trend, and CSV export.
-- **Goals and alerts** — savings targets with required monthly pace, plus alerts for over-budget
-  categories, buffer dips, bills due soon, unusual charges and goals behind schedule.
-- **Portfolio** — holdings with allocation, unrealised gain and money-weighted return (XIRR), plus
-  sold option positions with premium, breakeven, cash secured and days to expiry.
+Ten screens, one ledger. Every address from before 2.0 still resolves, and the numbers on one
+screen are the same integer cents on every other.
+
+- **Dashboard** — the day's money in cards you can arrange and hide, a needs-attention tray, and a
+  month recap.
+- **Accounts and net worth** — every balance grouped by type with a net-worth hero, a data-health
+  card that says which bank is behind, and the net-worth page it grew out of.
+- **Transactions** — day-grouped with running totals, search, saved views, a details drawer,
+  two-pane filters, tags, splits, attachments, bulk edit and soft delete with restore.
+- **Cash Flow** — month, quarter or year: income up, expenses down, a net line, and the current
+  month projected rather than presented as finished.
+- **Reports** — cash flow (Sankey), spending and income, grouped by category, group, merchant, tag
+  or account, as a donut, line, treemap or table, with saved reports and CSV export.
+- **Budget** — monthly envelopes per category with rollover, a pace marker, unbudgeted categories
+  one click away, a sticky "left to budget" panel, and month / year / decade views.
+- **Recurring** — bills and income by month or calendar, what is paid and what is left, review for
+  newly detected merchants (and a way to say no).
+- **Goals** — save up and pay down, with the pace shown against the calendar.
+- **Investments** — holdings, backtested performance against a benchmark, the options desk and
+  bitcoin (sats, priced live).
+- **Forecasting** — the retirement planner plus life events you can switch on and off.
+- **Import from Monarch** — its transaction CSV and balances file, with account and category
+  mapping, a dry run, one undoable batch, and an import history.
 - **Bank sync (optional)** — connect banks through Plaid using your own developer keys. Each user
   brings their own; the app never ships or brokers credentials. CSV import and manual entry work
   without Plaid.
+
+Settings is a routed area (Profile, Display, Notifications, Security, Household, Members,
+Preferences, Institutions, Categories, Merchants, Rules, Tags, Data, About), and there is a
+`Ctrl`+`K` command palette, keyboard shortcuts on the ledger, light/dark themes and a privacy mode
+that hides every amount without touching the database.
+
+**Screenshots are deliberately not part of this repository.** A screenshot of this app shows a real
+household's balances, merchants and account numbers; the visual QA images live outside the tree.
 
 ## Install
 
@@ -124,13 +141,28 @@ See [SECURITY.md](SECURITY.md) for how to report a vulnerability.
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q
+.venv/bin/python -m pytest -q          # everything, one edition (EDITION=home|desktop)
+make test-all                          # both editions, serially
 ```
 
 The suite covers first-run setup, CSRF and session handling, money parsing, net worth math,
 transaction writes and search, Plaid linking with encrypted tokens, the rule engine and CSV import,
 envelopes and rollover, recurring detection and forecasting, portfolio math, reports, goals, alerts,
-verified backups and the desktop launcher.
+verified backups and the desktop launcher. It also reconciles every month in a three-year ledger
+across Cash Flow, Reports, Budget, the Transactions summary and the Sankey, and asserts that every
+route requires a session and every writer a CSRF token.
+
+### Browser pass
+
+`make gui-qa` drives headless Chromium through every page at 1440, 1024 and 390 px in light and
+dark, in both editions, and fails on a console error, a CSP refusal, a horizontal overflow or a
+money figure that privacy mode left legible. It runs against a **copy** of a database:
+
+```bash
+make gui-qa BANANA_GUI_DB=/path/to/copy.db BANANA_GUI_KEY=/path/to/fernet.key
+```
+
+Screenshots, when you ask for them with `BANANA_GUI_SHOTS`, land outside the tree.
 
 ## Layout
 

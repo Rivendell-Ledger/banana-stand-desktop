@@ -419,3 +419,44 @@ plus one missing dimension (category groups). These are the calls behind the fix
 - **No scan, no flood.** The import never runs recurring detection: after years of history every
   merchant looks like a pattern. Detection also now requires a cadence to have continued inside the
   last 120 days (`recurring.RECENT_DAYS`), so old history cannot resurrect a bill that stopped.
+
+## Final QA gate (P7a) — 2026-12-29
+
+- **A month's money is one number, and a test now proves it for every month.** Cash Flow, Reports
+  (all three tabs), the Budget's actuals (table rows plus the stated remainder), the Transactions
+  summary with the month filter, the Sankey and the dashboard card all come from `spend.totals`.
+  `tests/test_p7a_reconciliation.py` seeds thirty months and compares them month by month, then
+  checks that each year and the all-time figure equal the sum of the months. A new screen must use
+  `spend`, not its own SQL, or this test is where it fails.
+- **A settings column clips, it does not pan.** `.set-body` is a grid whose single track is
+  `minmax(0, 1fr)` with `overflow-x: clip`: the widest child on a settings page (the merchants
+  table) used to size the track to its own max-content and push the whole card past the viewport.
+  The table scrolls inside `.tbl-wrap`; the page does not move sideways on a phone.
+- **A merchant regex is one unbreakable token.** `.rule-when` carries `overflow-wrap: anywhere`,
+  or a 200-character pattern runs off the card and the page becomes horizontally scrollable.
+- **Privacy mode veils every figure, including ones JavaScript writes.** The split editor's
+  "Lines total −$134.86" was a bare text node; it is now a `.mny` span like every server-rendered
+  amount. The GUI sweep scans every page for money text outside the veiled selectors, so a new
+  client-side amount has to use the class.
+- **`/networth` and `/cashflow` are aliases, not 404s.** The spelling people type and old links
+  carry both resolve (301) to `/net-worth` and `/cash-flow`; `/dashboard`, `/portfolio`,
+  `/performance` and `/budget/plan` keep their existing redirects. Every old URL is asserted by the
+  GUI sweep, so a rename cannot silently delete an address.
+- **The release note is a read receipt.** `/whats-new` is plain-language notes for 2.0, linked from
+  Settings › About and shown once in the bell. Opening it writes `settings.whats_new_seen =
+  config.WHATS_NEW_KEY`; the key is the release family ("2.0"), not `VERSION`, so a 2.0.1 fix
+  release does not re-announce 2.0. It is the one GET that writes, and only a settings row.
+- **The security sweep is generated from `app.routes`.** `tests/test_p7a_security.py` fails when a
+  route answers an anonymous GET, when a writer's source lacks `csrf_ok(` (the Plaid webhook is the
+  single, named exception and is proven to reject an unsigned body), and it repeats the IDOR set:
+  a second household cannot read or write the first one's attachments, views, rules, tags, goals,
+  events or import batches.
+- **The GUI sweep measures the content column, not the document.** `document.body.scrollWidth` and
+  the non-fixed descendants are what a phone can pan; `documentElement.scrollWidth` also counts
+  off-canvas chrome (the drawer, the chat panel) and would fail every page. Truncated labels with an
+  ellipsis and `sr-only` text are counted separately and are not defects.
+- **The ~$195k net-worth drop on 2026-12-01 → 12-04 was the market.** All three bitcoin accounts
+  re-priced by the same −25.93% (60,103.89 → 44,517.76 per BTC) with their satoshi quantities
+  unchanged; crypto accounts account for −$197,715.94 of the −$195,691.22 move, the rest being small
+  brokerage/retirement moves and a checking deposit. No account changed its net-worth inclusion. The
+  app stored what the price feed said, and the drop is recorded, not corrected.

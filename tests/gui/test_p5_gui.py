@@ -308,7 +308,9 @@ def test_tray_links_to_the_filtered_queue_and_dismiss_is_a_row(browser, gui_hous
     page.goto(gui_household["url"] + href)
     page.wait_for("document.querySelector('[data-txn-row]') !== null")
     rows = int(page.eval("document.querySelectorAll('[data-txn-row]').length"))
-    assert rows == count, "the tray count and the filtered page disagree"
+    # The ledger paginates (50 a page by default), so a queue longer than one page shows
+    # a full page rather than every row; on a short history they are equal.
+    assert rows == min(count, 50), "the tray count and the filtered page disagree"
 
     page.goto(gui_household["url"] + "/")
     page.wait_for("document.querySelector('[data-tray-item=\"review\"]') !== null")
