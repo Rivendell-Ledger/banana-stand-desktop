@@ -481,7 +481,7 @@ def test_privacy_mode_masks_all_three_pages(browser, gui_household, p4b_seed):
         # Poll the computed style: the class lands on <html> before the paint that applies
         # the rule, and a single read can catch the frame in between.
         blurred = ""
-        for _ in range(20):
+        for _ in range(60):
             blurred = str(page.eval(
                 "getComputedStyle(document.querySelector('.mny') || document.querySelector('.fc-plot')).filter"))
             if "blur" in blurred:
