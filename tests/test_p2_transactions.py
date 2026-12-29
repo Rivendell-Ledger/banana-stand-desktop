@@ -715,6 +715,11 @@ def test_bulk_edit_each_action(client):
     bulk(op="category", bulk_category=str(category))
     assert db.query_one("SELECT COUNT(*) AS n FROM transactions WHERE category_id = ?", (category,))["n"] == 2
 
+    bulk(op="transfer")
+    assert db.query_one("SELECT COUNT(*) AS n FROM transactions WHERE is_transfer = 1")["n"] == 2
+    bulk(op="untransfer")
+    assert db.query_one("SELECT COUNT(*) AS n FROM transactions WHERE is_transfer = 1")["n"] == 0
+
     bulk(op="delete")
     assert db.query_one("SELECT COUNT(*) AS n FROM transactions WHERE deleted_at IS NOT NULL")["n"] == 2
     bulk(op="restore")
