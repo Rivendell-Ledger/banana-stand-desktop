@@ -21,8 +21,16 @@ concurrency:
 
 jobs:
   test:
-    name: Tests
+    # One codebase, two products. Both legs run the WHOLE suite; the edition only turns
+    # optional surfaces on or off, so a green desktop leg proves nothing about home.
+    name: Tests (${{ matrix.edition }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [desktop, home]
+    env:
+      BANANA_EDITION: ${{ matrix.edition }}
     steps:
       - uses: actions/checkout@v7
 
@@ -34,7 +42,7 @@ jobs:
       - name: Install dependencies
         run: python -m pip install --disable-pip-version-check -r requirements.txt
 
-      - name: Run test suite
+      - name: Run test suite (${{ matrix.edition }} edition)
         run: python -m pytest -q
 
   windows:

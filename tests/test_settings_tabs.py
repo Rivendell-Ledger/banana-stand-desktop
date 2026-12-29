@@ -138,6 +138,9 @@ def test_a_username_already_in_use_is_rejected(client):
 
 
 def test_installing_from_the_app_is_refused_outside_the_windows_build(client):
+    from app import config
+    if not config.features()["updater"]:
+        pytest.skip("desktop_only: the updater is a desktop surface")
     make_household(client)
     token = csrf_of(client.get("/settings?tab=updates").text)
     r = client.post("/settings/install", data={"csrf": token},

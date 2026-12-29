@@ -1,0 +1,11 @@
+[Unit]
+Description=The Banana Stand — record net worth every night at 23:45 Eastern
+
+[Timer]
+OnCalendar=*-*-* 23:45:00
+Persistent=true
+AccuracySec=1min
+Unit=banana-stand-networth.service
+
+[Install]
+WantedBy=timers.target

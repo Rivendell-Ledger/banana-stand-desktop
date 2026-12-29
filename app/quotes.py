@@ -16,6 +16,8 @@ import time
 
 import httpx
 
+from . import db
+
 logger = logging.getLogger("banana.quotes")
 
 USER_AGENT = (
@@ -129,3 +131,47 @@ def quote(symbol: str) -> dict | None:
             break
     _quote_cache[symbol] = (time.time(), found)
     return found
+
+
+def refresh_manual(household_id: int) -> dict:
+    """Re-price every hand-entered holding from Nasdaq's live quote.
+
+    A manual row only moves when someone types a price into it, so a brokerage whose
+    Plaid Item stops reporting leaves its positions frozen at whatever day they were
+    keyed in. Repricing them from the vendor quote feed keeps the row honest and, as a
+    side effect, shows how far the institution's balance has drifted from the market.
+
+    A reprice that does not reach the account balance splits the two pages: Portfolio
+    would show the new price while Accounts and net worth kept the old one. Every
+    manual account touched is re-derived and the snapshot recalculated.
+    """
+    rows = db.query_all(
+        """SELECT h.id, h.account_id, h.quantity, h.price_cents, s.symbol
+           FROM holdings h JOIN securities s ON s.id = h.security_id
+           JOIN accounts a ON a.id = h.account_id
+           WHERE h.household_id = ? AND a.archived_at IS NULL AND h.source != 'plaid'""",
+        (household_id,),
+    )
+    today = db.local_today().isoformat()
+    priced, missed = [], []
+    touched: set[int] = set()
+    for row in rows:
+        symbol = (row["symbol"] or "").upper()
+        if not symbol or symbol.startswith("CUR:"):
+            continue
+        found = quote(symbol)
+        cents = (found or {}).get("price_cents")
+        if not cents:
+            missed.append(symbol)
+            continue
+        db.execute(
+            "UPDATE holdings SET price_cents = ?, priced_on = ?, updated_at = ? WHERE id = ?",
+            (int(cents), today, db.utcnow(), row["id"]),
+        )
+        priced.append((symbol, int(cents)))
+        touched.add(int(row["account_id"]))
+    if touched:
+        from . import portfolio          # portfolio imports networth, not quotes
+        for account_id in sorted(touched):
+            portfolio.sync_account_balance(household_id, account_id)
+    return {"priced": priced, "missed": missed, "accounts": len(touched)}

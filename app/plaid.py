@@ -77,12 +77,27 @@ def _key_path() -> Path:
     return Path(config.SECRET_DIR) / "fernet.key"
 
 
+def _stored_items() -> int:
+    """How many bank connections exist. Read lazily: plaid must import without a DB."""
+    try:
+        from . import db
+
+        row = db.query_one("SELECT COUNT(*) AS n FROM plaid_items")
+    except Exception:  # noqa: BLE001 - no database yet (fresh install, first migration)
+        return 0
+    return int(row["n"]) if row else 0
+
+
 def _fernet(create: bool = True) -> Fernet:
     path = _key_path()
     if not path.exists():
-        if not create:
+        # Minting a key while rows point at tokens encrypted by the old one would turn
+        # every connection into an unreadable token nobody can ever re-link (Plaid's
+        # Trial slots are spent). Refuse, loudly, and never overwrite the file.
+        if not create or _stored_items():
             raise PlaidError("key_missing",
-                             "The encryption key is missing from this data folder.")
+                             "The encryption key is missing from this data folder. "
+                             "Restore it (or a recovery kit) instead of making a new one.")
         path.parent.mkdir(parents=True, exist_ok=True)
         # Write through a temp file: a crash must not leave a half-written key.
         temp = path.with_suffix(".key.tmp")
@@ -106,6 +121,29 @@ def ensure_key() -> Path:
 
 def encrypt_token(token: str) -> str:
     return _fernet().encrypt(token.encode("utf-8")).decode("ascii")
+
+
+def undecryptable_tokens() -> tuple[int, int]:
+    """(unreadable, total) stored bank tokens under the current key. Counts only."""
+    try:
+        from . import db
+
+        rows = [r["access_token_enc"] for r in db.query_all("SELECT access_token_enc FROM plaid_items")]
+    except Exception:  # noqa: BLE001
+        return 0, 0
+    bad = 0
+    for value in rows:
+        try:
+            decrypt_token(value)
+        except PlaidError:
+            bad += 1
+    return bad, len(rows)
+
+
+def tokens_readable() -> bool:
+    """False when rows exist and none of them open: nothing may write a token then."""
+    bad, total = undecryptable_tokens()
+    return not (total and bad == total)
 
 
 def decrypt_token(value: str) -> str:

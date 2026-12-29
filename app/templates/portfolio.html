@@ -119,6 +119,16 @@
   <details class="hold-group-wrap" open>
   <summary class="hold-group">
     <span class="hold-group-name">{{ group.name }}</span>
+    {% set feed = freshness.get(group.account_id) if group.account_id else None %}
+    {% if feed and feed.stale %}
+    {% if feed.manual %}
+    <span class="hold-stale" title="This account is hand-kept; its balance has not been updated since {{ feed.as_of }}">
+      balance not updated since {{ feed.as_of_md }}</span>
+    {% else %}
+    <span class="hold-stale" title="{{ feed.source }} has not reported since {{ feed.as_of }} ({{ feed.status }})">
+      {{ 'not reporting' if feed.status != 'good' else 'balance stale' }} · {{ feed.as_of_md }}</span>
+    {% endif %}
+    {% endif %}
     <span class="hold-group-val">{{ group.value_cents|money }}
       {% if group.has_gain %}<span class="muted">{{ group.gain_cents|money(signed=True) }}</span>{% endif %}</span>
   </summary>
@@ -144,7 +154,7 @@
     <span>{% if r.source == 'plaid' %}<span class="muted">{{ '%.6g'|format(r.quantity) }}</span>
       {% else %}<input class="input" name="qty_{{ r.id }}" value="{{ '%.6g'|format(r.quantity) }}" inputmode="decimal" aria-label="Shares of {{ r.symbol }}">{% endif %}</span>
     <span>{% if r.source == 'plaid' %}<span class="muted">{{ r.price_cents|money_plain }}</span>
-      {% else %}<input class="input" name="price_{{ r.id }}" value="{{ r.price_cents|money_input }}" inputmode="decimal" aria-label="Price of {{ r.symbol }}">{% endif %}</span>
+      {% else %}<input class="input" name="price_{{ r.id }}" value="{{ r.price_cents|money_input }}" inputmode="decimal" aria-label="Price of {{ r.symbol }}" title="Live quote{% if r.priced_on %} · {{ r.priced_on }}{% endif %}">{% endif %}</span>
     <span class="hold-val">{{ r.value_cents|money }}</span>
     <span class="hold-gain {{ 'pos' if r.gain_cents >= 0 else 'neg' }}">
       {{ r.gain_cents|money(signed=True) }}
@@ -160,6 +170,12 @@
   </div>
   {% endif %}
   {% endfor %}
+  {% if group.drift_cents is not none and feed and group.drift_pct|abs >= 0.5 %}
+  <p class="field-hint hold-note hold-drift">
+    Live market value {{ group.live_cents|money }} vs {{ group.reported_cents|money }} reported
+    {{ feed.as_of_md }} · {{ '%+.1f'|format(group.drift_pct) }}% drift — the feed has stopped updating.
+  </p>
+  {% endif %}
   </details>
   {% endfor %}
   {% if manual_count %}

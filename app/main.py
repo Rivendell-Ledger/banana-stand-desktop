@@ -27,8 +27,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import (alerts, bitcoin, budgets, categories, config, csv_import, db, forecast, goals,
-               maintenance, market, money, networth, performance, plaid, plaid_sync, portfolio,
+from . import (alerts, bitcoin, budgets, categories, config, csv_import, db, extensions, forecast,
+               goals, maintenance, market, money, networth, performance, plaid, plaid_sync, portfolio,
                quotes, recovery, recurring, reports, retirement, rules, security, settings_store, txns,
                updates)
 
@@ -60,11 +60,18 @@ async def lifespan(_app: FastAPI):
         logger.info("applied migrations: %s", ", ".join(applied))
     # Desktop installs keep Plaid keys in the database, not a .env file.
     settings_store.plaid_bootstrap()
+    # A key that cannot open the stored bank tokens means a restore moved the database
+    # but not the key. Say so at startup; nothing may rewrite a token from here.
+    unreadable, total = plaid.undecryptable_tokens()
+    if total and unreadable == total:
+        logger.error("SECRET KEY PROBLEM: %s of %s stored bank tokens cannot be decrypted "
+                     "with %s. Sync and link writes stay disabled until the key is restored.",
+                     unreadable, total, config.SECRET_DIR / "fernet.key")
     try:
         for row in db.query_all("SELECT id FROM households"):
             networth.recalc(row["id"])
             txns.ensure_system_categories(row["id"])
-            if updates.enabled(row["id"]):
+            if config.features()["updater"] and updates.enabled(row["id"]):
                 updates.refresh_async(row["id"])
     except Exception:  # noqa: BLE001
         logger.exception("net worth startup snapshot failed")
@@ -78,6 +85,9 @@ app.mount("/static", StaticFiles(directory=config.STATIC_DIR), name="static")
 templates = Jinja2Templates(directory=str(config.TEMPLATES_DIR))
 # The frozen app cannot pick up edited templates; skip the per-render mtime checks.
 templates.env.auto_reload = not getattr(sys, "frozen", False)
+# Private extensions (the household's chat panel) mount themselves here. The public
+# repository ships none, and every page must render without them.
+extensions.load(app, templates)
 def _money_span(cents, **kwargs):
     """Every amount in the UI wears the same hook, so privacy mode can blur all of them."""
     return Markup(f'<span class="mny">{escape(money.format_money(cents, **kwargs))}</span>')
@@ -314,6 +324,32 @@ def has_users() -> bool:
     return db.count("users") > 0
 
 
+def _landing(household_id: int) -> str:
+    """Where a fresh sign-in goes: the setup wizard in a desktop install, else Home."""
+    if config.features()["setup_wizard"] and not settings_store.get(
+            household_id, "desktop_setup_done", False):
+        return "/setup/connect"
+    return "/"
+
+
+def _prefill_handle() -> str:
+    """The one household's handle, for the sign-in page (the app asks for a password, not a name).
+
+    Only the sign-in name is rendered; the hash never leaves the database.
+    """
+    if not config.features()["login_prefill"]:
+        return ""
+    rows = db.query_all("SELECT email FROM users LIMIT 2")
+    return rows[0]["email"] if len(rows) == 1 and rows[0]["email"] else ""
+
+
+def _feature(name: str) -> None:
+    """A route belonging to one edition answers 404 in the other: registered, but inert."""
+    if not config.features().get(name):
+        raise HTTPException(status_code=404)
+
+
+
 def audit(action: str, request: Request, user: dict | None = None, **meta) -> None:
     try:
         db.execute(
@@ -350,7 +386,11 @@ def render(request: Request, template: str, status_code: int = 200, **ctx):
         "now": now,
         "greeting": greeting,
         "year": now.year,
+        # Templates branch on the edition's switches, never on a bare edition name.
+        "features": config.features(),
+        "edition": config.EDITION,
     }
+    base["key_problem"] = bool(base["user"]) and not plaid.tokens_readable()
     owner = base["user"]
     if owner:
         base["update_notice"] = updates.notice(owner["household_id"])
@@ -411,7 +451,8 @@ def home(request: Request):
         upcoming=forecast.events(user["household_id"], db.local_today(),
                                  db.local_today() + timedelta(days=30))[:4],
         upcoming_days=30,
-        setup_pending=not settings_store.get(user["household_id"], "desktop_setup_done", False),
+        setup_pending=config.features()["setup_wizard"] and not settings_store.get(
+            user["household_id"], "desktop_setup_done", False),
     )
 
 
@@ -476,7 +517,7 @@ def setup_submit(
     logger.info("household created: %s", household_id)
     # Sign the new owner straight in: the login page is for later visits, not the setup flow.
     token = start_session(request, user_id)
-    response = redirect("/setup/connect")
+    response = redirect("/setup/connect" if config.features()["setup_wizard"] else "/")
     set_session_cookie(response, request, token)
     return response
 
@@ -487,7 +528,7 @@ def login_page(request: Request, created: int = 0):
         return redirect("/setup")
     if current_user(request):
         return redirect("/")
-    remembered = request.cookies.get("bs_last_user", "")
+    remembered = request.cookies.get("bs_last_user", "") or _prefill_handle()
     return render(request, "login.html", created=bool(created), email=remembered, remember=bool(remembered))
 
 
@@ -533,8 +574,7 @@ def login_submit(
     db.execute("UPDATE users SET last_login_at = ?, failed_logins = 0 WHERE id = ?", (db.utcnow(), row["id"]))
     audit("login.success", request, dict(row))
 
-    response = redirect("/setup/connect" if not settings_store.get(
-        row["household_id"], "desktop_setup_done", False) else "/")
+    response = redirect(_landing(row["household_id"]))
     set_session_cookie(response, request, token, days)
     if keep:
         # Pre-fill the name next time. The session itself is what keeps them in.
@@ -594,7 +634,10 @@ def healthz():
         {
             "status": "ok" if ok else "degraded",
             "app": "banana-stand",
-            "desktop": True,
+            "edition": config.EDITION,
+            "desktop": config.EDITION == "desktop",
+            "extensions": list(extensions.loaded()),
+            "key_ok": plaid.tokens_readable(),
             "db": "ok" if ok else "error",
             "version": config.VERSION,
             "last_sync_at": None,
@@ -1420,6 +1463,7 @@ def _plaid_items(household_id: int) -> list[dict]:
 
 @app.get("/setup/connect", response_class=HTMLResponse)
 def setup_connect_page(request: Request, saved: int = 0, connected: int = 0, error: str = ""):
+    _feature("setup_wizard")
     if not has_users():
         return redirect("/setup")
     user = _require_or_redirect(request)
@@ -1467,6 +1511,7 @@ def setup_plaid(
     max_items: str = Form(""),
     ack: str = Form(""),
 ):
+    _feature("setup_wizard")
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
@@ -1513,6 +1558,7 @@ def setup_plaid(
 
 @app.post("/setup/connect/done")
 def setup_connect_done(request: Request, csrf: str = Form("")):
+    _feature("setup_wizard")
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
@@ -1523,6 +1569,7 @@ def setup_connect_done(request: Request, csrf: str = Form("")):
 
 @app.get("/setup/recovery", response_class=HTMLResponse)
 def setup_recovery_page(request: Request, error: str = ""):
+    _feature("setup_wizard")
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
@@ -1537,6 +1584,7 @@ def setup_recovery_export(
     passphrase: str = Form(""),
     confirm: str = Form(""),
 ):
+    _feature("setup_wizard")
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
@@ -1566,6 +1614,7 @@ def setup_recovery_export(
 
 @app.post("/setup/recovery/done")
 def setup_recovery_done(request: Request, csrf: str = Form(""), ack: str = Form("")):
+    _feature("setup_wizard")
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
@@ -1581,6 +1630,7 @@ def setup_recovery_done(request: Request, csrf: str = Form(""), ack: str = Form(
 
 @app.get("/settings/plaid", response_class=HTMLResponse)
 def plaid_settings_page(request: Request, saved: int = 0, error: str = ""):
+    _feature("bank_keys_screen")
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
@@ -1603,6 +1653,7 @@ def plaid_settings_save(
     ack: str = Form(""),
     confirm_rekey: str = Form(""),
 ):
+    _feature("bank_keys_screen")
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
@@ -1701,6 +1752,7 @@ def recovery_import(
 
 @app.get("/settings/desktop", response_class=HTMLResponse)
 def desktop_settings_page(request: Request, saved: int = 0, check: str = ""):
+    _feature("desktop_lan")
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
@@ -1724,6 +1776,7 @@ def desktop_settings_check(request: Request):
     A phone that still cannot connect is then a firewall or Wi-Fi problem, not
     an app problem.
     """
+    _feature("desktop_lan")
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
@@ -1745,6 +1798,7 @@ def desktop_settings_check(request: Request):
 def desktop_settings_save(
     request: Request, csrf: str = Form(""), lan: str = Form(""), next: str = Form("")
 ):
+    _feature("desktop_lan")
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
@@ -1821,11 +1875,12 @@ def settings_page(request: Request, linked: int = 0, error: str = "", tab: str =
     if not request.query_params.get("tab") and (linked or error or request.query_params.get("reconnected")):
         # Coming back from Plaid: land on the section that has the answer.
         tab = "bank"
-    lan = bool(settings_store.get(hid, "desktop_lan", False))
+    lan = config.features()["desktop_lan"] and bool(settings_store.get(hid, "desktop_lan", False))
     port = request.url.port or 8093
-    candidates = _lan_candidates()
+    candidates = _lan_candidates() if config.features()["desktop_lan"] else []
     primary = candidates[0] if candidates else ""
-    installable = os.name == "nt" and bool(getattr(sys, "frozen", False))
+    installable = (config.features()["updater"] and os.name == "nt"
+                   and bool(getattr(sys, "frozen", False)))
     return render(
         request,
         "settings.html",
@@ -1851,8 +1906,8 @@ def settings_page(request: Request, linked: int = 0, error: str = "", tab: str =
         saved=request.query_params.get("saved"),
         hint=(hint_row["password_hint"] if hint_row else "") or "",
         pwerr=request.query_params.get("pwerr", ""),
-        update_check=updates.enabled(hid),
-        update_notice=updates.notice(hid),
+        update_check=config.features()["updater"] and updates.enabled(hid),
+        update_notice=updates.notice(hid) if config.features()["updater"] else None,
         checked=request.query_params.get("checked", ""),
     )
 
@@ -1950,6 +2005,7 @@ def settings_profile(
 
 @app.post("/settings/install")
 def settings_install(request: Request, csrf: str = Form("")):
+    _feature("updater")
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
@@ -2021,6 +2077,7 @@ def settings_updates(
     check: str = Form(""),
     force: str = Form(""),
 ):
+    _feature("updater")
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
@@ -3240,6 +3297,7 @@ def portfolio_page(request: Request):
         request, "portfolio.html",
         rows=rows,
         groups=portfolio.group_by_account(rows),
+        freshness=portfolio.account_freshness(hid),
         totals=portfolio.totals(rows),
         manual_count=sum(1 for r in rows if r.get("source") != "plaid"),
         by_kind=portfolio.allocation(rows, "kind"),

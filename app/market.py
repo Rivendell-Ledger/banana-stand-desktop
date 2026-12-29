@@ -15,6 +15,9 @@ from __future__ import annotations
 import csv
 import io
 import logging
+import os
+import shutil
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote
@@ -44,8 +47,17 @@ COINBASE = ("https://api.exchange.coinbase.com/products/{product}/candles"
 
 # ---------------------------------------------------------------- fetchers
 def _fred_text(url: str) -> str:
-    """FRED is picky about client identity; a plain, honest UA works and keeps this
-    build free of a curl.exe dependency on Windows."""
+    """FRED drops Python TLS clients on some hosts and answers curl in milliseconds.
+
+    So: curl where it exists (the server), a plain httpx GET with an honest UA where it
+    does not (Windows, which ships no curl dependency). Same bytes either way.
+    """
+    curl = shutil.which("curl") if os.name != "nt" else None
+    if curl:
+        proc = subprocess.run([curl, "-sS", "--compressed", "--max-time", "30", url],
+                              capture_output=True, text=True, timeout=40)
+        proc.check_returncode()
+        return proc.stdout
     resp = httpx.get(url, headers={"User-Agent": "BananaStand/1.0"}, timeout=TIMEOUT,
                      follow_redirects=True)
     resp.raise_for_status()

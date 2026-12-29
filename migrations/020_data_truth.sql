@@ -1,4 +1,4 @@
--- 021: data truth (P0) — the effective date, account identity, category groups
+-- 020: data truth (P0) — the effective date, account identity, category groups
 --
 -- 1. THE EFFECTIVE DATE. Plaid's `date` is the posted date; its `authorized_date` is
 --    the date the household actually recognises the charge, and every aggregator

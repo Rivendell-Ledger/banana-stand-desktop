@@ -14,7 +14,7 @@
 <html lang="en" data-theme="dark"{% if request.cookies.get("bs_privacy") == "1" %} class="is-private"{% endif %}>
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="color-scheme" content="dark light">
   <title>{% block title %}{{ app_name }}{% endblock %}</title>
   <link rel="icon" href="/static/img/favicon-32.png" sizes="32x32" type="image/png">
@@ -22,15 +22,23 @@
   <link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">
   <link rel="stylesheet" href="/static/css/tokens.css?v={{ asset_v }}">
   <link rel="stylesheet" href="/static/css/app.css?v={{ asset_v }}">
+  {% if features.chat %}<link rel="stylesheet" href="/ext-static/chat.css?v={{ asset_v }}">{% endif %}
   <meta name="csrf" content="{{ csrf }}">
 </head>
 <body>
   {% block chrome %}
   <header class="topbar">
-    <a class="brand" href="/">
+    <div class="brand">
+      {% if features.chat and user %}
+      <button class="brand-mark-btn" type="button" data-chat-open
+              aria-label="Chat with the assistant" title="Ask the assistant about your ledger">
+        <img class="brand-mark" src="/static/img/banana-mark.png" alt="" width="24" height="24">
+      </button>
+      {% else %}
       <img class="brand-mark" src="/static/img/banana-mark.png" alt="" width="24" height="24">
-      <span class="brand-word">Banana Stand</span>
-    </a>
+      {% endif %}
+      <a class="brand-word" href="/">Banana Stand</a>
+    </div>
 
     {% if user %}
     <div class="userbox">
@@ -61,6 +69,13 @@
   {% endblock %}
 
   <main class="{% block mainclass %}page{% endblock %}">
+    {% if key_problem %}
+    <div class="alert alert-error" role="alert">
+      The encryption key in this data folder cannot open the stored bank connections.
+      Sync and bank links are paused; restore the key (or your recovery kit) rather than
+      connecting a bank again — a new link spends a permanent slot.
+    </div>
+    {% endif %}
     {% if update_notice %}
     <div class="alert alert-info update-banner" role="status">
       Version {{ update_notice.latest }} is available —
@@ -87,7 +102,10 @@
     </svg>
   </button>
 
+  {% if features.chat and user %}{% include "chat_panel.html" %}{% endif %}
+
   <script src="/static/js/app.js?v={{ asset_v }}" defer></script>
+  {% if features.chat and user %}<script src="/ext-static/chat.js?v={{ asset_v }}" defer></script>{% endif %}
   {% block scripts %}{% endblock %}
 </body>
 </html>

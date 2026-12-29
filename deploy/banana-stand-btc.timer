@@ -1,0 +1,11 @@
+[Unit]
+Description=The Banana Stand — refresh the bitcoin price every five minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Unit=banana-stand-btc.service
+
+[Install]
+WantedBy=timers.target

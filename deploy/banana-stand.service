@@ -1,0 +1,30 @@
+[Unit]
+Description=The Banana Stand — household finance (home edition)
+Documentation=file:///root/banana-stand-home/current/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+UMask=0077
+Group=root
+WorkingDirectory=/root/banana-stand-home/current
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=-/root/banana-stand/.env
+EnvironmentFile=-/root/banana-stand-home/deploy.env
+ExecStart=/root/banana-stand-home/venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8093 --proxy-headers --forwarded-allow-ips=127.0.0.1
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=false
+ReadWritePaths=/root/banana-stand/data /root/banana-stand/backups /root/banana-stand/logs /root/banana-stand/secret
+MemoryMax=512M
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,514 @@
+[
+ {
+  "method": "GET",
+  "path": "/"
+ },
+ {
+  "method": "GET",
+  "path": "/accounts"
+ },
+ {
+  "method": "POST",
+  "path": "/accounts"
+ },
+ {
+  "method": "GET",
+  "path": "/accounts/credit-cards"
+ },
+ {
+  "method": "GET",
+  "path": "/accounts/new"
+ },
+ {
+  "method": "GET",
+  "path": "/accounts/{account_id}"
+ },
+ {
+  "method": "POST",
+  "path": "/accounts/{account_id}/archive"
+ },
+ {
+  "method": "POST",
+  "path": "/accounts/{account_id}/balance"
+ },
+ {
+  "method": "POST",
+  "path": "/accounts/{account_id}/edit"
+ },
+ {
+  "method": "POST",
+  "path": "/accounts/{account_id}/restore"
+ },
+ {
+  "method": "GET",
+  "path": "/alerts"
+ },
+ {
+  "method": "POST",
+  "path": "/alerts/dismiss"
+ },
+ {
+  "method": "POST",
+  "path": "/alerts/settings"
+ },
+ {
+  "method": "POST",
+  "path": "/aliases"
+ },
+ {
+  "method": "POST",
+  "path": "/aliases/apply"
+ },
+ {
+  "method": "GET",
+  "path": "/api/categories"
+ },
+ {
+  "method": "GET",
+  "path": "/api/quote"
+ },
+ {
+  "method": "GET",
+  "path": "/api/symbols"
+ },
+ {
+  "method": "GET",
+  "path": "/bills"
+ },
+ {
+  "method": "GET",
+  "path": "/bills/new"
+ },
+ {
+  "method": "POST",
+  "path": "/bills/new"
+ },
+ {
+  "method": "POST",
+  "path": "/bills/scan"
+ },
+ {
+  "method": "GET",
+  "path": "/bills/{recurring_id}"
+ },
+ {
+  "method": "POST",
+  "path": "/bills/{recurring_id}/confirm"
+ },
+ {
+  "method": "POST",
+  "path": "/bills/{recurring_id}/delete"
+ },
+ {
+  "method": "POST",
+  "path": "/bills/{recurring_id}/end"
+ },
+ {
+  "method": "POST",
+  "path": "/bills/{recurring_id}/ignore"
+ },
+ {
+  "method": "POST",
+  "path": "/bills/{recurring_id}/update"
+ },
+ {
+  "method": "GET",
+  "path": "/budget"
+ },
+ {
+  "method": "POST",
+  "path": "/budget/auto"
+ },
+ {
+  "method": "POST",
+  "path": "/budget/copy"
+ },
+ {
+  "method": "POST",
+  "path": "/budget/copy-previous"
+ },
+ {
+  "method": "POST",
+  "path": "/budget/hide"
+ },
+ {
+  "method": "POST",
+  "path": "/budget/save"
+ },
+ {
+  "method": "POST",
+  "path": "/budget/unhide"
+ },
+ {
+  "method": "GET",
+  "path": "/categories"
+ },
+ {
+  "method": "POST",
+  "path": "/categories"
+ },
+ {
+  "method": "GET",
+  "path": "/categories/{category_id}"
+ },
+ {
+  "method": "POST",
+  "path": "/categories/{category_id}/archive"
+ },
+ {
+  "method": "POST",
+  "path": "/categories/{category_id}/merge"
+ },
+ {
+  "method": "POST",
+  "path": "/categories/{category_id}/restore"
+ },
+ {
+  "method": "POST",
+  "path": "/categories/{category_id}/update"
+ },
+ {
+  "method": "GET",
+  "path": "/forecast"
+ },
+ {
+  "method": "GET",
+  "path": "/goals"
+ },
+ {
+  "method": "POST",
+  "path": "/goals"
+ },
+ {
+  "method": "POST",
+  "path": "/goals/{goal_id}/contribute"
+ },
+ {
+  "method": "POST",
+  "path": "/goals/{goal_id}/delete"
+ },
+ {
+  "method": "POST",
+  "path": "/goals/{goal_id}/update"
+ },
+ {
+  "method": "GET",
+  "path": "/healthz"
+ },
+ {
+  "method": "GET",
+  "path": "/import"
+ },
+ {
+  "method": "POST",
+  "path": "/import/commit"
+ },
+ {
+  "method": "POST",
+  "path": "/import/preview"
+ },
+ {
+  "method": "POST",
+  "path": "/import/upload"
+ },
+ {
+  "method": "GET",
+  "path": "/login"
+ },
+ {
+  "method": "POST",
+  "path": "/login"
+ },
+ {
+  "method": "POST",
+  "path": "/login/hint"
+ },
+ {
+  "method": "POST",
+  "path": "/logout"
+ },
+ {
+  "method": "GET",
+  "path": "/net-worth"
+ },
+ {
+  "method": "GET",
+  "path": "/performance"
+ },
+ {
+  "method": "POST",
+  "path": "/plaid/consented"
+ },
+ {
+  "method": "POST",
+  "path": "/plaid/exchange"
+ },
+ {
+  "method": "POST",
+  "path": "/plaid/link-token"
+ },
+ {
+  "method": "POST",
+  "path": "/plaid/reconnected"
+ },
+ {
+  "method": "POST",
+  "path": "/plaid/remove/{item_id}"
+ },
+ {
+  "method": "GET",
+  "path": "/plaid/review"
+ },
+ {
+  "method": "POST",
+  "path": "/plaid/review"
+ },
+ {
+  "method": "POST",
+  "path": "/plaid/sync-holdings/{item_id}"
+ },
+ {
+  "method": "POST",
+  "path": "/plaid/sync/{item_id}"
+ },
+ {
+  "method": "GET",
+  "path": "/portfolio"
+ },
+ {
+  "method": "POST",
+  "path": "/portfolio/flows"
+ },
+ {
+  "method": "POST",
+  "path": "/portfolio/flows/{flow_id}/delete"
+ },
+ {
+  "method": "POST",
+  "path": "/portfolio/holdings"
+ },
+ {
+  "method": "POST",
+  "path": "/portfolio/holdings/save"
+ },
+ {
+  "method": "POST",
+  "path": "/portfolio/holdings/{holding_id}/delete"
+ },
+ {
+  "method": "POST",
+  "path": "/portfolio/options"
+ },
+ {
+  "method": "POST",
+  "path": "/portfolio/options/{option_id}/close"
+ },
+ {
+  "method": "GET",
+  "path": "/reports"
+ },
+ {
+  "method": "GET",
+  "path": "/reports/export.csv"
+ },
+ {
+  "method": "GET",
+  "path": "/retirement"
+ },
+ {
+  "method": "POST",
+  "path": "/retirement/save"
+ },
+ {
+  "method": "GET",
+  "path": "/rules"
+ },
+ {
+  "method": "GET",
+  "path": "/rules/new"
+ },
+ {
+  "method": "POST",
+  "path": "/rules/new"
+ },
+ {
+  "method": "GET",
+  "path": "/rules/{rule_id}"
+ },
+ {
+  "method": "POST",
+  "path": "/rules/{rule_id}/apply"
+ },
+ {
+  "method": "POST",
+  "path": "/rules/{rule_id}/delete"
+ },
+ {
+  "method": "POST",
+  "path": "/rules/{rule_id}/toggle"
+ },
+ {
+  "method": "POST",
+  "path": "/rules/{rule_id}/update"
+ },
+ {
+  "method": "GET",
+  "path": "/settings"
+ },
+ {
+  "method": "GET",
+  "path": "/settings/audit"
+ },
+ {
+  "method": "GET",
+  "path": "/settings/desktop"
+ },
+ {
+  "method": "POST",
+  "path": "/settings/desktop"
+ },
+ {
+  "method": "GET",
+  "path": "/settings/desktop/check"
+ },
+ {
+  "method": "POST",
+  "path": "/settings/hint"
+ },
+ {
+  "method": "POST",
+  "path": "/settings/household"
+ },
+ {
+  "method": "POST",
+  "path": "/settings/install"
+ },
+ {
+  "method": "POST",
+  "path": "/settings/password"
+ },
+ {
+  "method": "GET",
+  "path": "/settings/plaid"
+ },
+ {
+  "method": "POST",
+  "path": "/settings/plaid"
+ },
+ {
+  "method": "POST",
+  "path": "/settings/plaid/ack"
+ },
+ {
+  "method": "POST",
+  "path": "/settings/profile"
+ },
+ {
+  "method": "GET",
+  "path": "/settings/recovery"
+ },
+ {
+  "method": "POST",
+  "path": "/settings/recovery/export"
+ },
+ {
+  "method": "POST",
+  "path": "/settings/recovery/import"
+ },
+ {
+  "method": "POST",
+  "path": "/settings/updates"
+ },
+ {
+  "method": "GET",
+  "path": "/setup"
+ },
+ {
+  "method": "POST",
+  "path": "/setup"
+ },
+ {
+  "method": "GET",
+  "path": "/setup/connect"
+ },
+ {
+  "method": "POST",
+  "path": "/setup/connect/done"
+ },
+ {
+  "method": "POST",
+  "path": "/setup/plaid"
+ },
+ {
+  "method": "GET",
+  "path": "/setup/recovery"
+ },
+ {
+  "method": "POST",
+  "path": "/setup/recovery/done"
+ },
+ {
+  "method": "POST",
+  "path": "/setup/recovery/export"
+ },
+ {
+  "method": "GET",
+  "path": "/transactions"
+ },
+ {
+  "method": "POST",
+  "path": "/transactions"
+ },
+ {
+  "method": "POST",
+  "path": "/transactions/bulk"
+ },
+ {
+  "method": "POST",
+  "path": "/transactions/review-all"
+ },
+ {
+  "method": "GET",
+  "path": "/transactions/{txn_id}"
+ },
+ {
+  "method": "POST",
+  "path": "/transactions/{txn_id}/delete"
+ },
+ {
+  "method": "POST",
+  "path": "/transactions/{txn_id}/field"
+ },
+ {
+  "method": "POST",
+  "path": "/transactions/{txn_id}/posted"
+ },
+ {
+  "method": "POST",
+  "path": "/transactions/{txn_id}/restore"
+ },
+ {
+  "method": "POST",
+  "path": "/transactions/{txn_id}/splits"
+ },
+ {
+  "method": "POST",
+  "path": "/transactions/{txn_id}/splits/clear"
+ },
+ {
+  "method": "POST",
+  "path": "/transactions/{txn_id}/tags"
+ },
+ {
+  "method": "POST",
+  "path": "/transactions/{txn_id}/update"
+ },
+ {
+  "method": "GET",
+  "path": "/trash"
+ },
+ {
+  "method": "POST",
+  "path": "/webhooks/plaid"
+ }
+]

@@ -316,7 +316,7 @@ def test_login_handle_can_be_a_plain_username(client):
     r = client.post("/login", data={"csrf": csrf_of(page.text), "email": "  ALEX   RIVERA ",
                                     "password": PASSWORD}, follow_redirects=False)
     # Desktop builds route a fresh household into the guided bank-connect step.
-    assert r.headers["location"] == "/setup/connect"
+    assert r.headers["location"] == ("/setup/connect" if config.features()["setup_wizard"] else "/")
 
 
 def test_api_schema_is_not_served(client):

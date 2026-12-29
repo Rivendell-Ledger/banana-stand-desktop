@@ -144,6 +144,33 @@ kit_doctor.py   recovery-kit diagnostic CLI
 BananaStand.spec / BananaStand.iss    PyInstaller and Inno Setup definitions
 ```
 
+## One codebase, two editions
+
+The same tree ships two products, chosen at runtime — never a fork:
+
+| | `BANANA_EDITION=desktop` (default) | `BANANA_EDITION=home` |
+|---|---|---|
+| who | a household installing the app | this household's always-on server |
+| first run | setup wizard, recovery kit, bank keys in-app | the household already exists; Plaid keys come from the environment |
+| updates | in-app updater + Windows installer | `git` + systemd, `make deploy-home` |
+| network | LAN address panel, in-process scheduler | tailnet bind, systemd timers |
+| recovery kit | yes | yes (a second copy of the token key) |
+
+`app/config.py` derives every switch (`config.features()`); templates branch on a switch,
+never on the edition name, and a route that belongs to the other edition answers 404.
+Money, migrations, security and the ledger are identical in both.
+
+The suite is one suite: CI runs all of it twice, once per edition (`home_only` /
+`desktop_only` markers cover the few surfaces that exist in only one product).
+
+### Private extensions
+
+Nothing household-specific is committed here. `app/ext/` holds extension packages that are
+deployed into a checkout at release time (the loader is `app/extensions.py`; it reads
+`BANANA_EXTENSIONS`, and the folder is `.gitignore`d). A home deployment copies one in with
+`make deploy-home`; an empty `app/ext/` is the normal state of a fresh clone and of the
+Windows build.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

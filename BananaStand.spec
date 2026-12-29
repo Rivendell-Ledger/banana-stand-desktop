@@ -25,7 +25,7 @@ hiddenimports = (
         "app.forecast", "app.goals", "app.maintenance", "app.market", "app.money",
         "app.networth", "app.performance", "app.plaid", "app.plaid_sync", "app.portfolio",
         "app.recovery", "app.recurring", "app.reports", "app.retirement", "app.rules",
-        "app.security", "app.settings_store", "app.txns",
+        "app.security", "app.settings_store", "app.txns", "app.extensions",
         "uvicorn.logging", "uvicorn.loops.auto", "uvicorn.protocols.http.auto",
         "uvicorn.protocols.websockets.auto", "uvicorn.lifespan.on",
     ]

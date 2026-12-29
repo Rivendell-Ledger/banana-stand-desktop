@@ -1,0 +1,11 @@
+[Unit]
+Description=The Banana Stand — Sync Plaid transactions every six hours
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=6h
+Persistent=true
+Unit=banana-stand-sync.service
+
+[Install]
+WantedBy=timers.target

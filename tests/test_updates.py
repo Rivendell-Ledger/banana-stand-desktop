@@ -5,6 +5,8 @@ import os
 import re
 
 import pytest
+
+pytestmark = pytest.mark.desktop_only  # the updater is a desktop surface
 from fastapi.testclient import TestClient
 
 from app import config, db, updates

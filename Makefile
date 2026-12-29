@@ -1,6 +1,7 @@
 PY := .venv/bin/python
+EDITION ?= desktop
 
-.PHONY: install run test doctor backup migrate clean
+.PHONY: install run test test-home test-all deploy-home doctor backup migrate clean
 
 install:
 	python3 -m venv --system-site-packages .venv
@@ -9,10 +10,23 @@ install:
 	chmod 700 secret
 
 run:
-	$(PY) -m uvicorn app.main:app --host 127.0.0.1 --port 8093 --proxy-headers
+	BANANA_EDITION=$(EDITION) $(PY) -m uvicorn app.main:app --host 127.0.0.1 --port 8093 --proxy-headers
 
+# One suite, two editions: every test runs in both unless it is marked for one.
 test:
-	$(PY) -m pytest -q
+	BANANA_EDITION=$(EDITION) $(PY) -m pytest -q
+
+test-home:
+	BANANA_EDITION=home $(PY) -m pytest -q
+
+test-all:
+	BANANA_EDITION=desktop $(PY) -m pytest -q
+	BANANA_EDITION=home $(PY) -m pytest -q
+
+# Ship the unified tree to this machine's server: release dir -> migrations on a copy ->
+# verified backup (db + key) -> live migrations -> restart -> smoke checks.
+deploy-home:
+	scripts/deploy_home.sh
 
 doctor:
 	banana doctor

@@ -1,0 +1,11 @@
+[Unit]
+Description=The Banana Stand — poll institutions hourly 10am-4pm, then 9pm for the settled close
+
+[Timer]
+OnCalendar=*-*-* 10..16:00:00
+OnCalendar=*-*-* 21:00:00
+Persistent=true
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

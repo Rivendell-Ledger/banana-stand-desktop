@@ -15,6 +15,11 @@ secret/
 .env
 .env.*
 
+# The household's private extensions (chat). Deployed by `make deploy-home`;
+# the public repo keeps only the loader and the empty package.
+app/ext/*
+!app/ext/__init__.py
+
 # Build output
 build/
 dist/

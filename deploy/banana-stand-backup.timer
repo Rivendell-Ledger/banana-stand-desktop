@@ -1,0 +1,10 @@
+[Unit]
+Description=The Banana Stand — nightly backup of The Banana Stand
+
+[Timer]
+OnCalendar=*-*-* 03:10:00
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

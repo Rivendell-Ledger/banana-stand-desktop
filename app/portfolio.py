@@ -83,19 +83,71 @@ def group_by_account(rows: list[dict]) -> list[dict]:
         group = groups.setdefault(
             key,
             {"name": row["account_name"], "rows": [], "value_cents": 0, "gain_cents": 0,
-             "account_id": row.get("account_id")},
+             "account_id": row.get("account_id"), "live_cents": 0, "reported_cents": 0,
+             "newest_price": None},
         )
         group["rows"].append(row)
         if not row.get("informational"):
             group["value_cents"] += row["value_cents"]
             group["gain_cents"] += row["gain_cents"]
+        if row.get("informational"):
+            group["live_cents"] += row["value_cents"]
+        if row.get("is_account_value"):
+            group["reported_cents"] += row["value_cents"]
+        if row.get("priced_on") and (group["newest_price"] is None or row["priced_on"] > group["newest_price"]):
+            group["newest_price"] = row["priced_on"]
     for group in groups.values():
-        # A balance row carries cost equal to value, so it must not claim a $0.00 gain,
-        # and a tracking-only row is not a gain either.
+        # A balance row carries cost equal to value, so it must not claim a $0.00 gain.
         group["has_gain"] = any(
             not r.get("is_account_value") and not r.get("informational") for r in group["rows"]
         )
+        # Hand-kept positions on top of a synced balance: their sum vs the balance is the
+        # drift between what the market says and what the institution last reported.
+        group["drift_cents"] = None
+        if group["reported_cents"] and group["live_cents"]:
+            group["drift_cents"] = group["live_cents"] - group["reported_cents"]
+            group["drift_pct"] = group["drift_cents"] / group["reported_cents"] * 100
     return [groups[key] for key in sorted(groups, key=lambda k: (str(groups[k]["name"]).lower(), k))]
+
+
+STALE_DAYS = 4
+
+
+def account_freshness(household_id: int, today: date | None = None) -> dict[int, dict]:
+    """How old each account's balance is, and whether its feed is still reporting.
+
+    Balances are stamped by the hourly Plaid poll, so a stale timestamp on a linked
+    account means the Item stopped talking — that is the signal worth showing on the
+    portfolio, not just the position prices inside it. A hand-kept balance goes stale
+    on the same clock: it is the account nobody will notice drifting.
+    """
+    today = today or db.local_today()
+    items = {r["plaid_item_id"]: dict(r) for r in db.query_all(
+        "SELECT plaid_item_id, institution_name, status FROM plaid_items WHERE household_id = ?",
+        (household_id,))}
+    out: dict[int, dict] = {}
+    for account in db.query_all(
+        """SELECT id, updated_at, plaid_item_id FROM accounts
+           WHERE household_id = ? AND archived_at IS NULL""",
+        (household_id,),
+    ):
+        # updated_at is UTC; the chip is about the household's calendar day.
+        day = db.local_date_of(account["updated_at"])
+        as_of = day.isoformat() if day else ""
+        age_days = (today - day).days if day else None
+        as_of_md = f"{as_of[5:7]}/{as_of[8:10]}" if len(as_of) == 10 else as_of
+        item = items.get(account["plaid_item_id"]) if account["plaid_item_id"] else None
+        if item is None:
+            out[account["id"]] = {"as_of": as_of, "as_of_md": as_of_md, "age_days": age_days,
+                                  "source": "manual", "status": None, "manual": True,
+                                  "stale": age_days is not None and age_days > STALE_DAYS}
+            continue
+        # Four days, not one: Friday's balance is still the last word on a Monday.
+        stale = item["status"] != "good" or (age_days is not None and age_days > STALE_DAYS)
+        out[account["id"]] = {"as_of": as_of, "as_of_md": as_of_md, "age_days": age_days,
+                              "source": item["institution_name"] or "institution",
+                              "status": item["status"], "manual": False, "stale": stale}
+    return out
 
 
 def account_value_rows(household_id: int, rows: list[dict]) -> list[dict]:

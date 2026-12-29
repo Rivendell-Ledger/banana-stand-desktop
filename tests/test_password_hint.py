@@ -7,7 +7,7 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from app import db
+from app import config, db
 from app.main import app
 
 PASSWORD = "correct horse battery staple"
@@ -68,7 +68,7 @@ def test_setup_signs_the_owner_in(client):
     """No second login screen: setup ends with a live session."""
     r = create_household(client)
     assert r.status_code == 303
-    assert r.headers["location"] == "/setup/connect"
+    assert r.headers["location"] == ("/setup/connect" if config.features()["setup_wizard"] else "/")
     assert client.cookies.get("bs_session")
     # The home page renders instead of bouncing to /login.
     home = client.get("/", follow_redirects=False)

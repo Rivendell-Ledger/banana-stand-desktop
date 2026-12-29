@@ -175,8 +175,11 @@ def test_settings_without_config(client, monkeypatch):
     sign_up(client)
     page = client.get("/settings?tab=bank")
     assert "not configured" in page.text
-    # Desktop builds collect keys in-app instead of pointing at a .env file.
-    assert "/settings/plaid" in page.text
+    # A desktop build collects keys in-app; the server reads them from its environment.
+    if config.features()["bank_keys_screen"]:
+        assert "/settings/plaid" in page.text
+    else:
+        assert "PLAID_CLIENT_ID" in page.text
 
 
 def test_link_token_new(client, fake):

@@ -22,11 +22,71 @@ def _load_dotenv(path: Path) -> None:
         os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
-_load_dotenv(BASE_DIR / ".env")
+# BANANA_ENV_FILE lets a deployment keep the only .env outside the checkout: the home
+# edition runs from a release directory while the secrets stay with the data.
+_load_dotenv(Path(os.environ.get("BANANA_ENV_FILE") or (BASE_DIR / ".env")))
 
 APP_NAME = "The Banana Stand"
 APP_SLUG = "banana-stand"
-VERSION = "1.21.41"  # keep in step with the release tag; CI fails a tag that disagrees
+VERSION = "1.23.0"  # keep in step with the release tag; CI fails a tag that disagrees
+
+# --------------------------------------------------------------- editions
+# One codebase, two products. The edition decides which optional surfaces exist; it
+# never decides how money is calculated, how a migration runs or how a login works.
+EDITION = (os.environ.get("BANANA_EDITION", "desktop") or "desktop").strip().lower()
+if EDITION not in {"home", "desktop"}:
+    EDITION = "desktop"
+
+_EDITION_FEATURES = {
+    # home = the always-on household server behind the tailnet.
+    "home": {
+        "setup_wizard": False,      # the household exists; no first-run flow
+        "recovery_kit": True,       # the key exports to a passphrase-wrapped kit
+        "updater": False,           # updates arrive by git + systemd, not an installer
+        "bank_keys_screen": False,  # Plaid keys live in the server's .env
+        "desktop_lan": False,       # the tailnet is the network, not a LAN address
+        "systemd_timers": True,     # sync/quotes/market/btc/networth/maintain/backup
+        "login_prefill": True,      # one household, one handle: prefill the sign-in name
+        "chat": False,              # set by the extension loader (private, not shipped)
+    },
+    # desktop = the Windows product a household installs for itself.
+    "desktop": {
+        "setup_wizard": True,
+        "recovery_kit": True,
+        "updater": True,
+        "bank_keys_screen": True,
+        "desktop_lan": True,
+        "systemd_timers": False,    # the in-process scheduler instead
+        "login_prefill": False,
+        "chat": False,
+    },
+}
+
+# Private extensions are deployed into app/ext/ (never committed). The public
+# repository ships the loader and an empty package.
+EXT_DIR = Path(os.environ.get("BANANA_EXT_DIR") or (BASE_DIR / "app" / "ext"))
+EXTENSIONS = tuple(
+    part.strip().lower()
+    for part in (os.environ.get("BANANA_EXTENSIONS", "") or "").split(",")
+    if part.strip()
+)
+
+
+def features() -> dict:
+    """The template/router switches for this edition (chat also needs the extension)."""
+    out = dict(_EDITION_FEATURES[EDITION])
+    out["chat"] = chat_enabled()
+    return out
+
+
+def patch_features(**kwargs) -> None:
+    """Tests and the extension loader flip one switch without changing the edition."""
+    _EDITION_FEATURES[EDITION].update(kwargs)
+
+
+def chat_enabled() -> bool:
+    return "chat" in EXTENSIONS and (EXT_DIR / "chat" / "__init__.py").exists()
+
 
 # Guard: a pytest run that skipped tests/conftest.py has no BANANA_DATA set and would
 # otherwise point at the live database (the test fixture deletes DB_PATH before migrating).
@@ -62,7 +122,9 @@ SESSION_DAYS = 30
 REMEMBER_DAYS = 365
 LOGIN_MAX_ATTEMPTS = 5
 LOGIN_WINDOW_MINUTES = 15
-MIN_PASSWORD_LENGTH = 8
+# The home edition holds the real household's ledger and keeps the longer floor it has
+# always enforced; a self-installed desktop copy keeps the documented 8.
+MIN_PASSWORD_LENGTH = 12 if EDITION == "home" else 8
 
 PLAID_CLIENT_ID = os.environ.get("PLAID_CLIENT_ID", "").strip()
 PLAID_SECRET = os.environ.get("PLAID_SECRET", "").strip()

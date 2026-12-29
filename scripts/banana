@@ -1,0 +1,412 @@
+#!/usr/bin/env python3
+"""banana — The Banana Stand CLI.
+
+    banana doctor      health check: db, journal, disk, migrations, service
+    banana migrate     apply pending migrations
+    banana backup      online-safe sqlite backup into backups/
+    banana passwd      set a user's password and revoke their sessions
+    banana sync        pull transactions for every connected bank
+    banana market      refresh balances + positions (hourly market timer)
+    banana verify F    check a backup file: integrity, migrations, row counts
+    banana drill       back up, reopen the copy and compare every table (the restore drill)
+    banana restore F   replace the live database with a verified backup
+    banana maintain    retention: purge old trash, expired sessions, old audit rows
+    banana snapshot    record today's balances and net worth (nightly timer)
+"""
+from __future__ import annotations
+
+import argparse
+import getpass
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from app import config, db, maintenance, money, networth, security  # noqa: E402
+
+OK = "\033[32m✓\033[0m"
+BAD = "\033[31m✗\033[0m"
+DIM = "\033[2m"
+OFF = "\033[0m"
+
+failures: list[str] = []
+
+
+def check(label: str, ok: bool, detail: str = "") -> None:
+    print(f"  {OK if ok else BAD} {label}" + (f"  {DIM}{detail}{OFF}" if detail else ""))
+    if not ok:
+        failures.append(label)
+
+
+def cmd_doctor(_args) -> int:
+    print(f"\n  The Banana Stand · doctor\n  {DIM}{config.DB_PATH}{OFF}\n")
+
+    exists = config.DB_PATH.exists()
+    check("database file", exists, f"{db.db_size_bytes() / 1024:.0f} KB" if exists else "missing")
+
+    if exists:
+        try:
+            conn = sqlite3.connect(f"file:{config.DB_PATH}?mode=ro", uri=True)
+            integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+            journal = conn.execute("PRAGMA journal_mode").fetchone()[0]
+            pages = conn.execute("PRAGMA page_count").fetchone()[0]
+            conn.close()
+            check("integrity", integrity == "ok", integrity)
+            check("journal mode", journal.lower() == "wal", journal)
+            check("pages", pages > 0, str(pages))
+        except Exception as exc:  # noqa: BLE001
+            check("database readable", False, str(exc))
+
+        wal = Path(str(config.DB_PATH) + "-wal")
+        if wal.exists():
+            print(f"  {DIM}· wal {wal.stat().st_size / 1024:.0f} KB{OFF}")
+
+    for label, path in (("data dir", config.DATA_DIR), ("backups dir", config.BACKUP_DIR), ("logs dir", config.LOG_DIR)):
+        writable = path.exists() and os.access(path, os.W_OK)
+        check(label, writable, str(path))
+
+    try:
+        usage = shutil.disk_usage(ROOT)
+        free_gb = usage.free / 1024**3
+        check("disk free", free_gb >= 1, f"{free_gb:.1f} GB")
+    except OSError as exc:
+        check("disk free", False, str(exc))
+
+    try:
+        applied = db.query_all("SELECT version FROM schema_migrations ORDER BY version")
+        check("migrations", len(applied) > 0, f"{len(applied)} applied")
+        counts = {t: db.count(t) for t in ("households", "users", "accounts", "transactions")}
+        print(f"  {DIM}· rows: " + ", ".join(f"{k} {v}" for k, v in counts.items()) + OFF)
+    except Exception as exc:  # noqa: BLE001
+        check("schema", False, str(exc))
+
+    for entry in maintenance.permissions():
+        if entry["missing"]:
+            if entry["label"] in (".env", "fernet key"):
+                print(f"  {DIM}· {entry['label']} not present{OFF}")
+            continue
+        check(f"{entry['label']} perms", entry["ok"], f"{entry['mode']} → want ≤ 600/700")
+
+    try:
+        backups = maintenance.backup_status()
+        if backups["count"] == 0:
+            check("backups", False, "none yet — run banana backup")
+        else:
+            check("backup age", backups["age_days"] is not None and backups["age_days"] <= 7,
+                  f"{backups['age_days']} d · {backups['count']} file(s)")
+    except Exception as exc:  # noqa: BLE001
+        check("backups", False, str(exc))
+
+    try:
+        state = subprocess.run(
+            ["systemctl", "is-active", "banana-stand"], capture_output=True, text=True, timeout=5
+        ).stdout.strip()
+        check("service", state == "active", state or "unknown")
+    except Exception:  # noqa: BLE001
+        print(f"  {DIM}· service check skipped{OFF}")
+
+    print()
+    if failures:
+        print(f"  {BAD} {len(failures)} problem(s): {', '.join(failures)}\n")
+        return 1
+    print(f"  {OK} all clear\n")
+    return 0
+
+
+def cmd_migrate(_args) -> int:
+    applied = db.migrate()
+    print(f"  {OK} applied {len(applied)}: {', '.join(applied) if applied else 'none pending'}")
+    return 0
+
+
+def cmd_backup(_args) -> int:
+    config.BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    target = config.BACKUP_DIR / f"banana-stand-{stamp}.db"
+    src = sqlite3.connect(config.DB_PATH)
+    dst = sqlite3.connect(target)
+    with dst:
+        src.backup(dst)
+    dst.close()
+    src.close()
+    print(f"  {OK} {target}  {target.stat().st_size / 1024:.0f} KB")
+    return 0
+
+
+def cmd_passwd(args) -> int:
+    handle = " ".join(args.email.split()).lower()
+    row = db.query_one("SELECT id, email FROM users WHERE email = ?", (handle,))
+    if row is None:
+        print(f"  {BAD} no user named {args.email}")
+        return 1
+    password = getpass.getpass("New password: ")
+    again = getpass.getpass("Again: ")
+    if password != again:
+        print(f"  {BAD} passwords do not match")
+        return 1
+    problem = security.password_problem(password)
+    if problem:
+        print(f"  {BAD} {problem}")
+        return 1
+    with db.session_scope() as conn:
+        conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (security.hash_password(password), row["id"]))
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],))
+    print(f"  {OK} password updated for {row['email']}; sessions revoked")
+    return 0
+
+
+def cmd_seed(_args) -> int:
+    print("  seed data ships with Phase 3 (categories + CSV import).")
+    return 0
+
+
+def cmd_sync(_args) -> int:
+    from app import plaid, plaid_sync
+
+    if not plaid.configured():
+        print(f"  {DIM}plaid not configured; nothing to sync.{OFF}")
+        return 0
+    rows = db.query_all("SELECT * FROM plaid_items")
+    if not rows:
+        print("  no connected banks yet.")
+        return 0
+    failures = 0
+    for row in rows:
+        item = dict(row)
+        summary = plaid_sync.sync_item(item["household_id"], item)
+        name = item["institution_name"] or item["plaid_item_id"]
+        line = f"{name}: {summary['added']} new · {summary['modified']} updated · {summary['removed']} removed"
+        if summary["error"]:
+            failures += 1
+            print(f"  {BAD} {line} {DIM}({summary['error']}){OFF}")
+        else:
+            print(f"  {OK} {line}")
+    return 1 if failures else 0
+
+
+def cmd_market(_args) -> int:
+    from app import plaid, plaid_sync
+
+    if not plaid.configured():
+        print(f"  {DIM}plaid not configured; nothing to refresh.{OFF}")
+        return 0
+    rows = db.query_all("SELECT DISTINCT household_id FROM plaid_items")
+    if not rows:
+        print("  no connected banks yet.")
+        return 0
+    failures = 0
+    for row in rows:
+        for result in plaid_sync.poll_market(row["household_id"]):
+            name = result["item"] or "account"
+            bits = []
+            if result["refreshed"]:
+                bits.append("institution refreshed")
+            if result["balances"]:
+                bits.append(f"{result['balances']} balances")
+            if result["holdings"]:
+                bits.append(f"{result['holdings']} positions")
+            line = f"{name}: " + (" · ".join(bits) or "nothing to update")
+            if result["error"]:
+                failures += 1
+                print(f"  {BAD} {line} {DIM}({result['error']}){OFF}")
+            else:
+                print(f"  {OK} {line}")
+    return 1 if failures else 0
+
+
+def cmd_quotes(_args) -> int:
+    from app import quotes
+
+    households = db.query_all("SELECT id, name FROM households ORDER BY id")
+    if not households:
+        print(f"  {BAD} no households")
+        return 1
+    failures = 0
+    for household in households:
+        result = quotes.refresh_manual(household["id"])
+        if not result["priced"] and not result["missed"]:
+            print(f"  {DIM}{household['name']}: no manual holdings{OFF}")
+            continue
+        for symbol, cents in result["priced"]:
+            print(f"  {OK} {symbol:<6} {money.format_money(cents)}")
+        for symbol in result["missed"]:
+            failures += 1
+            print(f"  {BAD} {symbol:<6} no quote")
+    return 1 if failures else 0
+
+
+def service_active() -> bool:
+    try:
+        return subprocess.run(["systemctl", "is-active", "banana-stand"],
+                              capture_output=True, text=True, timeout=5).stdout.strip() == "active"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def cmd_verify(args) -> int:
+    info = maintenance.verify(Path(args.file))
+    if not info["ok"]:
+        print(f"  {BAD} {info.get('error') or info.get('integrity')}")
+        return 1
+    print(f"  {OK} {info['path']}  {info['bytes'] / 1024:.0f} KB · {info['migrations']} migrations")
+    for table, n in info["counts"].items():
+        print(f"  {DIM}· {table:<22} {n}{OFF}")
+    return 0
+
+
+def cmd_drill(args) -> int:
+    print(f"  {DIM}backing up, reopening the copy, comparing every table…{OFF}")
+    result = maintenance.drill(keep=args.keep)
+    if result["mismatches"]:
+        print(f"  {BAD} table mismatches:")
+        for table, (live, copied) in result["mismatches"].items():
+            print(f"     {table}: live {live} vs copy {copied}")
+        return 1
+    if not result["ok"]:
+        print(f"  {BAD} drill failed: {result.get('integrity')}")
+        return 1
+    print(f"  {OK} restore drill passed · {result['bytes'] / 1024:.0f} KB · every table matched")
+    return 0
+
+
+def cmd_restore(args) -> int:
+    source = Path(args.file)
+    info = maintenance.verify(source)
+    if not info["ok"]:
+        print(f"  {BAD} refusing: {info.get('error') or info.get('integrity')}")
+        return 1
+    print(f"  This will replace {DIM}{config.DB_PATH}{OFF} with {DIM}{source}{OFF}")
+    for table, n in info["counts"].items():
+        print(f"  {DIM}· {table:<22} {n}{OFF}")
+    if not args.yes:
+        print(f"  {BAD} re-run with --yes to proceed")
+        return 2
+
+    was_active = service_active() and not args.no_service
+    if was_active:
+        print("  stopping service…")
+        subprocess.run(["systemctl", "stop", "banana-stand"], check=False)
+    try:
+        result = maintenance.restore_from(source, pre_backup=not args.no_pre_backup)
+        if not result["ok"]:
+            print(f"  {BAD} {result['error']}")
+            return 1
+        applied = db.migrate()
+        maintenance.checkpoint()
+        if result.get("snapshot"):
+            print(f"  {OK} previous database saved to {result['snapshot']}")
+        if applied:
+            print(f"  {OK} applied {len(applied)} migration(s): {', '.join(applied)}")
+        from app import networth
+        for row in db.query_all("SELECT id FROM households"):
+            networth.recalc(row["id"])
+        print(f"  {OK} restored from {source}")
+    finally:
+        if was_active:
+            print("  starting service…")
+            subprocess.run(["systemctl", "start", "banana-stand"], check=False)
+    return 0
+
+
+def cmd_maintain(args) -> int:
+    result = maintenance.purge(deleted_days=args.days, audit_days=args.audit_days, dry_run=args.dry_run)
+    label = "would purge" if result["dry_run"] else "purged"
+    print(f"  {OK} {label}: {result['purged_transactions']} trashed transaction(s), "
+          f"{result['purged_sessions']} expired session(s), {result['purged_audit']} audit row(s)")
+    if not result["dry_run"]:
+        print(f"  {DIM}· swept {result['swept_import_files']} import file(s) · db {result['bytes_after'] / 1024:.0f} KB{OFF}")
+        if args.vacuum:
+            if service_active():
+                print(f"  {BAD} vacuum skipped: stop banana-stand first, then run with --vacuum")
+            else:
+                conn = db.connect()
+                try:
+                    conn.execute("VACUUM")
+                finally:
+                    conn.close()
+                print(f"  {OK} vacuumed")
+    return 0
+
+
+def cmd_snapshot(_args) -> int:
+    households = db.query_all("SELECT id, name FROM households ORDER BY id")
+    if not households:
+        print(f"  {BAD} no households")
+        return 1
+    for household in households:
+        result = networth.snapshot(household["id"])
+        print(f"  {OK} {household['name']}  {result['as_of']}  "
+              f"{result['accounts']} accounts  net {money.format_money(result['net'])}")
+    return 0
+
+
+def cmd_repair(args) -> int:
+    """One-off ledger repairs. Dry-run unless --apply; counts and sums only.
+
+    The work lives in app/repair's module CLI so the desktop product can run the same
+    command without a shell wrapper.
+    """
+    from app import repair
+
+    return repair._cli(["--apply"] if args.apply else [])
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="banana", description="The Banana Stand CLI")
+    sub = parser.add_subparsers(dest="cmd")
+
+    sub.add_parser("doctor", help="health check").set_defaults(func=cmd_doctor)
+    sub.add_parser("migrate", help="apply migrations").set_defaults(func=cmd_migrate)
+    sub.add_parser("backup", help="sqlite backup").set_defaults(func=cmd_backup)
+
+    p = sub.add_parser("passwd", help="set a password")
+    p.add_argument("email")
+    p.set_defaults(func=cmd_passwd)
+
+    sub.add_parser("seed", help="demo data").set_defaults(func=cmd_seed)
+    sub.add_parser("sync", help="sync every connected bank").set_defaults(func=cmd_sync)
+    sub.add_parser("market", help="refresh balances + positions").set_defaults(func=cmd_market)
+    sub.add_parser("quotes", help="re-price manual holdings from Nasdaq").set_defaults(func=cmd_quotes)
+    sub.add_parser("snapshot", help="record today's balances and net worth").set_defaults(func=cmd_snapshot)
+
+    p = sub.add_parser("verify", help="verify a backup file")
+    p.add_argument("file")
+    p.set_defaults(func=cmd_verify)
+
+    p = sub.add_parser("drill", help="backup + restore drill")
+    p.add_argument("--keep", action="store_true", help="keep the drill copy")
+    p.set_defaults(func=cmd_drill)
+
+    p = sub.add_parser("restore", help="restore the live database from a backup")
+    p.add_argument("file")
+    p.add_argument("--yes", action="store_true")
+    p.add_argument("--no-pre-backup", action="store_true")
+    p.add_argument("--no-service", action="store_true", help="do not stop/start the systemd unit")
+    p.set_defaults(func=cmd_restore)
+
+    p = sub.add_parser("maintain", help="retention purge")
+    p.add_argument("--days", type=int, default=90, help="keep trashed transactions this many days")
+    p.add_argument("--audit-days", type=int, default=365)
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--vacuum", action="store_true")
+    p.set_defaults(func=cmd_maintain)
+
+    p = sub.add_parser("repair", help="one-off ledger repairs (dry run by default)")
+    p.add_argument("--apply", action="store_true", help="write the fixes (default: report only)")
+    p.set_defaults(func=cmd_repair)
+
+    args = parser.parse_args()
+    if not getattr(args, "func", None):
+        parser.print_help()
+        return 2
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -9,10 +9,12 @@
   </div>
 </div>
 
+{% set sections = [('profile', 'Profile'), ('bank', 'Bank Connections'), ('security', 'Security')] %}
+{% if features.desktop_lan %}{% set sections = sections + [('phone', 'Phone Access')] %}{% endif %}
+{% if features.updater %}{% set sections = sections + [('updates', 'Updates')] %}{% endif %}
+{% set sections = sections + [('manage', 'Manage'), ('about', 'About')] %}
 <nav class="tabs" aria-label="Settings sections">
-  {% for key, label in [('profile', 'Profile'), ('bank', 'Bank Connections'), ('security', 'Security'),
-                        ('phone', 'Phone Access'), ('updates', 'Updates'), ('manage', 'Manage'),
-                        ('about', 'About')] %}
+  {% for key, label in sections %}
   <a class="tab{% if tab == key %} is-active{% endif %}" href="/settings?tab={{ key }}"
      {% if tab == key %}aria-current="page"{% endif %}>{{ label }}</a>
   {% endfor %}
@@ -78,12 +80,19 @@
   <ol class="steps">
     <li><span class="step-n">1</span><span>Create a free developer account at <strong>dashboard.plaid.com</strong> and choose <strong>Personal use</strong>.</span></li>
     <li><span class="step-n">2</span><span>Open <strong>Developers → Keys</strong> and copy the Client ID and the production secret.</span></li>
+    {% if features.bank_keys_screen %}
     <li><span class="step-n">3</span><span>Paste them into <a href="/settings/plaid">Plaid credentials</a>. The app tests them before saving.</span></li>
   </ol>
   <p class="field-hint">Never paste the secret into chat or a note. It belongs in this app's encrypted settings and nowhere else.</p>
   <div class="form-actions">
     <a class="btn btn-primary" href="/settings/plaid">Enter Plaid keys</a>
   </div>
+    {% else %}
+    <li><span class="step-n">3</span><span>Put <code>PLAID_CLIENT_ID</code>, <code>PLAID_SECRET</code> and
+      <code>PLAID_ENV</code> in this server's environment file, then restart the service.</span></li>
+  </ol>
+  <p class="field-hint">Never paste the secret into chat or a note; it belongs in that file and nowhere else.</p>
+    {% endif %}
 
   {% else %}
 
@@ -187,6 +196,7 @@
 </section>
 {% endif %}
 
+{% if features.bank_keys_screen %}
 <section class="card">
   <h2 class="card-title">Plaid credentials</h2>
   <p class="sub">{% if plaid_ready %}Configured — running in {{ plaid_env }} mode with {{ slots_used }} of {{ plaid_max }} Item slots used.{% else %}Not configured yet — that is why no bank can be linked.{% endif %}</p>
@@ -195,7 +205,9 @@
     <a class="btn btn-ghost" href="/settings/plaid">Open Plaid credentials</a>
   </div>
 </section>
+{% endif %}
 
+{% if features.recovery_kit %}
 <section class="card">
   <h2 class="card-title">Recovery kit</h2>
   <p class="sub">What to do if this computer is lost, or the app will not open.</p>
@@ -204,6 +216,7 @@
     <a class="btn btn-ghost" href="/settings/recovery">Open recovery kit</a>
   </div>
 </section>
+{% endif %}
 {% endif %}
 
 {# ── Security ────────────────────────────────────────────────────────── #}
@@ -417,8 +430,9 @@
     <li><a href="https://github.com/Rivendell-Ledger/banana-stand-desktop/blob/main/LICENSE" target="_blank" rel="noopener">License</a><span class="muted">MIT</span></li>
     <li><a href="/settings/audit">Audit log</a><span class="muted">every change, who and when</span></li>
   </ul>
-  <p class="field-hint">Everything lives on this machine in SQLite. No third party holds the ledger,
-  and the only network call the app makes on its own is the optional update check.</p>
+  <p class="field-hint">Everything lives in SQLite on the machine that runs the app. No third party
+  holds the ledger{% if features.updater %}, and the only network call the app makes on its own is the
+  optional update check{% else %}. Prices and bank data are the only outside calls it makes{% endif %}.</p>
 </section>
 
 <section class="card">

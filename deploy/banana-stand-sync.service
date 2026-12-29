@@ -1,0 +1,15 @@
+[Unit]
+Description=The Banana Stand — Plaid transaction sync every six hours
+Documentation=file:///root/banana-stand-home/current/README.md
+After=network-online.target banana-stand.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/root/banana-stand-home/current
+EnvironmentFile=-/root/banana-stand/.env
+EnvironmentFile=-/root/banana-stand-home/deploy.env
+ExecStart=/root/banana-stand-home/venv/bin/python /root/banana-stand-home/current/scripts/banana sync
+Nice=10

@@ -91,7 +91,44 @@ def backup_to(target: Path | None = None) -> Path:
         target.chmod(0o600)
     except OSError:
         pass
+    # The database alone cannot be restored: the key that opens the bank tokens lives
+    # beside it. Keep one copy next to the backups, in a folder only the owner can read,
+    # so the pair is never separated by a machine that dies.
+    backup_key()
     return target
+
+
+def key_backup_path() -> Path:
+    return config.BACKUP_DIR / "secret" / "fernet.key"
+
+
+def backup_key() -> Path | None:
+    """Copy the token-encryption key into backups/secret/ (0700 dir, 0600 file).
+
+    Never creates a key: if none exists there is nothing to copy, and minting one here
+    would be the exact mistake this function exists to prevent.
+    """
+    source = Path(config.SECRET_DIR) / "fernet.key"
+    if not source.exists():
+        return None
+    folder = backup_key_directory()
+    target = folder / "fernet.key"
+    try:
+        shutil.copyfile(source, target)
+        target.chmod(0o600)
+        return target
+    except OSError:
+        return None
+
+
+def backup_key_directory() -> Path:
+    folder = config.BACKUP_DIR / "secret"
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        folder.chmod(0o700)
+    except OSError:
+        pass
+    return folder
 
 
 def drill(keep: bool = False) -> dict:

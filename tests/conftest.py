@@ -25,3 +25,18 @@ if _FAKE_NOW:
 else:
     _FROZEN_NOW = db.local_now()
 db.local_now = lambda: _FROZEN_NOW  # type: ignore[assignment]
+
+
+# ---------------------------------------------------------------- edition markers
+def pytest_collection_modifyitems(config, items):
+    """Skip the tests that belong to the other product; every other test runs in both."""
+    import pytest
+
+    from app import config as app_config
+
+    other = "desktop" if app_config.EDITION == "home" else "home"
+    marker = f"{other}_only"
+    skip = pytest.mark.skip(reason=f"{marker}: this run is BANANA_EDITION={app_config.EDITION}")
+    for item in items:
+        if marker in item.keywords:
+            item.add_marker(skip)

@@ -1,0 +1,16 @@
+[Unit]
+Description=The Banana Stand — retention purge and restore drill
+Documentation=file:///root/banana-stand-home/current/README.md
+After=network-online.target banana-stand.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/root/banana-stand-home/current
+EnvironmentFile=-/root/banana-stand/.env
+EnvironmentFile=-/root/banana-stand-home/deploy.env
+ExecStart=/root/banana-stand-home/venv/bin/python /root/banana-stand-home/current/scripts/banana maintain --days 90 --audit-days 365
+ExecStart=/root/banana-stand-home/venv/bin/python /root/banana-stand-home/current/scripts/banana drill
+Nice=10

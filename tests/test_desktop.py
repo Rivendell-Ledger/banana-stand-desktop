@@ -238,11 +238,13 @@ def test_plaid_cap_and_env_validation():
     assert _plaid_env("sandbox") == "sandbox"
 
 
-def test_password_minimum_is_eight():
-    from app import security
+def test_password_minimum_matches_the_edition():
+    from app import config, security
 
-    assert security.password_problem("abcdefgh") is None
-    assert security.password_problem("abcdefg") is not None
+    floor = config.MIN_PASSWORD_LENGTH
+    assert floor in (8, 12)
+    assert security.password_problem("a" * floor) is None
+    assert security.password_problem("a" * (floor - 1)) is not None
 
 
 def test_private_lan_address_filter():
@@ -288,6 +290,10 @@ def test_export_refuses_a_key_that_does_not_match(clean_db):
     from cryptography.fernet import Fernet
 
     hid = _hid()
+    # A key exists (so nothing is minted) but it is not the one that wrote the row:
+    # the shape of a restore that moved the database and left the old key in place.
+    recovery.key_path().parent.mkdir(parents=True, exist_ok=True)
+    recovery.key_path().write_bytes(Fernet.generate_key())
     other = Fernet(Fernet.generate_key())
     db.execute(
         "INSERT INTO plaid_items(household_id, plaid_item_id, access_token_enc, status, created_at, updated_at)"

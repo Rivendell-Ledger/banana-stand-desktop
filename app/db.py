@@ -134,6 +134,29 @@ def _pre_migration_backup(conn: sqlite3.Connection) -> None:
         logger.warning("could not write a pre-migration backup: %s", exc)
 
 
+# The two trees numbered some migrations differently before they became one chain. A
+# database that ran the old name already has the schema, so the name is recorded as an
+# alias of the canonical file rather than re-run (running it again would fail on the
+# column it added). Every value is a version that exists in migrations/.
+LEGACY_MIGRATIONS = {
+    "018_password_hint": "021_password_hint",       # desktop only, now 021
+    "019_ledger_integrity": "018_ledger_integrity",  # desktop numbering of the ledger fix
+    "020_account_owner": "019_account_owner",        # desktop numbering of the owner column
+    "021_data_truth": "020_data_truth",              # desktop numbering of P0
+}
+
+# A migration is applied once, but an interrupted upgrade (or a database restored from a
+# backup taken mid-chain) can leave the schema ahead of schema_migrations. The ALTERs in
+# this chain are additive, so "column already there" and "table already there" mean the
+# file's work is done: record it instead of failing the whole startup.
+_ALREADY_APPLIED = ("duplicate column name", "already exists")
+
+
+def canonical_version(version: str) -> str:
+    """The file a recorded version means in the unified chain."""
+    return LEGACY_MIGRATIONS.get(version, version)
+
+
 def migrate() -> list[str]:
     """Apply numbered migration files in order. Returns the versions applied this run."""
     applied_now: list[str] = []
@@ -144,7 +167,8 @@ def migrate() -> list[str]:
             "version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
         )
         conn.commit()
-        done = {r["version"] for r in conn.execute("SELECT version FROM schema_migrations")}
+        recorded = {r["version"] for r in conn.execute("SELECT version FROM schema_migrations")}
+        done = {canonical_version(v) for v in recorded}
         pending = [p for p in sorted(config.MIGRATIONS_DIR.glob("*.sql")) if p.stem not in done]
         if pending and done:
             _pre_migration_backup(conn)
@@ -158,7 +182,21 @@ def migrate() -> list[str]:
                 + f"\nINSERT INTO schema_migrations(version, applied_at) VALUES ('{safe_version}', '{utcnow()}');\n"
                 + "COMMIT;"
             )
-            conn.executescript(script)
+            try:
+                conn.executescript(script)
+            except sqlite3.OperationalError as exc:
+                if not any(marker in str(exc) for marker in _ALREADY_APPLIED):
+                    raise
+                # The column/table this file adds is already present: record it so the
+                # next start does not try again, and keep the statement out of the log.
+                conn.rollback()
+                conn.execute(
+                    "INSERT OR REPLACE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                    (version, utcnow()),
+                )
+                conn.commit()
+                logger.info("migration %s was already in the schema; recorded", version)
+                continue
             applied_now.append(version)
     finally:
         conn.close()
@@ -179,6 +217,12 @@ def execute(sql: str, params: tuple = ()) -> int:
     with session_scope() as conn:
         cur = conn.execute(sql, params)
         return cur.lastrowid or 0
+
+
+def migration_versions() -> set[str]:
+    """Every version this database records, canonical and legacy."""
+    rows = query_all("SELECT version FROM schema_migrations")
+    return {r["version"] for r in rows}
 
 
 def table_exists(name: str) -> bool:

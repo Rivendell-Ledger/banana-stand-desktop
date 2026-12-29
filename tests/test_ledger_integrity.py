@@ -567,8 +567,9 @@ def test_z1_21_another_households_category_is_rejected(client):
 # ---------------------------------------------------------------- schema
 def test_ledger_integrity_migration_applied(client):
     versions = {r["version"] for r in db.query_all("SELECT version FROM schema_migrations")}
-    # The desktop tree numbers its own migrations; the server tree's is 018.
-    assert "019_ledger_integrity" in versions
+    # One chain now: the server tree's numbering is canonical (the desktop's 019 is an
+    # alias recognised by db.LEGACY_MIGRATIONS).
+    assert "018_ledger_integrity" in versions
     indexes = {r["name"] for r in db.query_all(
         "SELECT name FROM sqlite_master WHERE type = 'index'")}
     assert {"idx_txn_transfer_pair", "idx_txn_account_date_amount"} <= indexes

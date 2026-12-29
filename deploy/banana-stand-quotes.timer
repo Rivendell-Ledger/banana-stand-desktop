@@ -1,0 +1,9 @@
+[Unit]
+Description=The Banana Stand — re-price hand-kept holdings every 15 min
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 09..16:00/15
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
