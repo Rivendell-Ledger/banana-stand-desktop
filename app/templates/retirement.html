@@ -1,11 +1,12 @@
 {% extends "base.html" %}
-{% block title %}Retirement · {{ app_name }}{% endblock %}
+{% block title %}{{ 'Forecasting' if request.url.path.startswith('/forecasting') else 'Retirement' }} · {{ app_name }}{% endblock %}
+
 
 {% block content %}
 <div class="page-head">
   <div>
     <p class="eyebrow">Plan</p>
-    <h1>Retirement</h1>
+    <h1>{{ 'Forecasting' if request.url.path.startswith('/forecasting') else 'Retirement' }}</h1>
     <p class="sub">
       {% if result.ready %}
         {{ result.started }} → {{ result.ends }} · age {{ plan.max_age }} · your real accounts, projected
@@ -15,6 +16,8 @@
     </p>
   </div>
 </div>
+
+{% include "_forecast_hero.html" %}
 
 {% set active = 'outlook' if result.ready else 'setup' %}
 <div class="page-tabs" data-tabs role="tablist" aria-label="Sections">
@@ -520,4 +523,8 @@
 </section>
 </div>
 {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/p4b.js?v={{ asset_v }}" defer></script>
 {% endblock %}

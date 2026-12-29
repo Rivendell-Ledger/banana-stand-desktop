@@ -776,10 +776,35 @@
         </form>
       </div>
 
-      <div class="tx-field" data-goal-field hidden>
+      {% if t.amount_cents < 0 and not t.is_transfer %}
+      <div class="tx-field" data-goal-field>
         <span class="tx-field-k">Goal</span>
-        <span class="tx-value is-empty">No goals yet</span>
+        {% if t.goal_id %}
+        {% set linked = goal_rows|selectattr('id', 'equalto', t.goal_id)|first %}
+        <span class="chip chip-accent" data-goal-chip>{{ linked.name if linked else 'Goal' }}</span>
+        {% else %}
+        <span class="tx-value is-empty">Not from a goal</span>
+        {% endif %}
+        <form method="post" action="/transactions/{{ t.id }}/goal" class="tx-inline">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="next" value="/transactions?{{ qs }}&open={{ t.id }}">
+          <label class="sr-only" for="d-goal">Spend from a save-up goal</label>
+          <span class="select-wrap">
+            <select class="input" id="d-goal" name="goal_id">
+              <option value="">None</option>
+              {% for g in goal_rows %}
+              {% if (g.kind or 'save') == 'save' %}
+              <option value="{{ g.id }}" {% if t.goal_id == g.id %}selected{% endif %}>{{ g.name }}</option>
+              {% endif %}
+              {% endfor %}
+            </select>
+            <svg class="select-caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg>
+          </span>
+          <button class="btn btn-ghost btn-sm" type="submit">Save</button>
+        </form>
+        <p class="field-hint">Spending from a save-up goal lowers what that goal has put aside.</p>
       </div>
+      {% endif %}
 
       <div class="tx-field">
         <span class="tx-field-k">Attachments</span>

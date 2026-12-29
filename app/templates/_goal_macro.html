@@ -1,0 +1,13 @@
+{# P5's Dashboard card imports this: one goal, one line, no second layout to drift. #}
+{% macro goal_mini(g) %}
+<li class="goal-mini" data-goal-mini="{{ g.id }}">
+  <span class="goal-mini-emoji" aria-hidden="true">{{ g.emoji }}</span>
+  <span class="goal-mini-main">
+    <span class="goal-mini-name">{{ g.name }}</span>
+    <span class="prog goal-mini-prog"><span class="prog-fill" data-pct="{{ '%.1f'|format(g.pct) }}"></span>
+      {% if g.pace_pct is not none %}<span class="prog-tick" data-pct="{{ '%.1f'|format(g.pace_pct) }}"></span>{% endif %}
+    </span>
+  </span>
+  <span class="goal-mini-figure">{{ g.total_cents|money }} <em>of {{ g.target_cents|money }}</em></span>
+</li>
+{% endmacro %}

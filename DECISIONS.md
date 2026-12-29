@@ -308,3 +308,40 @@ plus one missing dimension (category groups). These are the calls behind the fix
   the enum). The seed maps every shipped category by name and falls back on kind (income →
   Income, transfer → Transfers, else Other), writes only into a NULL, and never renames,
   re-parents or re-files anything. Archived categories keep their group.
+
+## P4b — Recurring, Goals, Forecasting (app 1.28.0)
+
+- **A schedule is not a ledger.** Recurring's tiles read the schedule (confirmed rows × their
+  occurrences), and its "paid" state comes from `recurring.occurrence_paid()` — the one matching
+  rule the budget/forecast already use. No spend figure on the page is a spend total; the
+  page says so and names the month's expense budget beside it. This is why Recurring cannot
+  double count with Cash Flow, and the reconciliation test asserts the schedule total is
+  unchanged by the ledger row that settles it.
+- **`/recurring` and `/forecasting` are real pages now.** `/bills` and `/retirement` keep every
+  route, form and POST they had; the 2.0 names render the new screens and 302 nothing. One
+  handler serves `/retirement` and `/forecasting`, so the planner cannot drift between them.
+- **Paid and skipped are facts about one occurrence.** `recurring_marks` carries `paid`
+  (settled by hand) and `skipped` (this month does not count) per due date. The schedule row is
+  never rewritten, so next month is untouched. A skipped occurrence stays visible in Completed
+  with its own chip and leaves every tile — it is neither income nor expense this month.
+- **Overdue is its own group.** Past, unpaid, not skipped. Folding it into "Upcoming" shipped a
+  heading that promised the future above 26 stale bills.
+- **A goal's amount is money that is really there**: contributions + earmarked balances −
+  spending linked to the goal. `goal_allocations` never moves an account's balance; `allocate()`
+  refuses to earmark more of an account than it holds, so two goals can never both claim the same
+  dollar. A pay-down goal's amount is `start_cents − |current balance|`; the liability's own
+  balance stays the source of truth (P0 sign convention: liabilities are positive magnitudes).
+- **Pace decides status, and the tick is the plan.** `pace_pct` is the straight line from the
+  goal's creation to its target date; status is Completed / On track (≥ pace) / At risk (within
+  5 points behind) / Behind (more). No target date means no pace, and the card says
+  "No deadline" instead of inventing one.
+- **Life events are cash-flow rows on a copy of the plan.** `scenario_plan()` deep-copies the
+  saved plan and appends the enabled events to `plan["adjustments"]` (plus a retire-age shift for
+  a Retire event). The engine is untouched, and a projection with zero enabled events is the
+  baseline byte for byte — a test asserts it. The slider is a view (`?retire_age=`/`?end_age=`),
+  never a save.
+- **The house is cash flow, not equity.** A Buy-a-home event adds the down payment in its year
+  and the amortised payment after it; the projection does not add the home's value to net worth,
+  and the afford card says so. Payments are standard amortisation in integer cents.
+- **Scenario income is not taxed as income.** An Income-change event reduces spending in the
+  engine; it never enters AGI, so the page labels the events "cash-flow changes", not salary.

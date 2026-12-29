@@ -104,17 +104,20 @@ def test_old_urls_redirect_to_their_new_home(client):
     make_household(client)
     cases = {
         "/dashboard": "/",
-        "/recurring": "/bills",
         "/portfolio": "/investments",
         "/performance": "/investments?tab=performance",
-        "/forecasting": "/retirement",
         "/budget/plan": "/budget",
     }
     for old, new in cases.items():
         response = client.get(old, follow_redirects=False)
         assert response.status_code in (301, 302), old
         assert response.headers["location"] == new, old
-    # P4a built Investments, so /investments is no longer a redirect: it renders its page.
+    # P4a built Investments and P4b built Recurring + Forecasting, so those are no longer
+    # redirects: each renders its own page (the old screen stays at /bills, /retirement).
+    for path, words in (("/recurring", "Monthly"), ("/forecasting", "Your future")):
+        built = client.get(path, follow_redirects=False)
+        assert built.status_code == 200, path
+        assert words in built.text, path
     response = client.get("/investments", follow_redirects=False)
     assert response.status_code == 200
     assert "Holdings" in response.text

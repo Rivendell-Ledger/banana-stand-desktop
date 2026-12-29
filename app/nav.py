@@ -73,10 +73,8 @@ SETTINGS_ALIASES = {
 # and `/performance` now point *at* it.
 PAGE_REDIRECTS = {
     "/dashboard": "/",
-    "/recurring": "/bills",
     "/portfolio": "/investments",
     "/performance": "/investments?tab=performance",
-    "/forecasting": "/retirement",
     "/budget/plan": "/budget",
 }
 

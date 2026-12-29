@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+{% block title %}Manage recurring · {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow"><a href="/recurring">Recurring</a></p>
+    <h1>Manage recurring</h1>
+    <p class="sub">Every tracked bill and income. Change the amount, cadence, account, category or day; pause a
+      row without losing it; deleting keeps an Undo.</p>
+  </div>
+  <div class="head-actions">
+    <a class="btn btn-ghost" href="/recurring">Back to recurring</a>
+    <a class="btn btn-primary" href="/bills/new">Add</a>
+  </div>
+</div>
+
+{% if saved %}<div class="alert alert-ok">Saved.</div>{% endif %}
+{% if undone %}<div class="alert alert-ok">Restored.</div>{% endif %}
+{% if request.query_params.get('error') %}<div class="alert alert-error" role="alert">{{ request.query_params.get('error')|replace('+', ' ') }}</div>{% endif %}
+
+{% if request.query_params.get('undo') %}
+{% set undone_row = trash_rows|selectattr('id', 'equalto', request.query_params.get('undo')|int)|first %}
+<div class="alert alert-ok undo-bar" role="status">
+  <span>{{ undone_row.name if undone_row else 'Recurring item' }} deleted.</span>
+  {% if undone_row %}
+  <form method="post" action="/recurring/trash/{{ undone_row.id }}/restore">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="btn btn-ghost btn-sm" type="submit">Undo</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+
+<section class="card">
+  {% if rows %}
+  <div class="manage-table" role="table" aria-label="All recurring rows">
+    <div class="manage-head" role="row">
+      <span role="columnheader">Name</span>
+      <span role="columnheader">Amount</span>
+      <span role="columnheader">Cadence</span>
+      <span role="columnheader">Account</span>
+      <span role="columnheader">Category</span>
+      <span role="columnheader">Day</span>
+      <span role="columnheader">Actions</span>
+    </div>
+    {% for r in rows %}
+    <form method="post" action="/recurring/{{ r.id }}/quick" class="manage-row{% if r.paused %} is-paused{% endif %}"
+          role="row" data-manage-row="{{ r.id }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <span class="manage-name" role="cell">
+        <span class="rec-badge {{ 'is-income' if r.kind == 'income' else '' }}" aria-hidden="true">{{ r.name[:1]|upper }}</span>
+        <span>
+          <a class="manage-link" href="/bills/{{ r.id }}">{{ r.name }}</a>
+          <em class="manage-meta">{{ r.kind_label }} · {{ r.status_label }}{% if r.next_due_on %} · next {{ r.next_due_on|datefmt }}{% endif %}</em>
+        </span>
+      </span>
+      <span role="cell" class="manage-cell">
+        <label class="sr-only" for="amt-{{ r.id }}">Amount for {{ r.name }}</label>
+        <input class="input input-sm" id="amt-{{ r.id }}" name="amount" inputmode="decimal"
+               value="{{ r.amount_cents|money_input }}">
+      </span>
+      <span role="cell" class="manage-cell">
+        <label class="sr-only" for="cad-{{ r.id }}">Cadence for {{ r.name }}</label>
+        <span class="select-wrap">
+          <select class="input input-sm" id="cad-{{ r.id }}" name="cadence">
+            {% for key, meta in cadences.items() %}
+            <option value="{{ key }}" {% if r.cadence == key %}selected{% endif %}>{{ meta[0] }}</option>
+            {% endfor %}
+          </select>
+          <svg class="select-caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg>
+        </span>
+      </span>
+      <span role="cell" class="manage-cell">
+        <label class="sr-only" for="acct-{{ r.id }}">Account for {{ r.name }}</label>
+        <span class="select-wrap">
+          <select class="input input-sm" id="acct-{{ r.id }}" name="account_id">
+            <option value="">No account</option>
+            {% for a in accounts %}
+            <option value="{{ a.id }}" {% if r.account_id == a.id %}selected{% endif %}>{{ a.display_name or a.name }}</option>
+            {% endfor %}
+          </select>
+          <svg class="select-caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg>
+        </span>
+      </span>
+      <span role="cell" class="manage-cell">
+        <label class="sr-only" for="cat-{{ r.id }}">Category for {{ r.name }}</label>
+        <span class="select-wrap">
+          <select class="input input-sm" id="cat-{{ r.id }}" name="category_id">
+            <option value="">No category</option>
+            {% for c in cats %}
+            <option value="{{ c.id }}" {% if r.category_id == c.id %}selected{% endif %}>{{ c.name }}</option>
+            {% endfor %}
+          </select>
+          <svg class="select-caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg>
+        </span>
+      </span>
+      <span role="cell" class="manage-cell manage-day">
+        <label class="sr-only" for="day-{{ r.id }}">Day of month for {{ r.name }}</label>
+        <input class="input input-sm" id="day-{{ r.id }}" name="anchor_day" inputmode="numeric"
+               value="{{ r.anchor_day or '' }}" placeholder="—">
+      </span>
+      <span role="cell" class="manage-actions">
+        <button class="btn btn-primary btn-sm" type="submit">Save</button>
+        {% if r.paused %}
+        <button class="btn btn-ghost btn-sm" type="submit" formaction="/recurring/{{ r.id }}/resume">Resume</button>
+        {% else %}
+        <button class="btn btn-ghost btn-sm" type="submit" formaction="/recurring/{{ r.id }}/pause">Pause</button>
+        {% endif %}
+        <button class="btn btn-ghost btn-sm danger" type="submit" formaction="/recurring/{{ r.id }}/delete"
+                formnovalidate data-confirm="Delete {{ r.name }}?">Delete</button>
+      </span>
+    </form>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="sub">Nothing tracked yet. <a href="/bills/new">Add a bill</a> or
+    <a href="/recurring">scan your history</a>.</p>
+  {% endif %}
+</section>
+
+{% if trash_rows %}
+<section class="card">
+  <h2 class="card-title">Recently deleted</h2>
+  <ul class="recur-list">
+    {% for t in trash_rows %}
+    <li class="recur-row">
+      <span class="rec-badge" aria-hidden="true">{{ t.name[:1]|upper }}</span>
+      <div class="recur-main"><p class="recur-name">{{ t.name }}</p>
+        <p class="recur-meta">{{ 'Income' if t.kind == 'income' else 'Bill' }}</p></div>
+      <span class="recur-amount">{{ t.amount_cents|money }}</span>
+      <form method="post" action="/recurring/trash/{{ t.id }}/restore">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn btn-ghost btn-sm" type="submit">Undo</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

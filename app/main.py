@@ -31,9 +31,9 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.gzip import GZipMiddleware
 
 from . import (acctviews, alerts, bitcoin, budgets, cashflow, categories, config, csv_import,
-               db, extensions, forecast, goals, investing, maintenance, market, money, nav,
-               networth, performance, plaid, plaid_sync, portfolio, prefs, quotes, recovery,
-               recurring, reports, retirement, rules, search, security, settings_store,
+               db, extensions, forecast, forecasting, goals, investing, maintenance, market, money,
+               nav, networth, performance, plaid, plaid_sync, portfolio, prefs, quotes, recview,
+               recovery, recurring, reports, retirement, rules, search, security, settings_store,
                txledger, txns, uistate, updates)
 
 # ---------------------------------------------------------------- logging
@@ -1604,6 +1604,7 @@ def transactions_page(request: Request, page: int = 0, added: int = 0):
         next_id=next_id,
         open_activity=txledger.activity(hid, open_txn["id"]) if open_txn else [],
         open_attachments=txledger.attachments_for(open_txn["id"]) if open_txn else [],
+        goal_rows=goals.list_goals(hid),
         # A transfer with no opposite leg is money that moved but has no counterpart here;
         # say so where the transfers are listed instead of hiding it.
         unmatched=txns.unmatched_transfers(hid) if applied.get("kind") == "transfer" else None,
@@ -1743,6 +1744,34 @@ def transactions_review_all(request: Request, csrf: str = Form(""), next: str = 
     if next.startswith("/") and not next.startswith("//"):
         return redirect(next)
     return redirect("/")
+
+
+@app.post("/transactions/{txn_id}/goal")
+def txn_goal(request: Request, txn_id: int, csrf: str = Form(""), goal_id: str = Form(""),
+             next: str = Form("")):
+    """Spend from a save-up goal: the P2 goal_id column, now reachable from the drawer.
+
+    The goal's amount is derived (contributions + earmarks − its linked spending), so this
+    writes ONE column and the goal page follows. No balance is edited here.
+    """
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect(next if next.startswith("/") else "/transactions")
+    hid = user["household_id"]
+    txn = txns.get_transaction(hid, txn_id)
+    if txn is None:
+        raise HTTPException(status_code=404)
+    target = int(goal_id) if goal_id.isdigit() else None
+    if target is not None:
+        owned = db.query_one("SELECT id FROM goals WHERE household_id = ? AND id = ?", (hid, target))
+        if owned is None:
+            raise HTTPException(status_code=404)
+    db.execute("UPDATE transactions SET goal_id = ? WHERE household_id = ? AND id = ?",
+               (target, hid, txn_id))
+    audit("txn.goal", request, user, txn=txn_id, goal=target)
+    return redirect(next if next.startswith("/") else "/transactions")
 
 
 @app.post("/transactions/{txn_id}/posted")
@@ -4751,6 +4780,251 @@ def bill_delete(request: Request, recurring_id: int, csrf: str = Form("")):
     return redirect("/bills")
 
 
+# ---------------------------------------------------------------- recurring (P4b)
+def _recurring_redirect(page: str = "/recurring") -> RedirectResponse:
+    return redirect(page)
+
+
+@app.get("/recurring", response_class=HTMLResponse)
+def recurring_page(request: Request, month: str = "", tab: str = "", view: str = ""):
+    """Recurring: this month's bills and income, a calendar, and everything tracked.
+
+    `/bills` keeps every route it had. This page reads the same rows and the same
+    paid-matching; it adds the month's paid/skipped marks and the review flow.
+    """
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    hid = user["household_id"]
+    categories.ensure_taxonomy(hid)
+    key = month if budgets.month_key(month) == month else budgets.month_key()
+    tab = tab if tab in ("monthly", "all") else "monthly"
+    view = view if view in ("list", "calendar") else "list"
+    panel = recview.month_panel(hid, key)
+    return render(
+        request, "recurring.html",
+        panel=panel, tab=tab, view=view,
+        all_rows=recview.manage_rows(hid),
+        review=recview.review_queue(hid),
+        trash_rows=recview.trash(hid),
+        cats=categories.list_categories(hid),
+        accounts=networth.list_accounts(hid),
+        cadences=recurring.CADENCES,
+        today=db.local_today().isoformat(),
+        saved=request.query_params.get("saved"),
+        scanned=request.query_params.get("scanned"),
+        undone=request.query_params.get("undone"),
+    )
+
+
+@app.post("/recurring/scan")
+def recurring_scan(request: Request, csrf: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/recurring?error=csrf")
+    added = recurring.scan(user["household_id"])
+    audit("recurring.scanned", request, user, added=added)
+    return redirect(f"/recurring?scanned={added}&tab=all")
+
+
+@app.get("/recurring/review", response_class=HTMLResponse)
+def recurring_review_page(request: Request):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    hid = user["household_id"]
+    return render(request, "recurring_review.html", review=recview.review_queue(hid),
+                  cadences=recurring.CADENCES, accounts=networth.list_accounts(hid),
+                  cats=categories.list_categories(hid))
+
+
+@app.post("/recurring/review/{recurring_id}")
+def recurring_review(request: Request, recurring_id: int, csrf: str = Form(""),
+                     action: str = Form("accept"), cadence: str = Form(""),
+                     amount: str = Form(""), kind: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/recurring/review?error=csrf")
+    hid = user["household_id"]
+    row = recurring.get(hid, recurring_id)
+    if row is None:
+        raise HTTPException(status_code=404)
+    fields: dict = {}
+    if cadence in recurring.CADENCES:
+        fields["cadence"] = cadence
+        fields["interval_days"] = recurring.CADENCES[cadence][1]
+    if amount.strip():
+        cents = money.parse_money(amount) or 0
+        if cents > 0:
+            fields["amount_cents"] = cents
+    if kind in ("bill", "income"):
+        fields["kind"] = kind
+    if action == "ignore":
+        recurring.set_status(hid, recurring_id, "ignored")
+        audit("recurring.review_ignored", request, user, recurring=recurring_id)
+        return redirect("/recurring/review")
+    if action == "edit":
+        recurring.update(hid, recurring_id, **fields)
+        recurring.set_status(hid, recurring_id, "confirmed")
+        audit("recurring.review_edited", request, user, recurring=recurring_id)
+        return redirect("/recurring/review")
+    recurring.update(hid, recurring_id, **fields)
+    recurring.set_status(hid, recurring_id, "confirmed")
+    audit("recurring.confirmed", request, user, recurring=recurring_id)
+    return redirect("/recurring/review")
+
+
+@app.get("/recurring/manage", response_class=HTMLResponse)
+def recurring_manage_page(request: Request):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    hid = user["household_id"]
+    return render(request, "recurring_manage.html", rows=recview.manage_rows(hid),
+                  trash_rows=recview.trash(hid), accounts=networth.list_accounts(hid),
+                  cats=categories.list_categories(hid), cadences=recurring.CADENCES,
+                  undone=request.query_params.get("undone"),
+                  saved=request.query_params.get("saved"))
+
+
+@app.post("/recurring/{recurring_id}/pause")
+def recurring_pause(request: Request, recurring_id: int, csrf: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if csrf_ok(request, csrf):
+        recurring.set_status(user["household_id"], recurring_id, "paused")
+        audit("recurring.paused", request, user, recurring=recurring_id)
+    return redirect("/recurring/manage?saved=1")
+
+
+@app.post("/recurring/{recurring_id}/resume")
+def recurring_resume(request: Request, recurring_id: int, csrf: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if csrf_ok(request, csrf):
+        recurring.set_status(user["household_id"], recurring_id, "confirmed")
+        audit("recurring.resumed", request, user, recurring=recurring_id)
+    return redirect("/recurring/manage?saved=1")
+
+
+@app.post("/recurring/{recurring_id}/skip")
+def recurring_skip(request: Request, recurring_id: int, csrf: str = Form(""),
+                   due_on: str = Form(""), next: str = Form("/recurring")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/recurring?error=csrf")
+    hid = user["household_id"]
+    try:
+        due = db_date(due_on) if due_on else recview.skip_next(hid, recurring_id)
+        if due_on:
+            recview.mark(hid, recurring_id, due, "skipped")
+    except ValueError as exc:
+        return redirect(f"/recurring?error={str(exc).replace(' ', '+')}")
+    audit("recurring.skipped", request, user, recurring=recurring_id, due_on=due)
+    return redirect(next if next.startswith("/") else "/recurring")
+
+
+@app.post("/recurring/{recurring_id}/paid")
+def recurring_mark_paid(request: Request, recurring_id: int, csrf: str = Form(""),
+                        due_on: str = Form(""), next: str = Form("/recurring")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/recurring?error=csrf")
+    hid = user["household_id"]
+    row = recurring.get(hid, recurring_id)
+    if row is None:
+        raise HTTPException(status_code=404)
+    due = due_on or row["due_on"] or row["next_due_on"]
+    recview.mark(hid, recurring_id, due, "paid")
+    audit("recurring.marked_paid", request, user, recurring=recurring_id, due_on=due)
+    return redirect(next if next.startswith("/") else "/recurring")
+
+
+@app.post("/recurring/{recurring_id}/unpaid")
+def recurring_mark_unpaid(request: Request, recurring_id: int, csrf: str = Form(""),
+                          due_on: str = Form(""), next: str = Form("/recurring")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if csrf_ok(request, csrf) and due_on:
+        recview.unmark(user["household_id"], recurring_id, db_date(due_on), "paid")
+    return redirect(next if next.startswith("/") else "/recurring")
+
+
+@app.post("/recurring/{recurring_id}/quick")
+def recurring_quick(request: Request, recurring_id: int, csrf: str = Form(""),
+                    amount: str = Form(""), cadence: str = Form(""), account_id: str = Form(""),
+                    category_id: str = Form(""), anchor_day: str = Form("")):
+    """Manage recurring's inline edit: amount, cadence, account, category, day of month."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/recurring/manage?error=csrf")
+    hid = user["household_id"]
+    fields: dict = {}
+    if amount.strip():
+        cents = money.parse_money(amount) or 0
+        if cents <= 0:
+            return redirect("/recurring/manage?error=Amount+must+be+above+zero")
+        fields["amount_cents"] = cents
+    if cadence in recurring.CADENCES:
+        fields["cadence"] = cadence
+        fields["interval_days"] = recurring.CADENCES[cadence][1]
+    if account_id:
+        fields["account_id"] = int(account_id) if account_id.isdigit() else None
+    if category_id:
+        fields["category_id"] = int(category_id) if category_id.isdigit() else None
+    if anchor_day.isdigit() and 1 <= int(anchor_day) <= 31:
+        fields["anchor_day"] = int(anchor_day)
+    try:
+        recurring.update(hid, recurring_id, **fields)
+    except ValueError as exc:
+        return redirect(f"/recurring/manage?error={str(exc).replace(' ', '+')}")
+    audit("recurring.edited", request, user, recurring=recurring_id)
+    return redirect("/recurring/manage?saved=1")
+
+
+@app.post("/recurring/{recurring_id}/delete")
+def recurring_delete(request: Request, recurring_id: int, csrf: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/recurring/manage")
+    try:
+        trash_id = recview.delete_with_undo(user["household_id"], recurring_id)
+    except ValueError:
+        return redirect("/recurring/manage")
+    audit("recurring.deleted", request, user, recurring=recurring_id)
+    return redirect(f"/recurring/manage?undo={trash_id}")
+
+
+@app.post("/recurring/trash/{trash_id}/restore")
+def recurring_restore(request: Request, trash_id: int, csrf: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if csrf_ok(request, csrf):
+        try:
+            recview.restore(user["household_id"], trash_id)
+            audit("recurring.restored", request, user, trash=trash_id)
+            return redirect("/recurring/manage?undone=1")
+        except ValueError:
+            pass
+    return redirect("/recurring/manage")
+
+
 @app.get("/forecast", response_class=HTMLResponse)
 def forecast_page(request: Request, days: str = "90"):
     user = _require_or_redirect(request)
@@ -5080,7 +5354,21 @@ def retirement_page(request: Request):
         plan["spending"] = round(retirement.default_spending(hid) / 100, 2)
         plan["income"][0]["gross"] = round(retirement.default_gross(hid) / 100, 2)
         plan["people"][0]["name"] = plan["people"][0]["name"] or user["display_name"]
-    result = retirement.project(hid, plan)
+    # The timeline's slider is a VIEW of the same engine: it never saves a plan. The
+    # baseline run and the with-events run therefore both start from the same view, so
+    # the two lines differ only by the events.
+    try:
+        view_age = int(request.query_params.get("retire_age") or 0) or None
+        view_end = int(request.query_params.get("end_age") or 0) or None
+    except ValueError:
+        view_age = view_end = None
+    view_plan = forecasting.apply_view(plan, view_age, view_end)
+    result = retirement.project(hid, view_plan)
+    timeline = forecasting.timeline(hid, plan, result, retire_age=view_age, end_age=view_end)
+    home = next((e for e in timeline.get("events") or [] if e["kind"] == "home"), None)
+    afford = (forecasting.affordability(plan, timeline, home["amount_cents"], home["extra_cents"],
+                                        home["rate_pct"], home["term_months"])
+              if home and timeline.get("ready") else None)
     try:
         runs = max(200, min(int(request.query_params.get("runs") or 1000), 20000))
     except ValueError:
@@ -5097,8 +5385,22 @@ def retirement_page(request: Request):
                and int(a.get("current_balance_cents") or 0) > 0]
     return render(request, "retirement.html", plan=plan, result=result, mc=mc, earliest=earliest,
                   account_rows=rows,
+                  timeline=timeline, afford=afford, events=timeline.get("events") or [],
+                  event_kinds=forecasting.KINDS,
+                  assumptions=forecasting.view_state(plan),
+                  retired_age=view_age, end_age=view_end,
                   excluded_equity=sum(int(a["current_balance_cents"]) for a in outside),
                   excluded_equity_names=[a["name"] for a in outside])
+
+
+@app.get("/forecasting", response_class=HTMLResponse)
+def forecasting_page(request: Request):
+    """Forecasting is the retirement planner wearing its 2.0 name.
+
+    Same route handler, same controls: one page cannot drift from the other because
+    there is only one. `/retirement` stays the canonical URL for bookmarks and tests.
+    """
+    return retirement_page(request)
 
 
 @app.post("/retirement/save")
@@ -5187,6 +5489,153 @@ async def retirement_save(request: Request):
     retirement.save_plan(hid, plan)
     audit("retirement.saved", request, user)
     return redirect("/retirement")
+
+
+# ---------------------------------------------------------------- forecasting (P4b)
+def _event_fields(form) -> dict:
+    def num(key: str, default: float = 0.0) -> float:
+        raw = str(form.get(key) or "").replace(",", "").replace("$", "").strip()
+        try:
+            value = float(raw) if raw else default
+        except ValueError:
+            return default
+        return value if math.isfinite(value) else default
+
+    def whole(key: str, default: int = 0) -> int:
+        return int(round(num(key, default)))
+
+    def cents(key: str) -> int:
+        return max(0, int(round(num(key) * 100)))
+
+    end = str(form.get("end_year") or "").strip()
+    age = str(form.get("age") or "").strip()
+    return {
+        "name": str(form.get("name") or "").strip()[:60] or None,
+        "amount_cents": cents("amount"),
+        "extra_cents": cents("down_payment"),
+        "rate_pct": num("rate_pct"),
+        "term_months": max(1, min(whole("term_years", 30) * 12, 600)),
+        "start_year": whole("start_year", db.local_today().year),
+        "end_year": whole("end_year") if end.isdigit() else None,
+        "age": whole("age") if age.isdigit() else None,
+        "notes": str(form.get("notes") or "").strip()[:200] or None,
+    }
+
+
+@app.post("/forecasting/events")
+async def forecasting_event_create(request: Request):
+    form = await request.form()
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, str(form.get("csrf") or "")):
+        return redirect("/forecasting?error=csrf#events")
+    fields = _event_fields(form)
+    try:
+        forecasting.create(user["household_id"], str(form.get("kind") or "expense"),
+                           fields["name"] or "Event", fields["amount_cents"], fields["extra_cents"],
+                           fields["rate_pct"], fields["term_months"], fields["start_year"],
+                           fields["end_year"], fields["age"], fields["notes"])
+        audit("forecasting.event_added", request, user)
+    except ValueError as exc:
+        return redirect(f"/forecasting?error={str(exc).replace(' ', '+')}#events")
+    return redirect("/forecasting?saved=1#events")
+
+
+@app.post("/forecasting/events/{event_id}")
+async def forecasting_event_update(request: Request, event_id: int):
+    form = await request.form()
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, str(form.get("csrf") or "")):
+        return redirect("/forecasting?error=csrf#events")
+    hid = user["household_id"]
+    if forecasting.get(hid, event_id) is None:
+        raise HTTPException(status_code=404)
+    fields = _event_fields(form)
+    if fields["name"] is None:
+        fields.pop("name")
+    forecasting.update(hid, event_id, **fields)
+    audit("forecasting.event_edited", request, user, event=event_id)
+    return redirect("/forecasting?saved=1#events")
+
+
+@app.post("/forecasting/events/{event_id}/toggle")
+def forecasting_event_toggle(request: Request, event_id: int, csrf: str = Form(""),
+                             enabled: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if csrf_ok(request, csrf):
+        forecasting.set_enabled(user["household_id"], event_id, bool(enabled))
+    return redirect("/forecasting#events")
+
+
+@app.post("/forecasting/events/{event_id}/move")
+def forecasting_event_move(request: Request, event_id: int, csrf: str = Form(""),
+                           start_year: str = Form("")):
+    """A dragged marker writes one year; fetch gets JSON back, a plain post redirects."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return JSONResponse({"ok": False, "error": "csrf"}, status_code=403)
+    try:
+        forecasting.move(user["household_id"], event_id, int(start_year))
+    except (ValueError, TypeError) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    audit("forecasting.event_moved", request, user, event=event_id, year=start_year)
+    if request.headers.get("x-requested-with", "").lower() == "fetch":
+        return JSONResponse({"ok": True, "start_year": int(start_year)})
+    return redirect("/forecasting#events")
+
+
+@app.post("/forecasting/events/{event_id}/delete")
+def forecasting_event_delete(request: Request, event_id: int, csrf: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if csrf_ok(request, csrf):
+        forecasting.delete(user["household_id"], event_id)
+    return redirect("/forecasting")
+
+
+@app.get("/api/forecasting/projection")
+def api_forecasting_projection(request: Request, retire_age: str = "", end_age: str = ""):
+    """The debounced slider endpoint: same engine, scenario view, nothing saved."""
+    user = _require_or_redirect(request)
+    if user is None:
+        return JSONResponse({"ok": False, "error": "sign in"}, status_code=401)
+    hid = user["household_id"]
+    plan = retirement.load_plan(hid)
+
+    def whole(value: str) -> int | None:
+        return int(value) if value.strip().isdigit() else None
+
+    age, end = whole(retire_age), whole(end_age)
+    view = forecasting.apply_view(plan, age, end)
+    base = retirement.project(hid, view)
+    tl = forecasting.timeline(hid, plan, base, retire_age=age, end_age=end)
+    return JSONResponse({
+        "ok": True,
+        "ready": bool(tl.get("ready")),
+        "reason": tl.get("reason"),
+        "labels": tl.get("labels") or [],
+        "ages": tl.get("ages") or [],
+        "baseline_points": tl.get("baseline_points") or "",
+        "events_points": tl.get("events_points") or "",
+        "baseline_series": tl.get("baseline_series") or [],
+        "events_series": tl.get("events_series") or [],
+        "with_events": bool(tl.get("with_events")),
+        "retire_pct": tl.get("retire_pct"),
+        "baseline_at_retirement_cents": tl.get("baseline_at_retirement_cents"),
+        "with_events_at_retirement_cents": tl.get("with_events_at_retirement_cents"),
+        "baseline_final_cents": tl.get("baseline_final_cents"),
+        "with_events_final_cents": tl.get("with_events_final_cents"),
+        "baseline_succeeds": tl.get("baseline_succeeds"),
+        "with_events_succeeds": tl.get("with_events_succeeds"),
+    })
 
 
 @app.get("/reports", response_class=HTMLResponse)
@@ -5379,32 +5828,75 @@ def reports_export(request: Request, month: str = ""):
 
 # ---------------------------------------------------------------- goals
 @app.get("/goals", response_class=HTMLResponse)
-def goals_page(request: Request):
+def goals_page(request: Request, tab: str = "", manage: str = "", goal: str = "",
+               template: str = ""):
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
     hid = user["household_id"]
-    return render(request, "goals.html", goal_list=goals.list_goals(hid),
-                  accounts=networth.list_accounts(hid), saved=request.query_params.get("saved"),
-                  today=db.local_now().date().isoformat())
+    tab = tab if tab in ("save", "debt") else "save"
+    open_goal = None
+    if goal.isdigit():
+        row = db.query_one("SELECT * FROM goals WHERE household_id = ? AND id = ?", (hid, int(goal)))
+        if row:
+            open_goal = goals.card(hid, dict(row))
+    return render(
+        request, "goals.html",
+        tab=tab,
+        cards=goals.cards(hid, "save"),
+        debt_cards=goals.cards(hid, "debt"),
+        goal_list=goals.list_goals(hid),
+        accounts=networth.list_accounts(hid),
+        options=goals.allocation_options(hid),
+        emojis=goals.EMOJIS,
+        open_goal=open_goal,
+        activity=goals.activity(hid, open_goal["id"]) if open_goal else [],
+        show_manage=bool(manage),
+        template_name={"emergency": "Emergency fund", "vacation": "Vacation"}.get(template, ""),
+        saved=request.query_params.get("saved"),
+        today=db.local_now().date().isoformat(),
+    )
+
+
+@app.get("/goals/manage", response_class=HTMLResponse)
+def goals_manage_page(request: Request):
+    return redirect("/goals?manage=1")
 
 
 @app.post("/goals")
 def goal_create(request: Request, csrf: str = Form(""), name: str = Form(""),
                 target: str = Form(""), target_date: str = Form(""),
-                account_id: str = Form(""), notes: str = Form("")):
+                account_id: str = Form(""), notes: str = Form(""),
+                kind: str = Form("save"), emoji: str = Form(""), monthly: str = Form("")):
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
     if not csrf_ok(request, csrf):
         return redirect("/goals?error=csrf")
+    hid = user["household_id"]
+    kind = kind if kind in ("save", "debt") else "save"
+    acct = None
+    start_cents = 0
+    if account_id.isdigit():
+        acct = db.query_one("SELECT * FROM accounts WHERE household_id = ? AND id = ?",
+                            (hid, int(account_id)))
     try:
-        goals.create(user["household_id"], name, money.parse_money(target) or 0,
-                     target_date or None, int(account_id) if account_id.isdigit() else None,
-                     notes or None)
+        cents = money.parse_money(target) or 0
+        if kind == "debt":
+            # A pay-down goal's target is the balance it started from; the household can
+            # still type a smaller target (pay off half the card) and the card shows both.
+            balance = abs(int(acct["current_balance_cents"] or 0)) if acct else 0
+            start_cents = cents or balance
+            cents = cents or balance
+            if not cents:
+                raise ValueError("Pick the liability account this goal pays down.")
+        goals.create(hid, name, cents, target_date or None,
+                     int(account_id) if account_id.isdigit() else None, notes or None,
+                     kind=kind, emoji=emoji, monthly_cents=money.parse_money(monthly) or 0,
+                     start_cents=start_cents)
     except ValueError as exc:
         return redirect(f"/goals?error={str(exc).replace(' ', '+')}")
-    return redirect("/goals?saved=1")
+    return redirect(f"/goals?saved=1&tab={kind}")
 
 
 @app.post("/goals/{goal_id}/contribute")
@@ -5423,9 +5915,40 @@ def goal_contribute(request: Request, goal_id: int, csrf: str = Form(""), amount
     return redirect("/goals?saved=1")
 
 
+@app.post("/goals/{goal_id}/allocate")
+def goal_allocate(request: Request, goal_id: int, csrf: str = Form(""), account_id: str = Form(""),
+                  amount: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if not csrf_ok(request, csrf):
+        return redirect("/goals?error=csrf")
+    if not account_id.isdigit():
+        return redirect("/goals?error=Pick+an+account")
+    try:
+        goals.allocate(user["household_id"], goal_id, int(account_id),
+                       money.parse_money(amount) or 0)
+        audit("goal.allocated", request, user, goal=goal_id)
+    except ValueError as exc:
+        return redirect(f"/goals?error={str(exc).replace(' ', '+')}")
+    return redirect(f"/goals?goal={goal_id}&saved=1")
+
+
+@app.post("/goals/allocations/{allocation_id}/release")
+def goal_release(request: Request, allocation_id: int, csrf: str = Form(""), goal_id: str = Form("")):
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    if csrf_ok(request, csrf):
+        goals.release(user["household_id"], allocation_id)
+        audit("goal.released", request, user, allocation=allocation_id)
+    return redirect(f"/goals?goal={goal_id}&saved=1" if goal_id.isdigit() else "/goals?saved=1")
+
+
 @app.post("/goals/{goal_id}/update")
 def goal_update(request: Request, goal_id: int, csrf: str = Form(""), name: str = Form(""),
-                target: str = Form(""), target_date: str = Form(""), status: str = Form("")):
+                target: str = Form(""), target_date: str = Form(""), status: str = Form(""),
+                emoji: str = Form(""), monthly: str = Form("")):
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
@@ -5440,6 +5963,10 @@ def goal_update(request: Request, goal_id: int, csrf: str = Form(""), name: str 
         fields["target_date"] = target_date
     if status in ("active", "achieved", "paused"):
         fields["status"] = status
+    if emoji:
+        fields["emoji"] = emoji[:8]
+    if monthly.strip():
+        fields["monthly_cents"] = money.parse_money(monthly) or 0
     goals.update(user["household_id"], goal_id, **fields)
     return redirect("/goals?saved=1")
 
@@ -5569,14 +6096,10 @@ def legacy_dashboard():
     return redirect("/", status=302)
 
 
-@app.get("/recurring")
+@app.get("/recurring/classic")
 def legacy_recurring():
+    """The pre-2.0 Bills & Income screen is still served at `/bills`."""
     return redirect("/bills", status=302)
-
-
-@app.get("/forecasting")
-def legacy_forecasting():
-    return redirect("/retirement", status=302)
 
 
 @app.get("/cash-flow", response_class=HTMLResponse)

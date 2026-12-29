@@ -478,7 +478,7 @@ def update(household_id: int, recurring_id: int, **fields) -> None:
 
 
 def set_status(household_id: int, recurring_id: int, status: str) -> None:
-    if status not in ("suggested", "confirmed", "ignored", "ended"):
+    if status not in ("suggested", "confirmed", "ignored", "ended", "paused"):
         return
     db.execute("UPDATE recurring SET status = ?, updated_at = ? WHERE household_id = ? AND id = ?",
                (status, db.utcnow(), household_id, recurring_id))

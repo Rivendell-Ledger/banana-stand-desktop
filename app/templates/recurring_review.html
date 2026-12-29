@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Review recurring · {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow"><a href="/recurring">Recurring</a></p>
+    <h1>Review recurring</h1>
+    <p class="sub">These merchants repeat in your ledger. Accept the ones that are real, fix the cadence if the
+      guess is off, or ignore the rest — an ignored suggestion never comes back.</p>
+  </div>
+</div>
+
+{% if request.query_params.get('error') %}<div class="alert alert-error" role="alert">{{ request.query_params.get('error')|replace('+', ' ') }}</div>{% endif %}
+
+{% if review %}
+<ul class="recur-list review-list">
+  {% for r in review %}
+  <li class="review-row" data-review-row="{{ r.id }}">
+    <form method="post" action="/recurring/review/{{ r.id }}" class="review-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <span class="rec-badge {{ 'is-income' if r.kind == 'income' else '' }}" aria-hidden="true">{{ r.name[:1]|upper }}</span>
+      <div class="review-main">
+        <p class="recur-name">{{ r.name }}
+          {% if r.amount_varies %}<span class="chip chip-muted">varies</span>{% endif %}
+          <span class="chip chip-accent">{{ r.confidence }}% sure</span>
+        </p>
+        <p class="recur-meta">{{ r.account }}{% if r.category %} · {{ r.category }}{% endif %}
+          · next {{ r.due_on|datefmt }}</p>
+      </div>
+      <div class="field review-field">
+        <label class="sr-only" for="kind-{{ r.id }}">Kind</label>
+        <span class="select-wrap">
+          <select class="input" id="kind-{{ r.id }}" name="kind">
+            <option value="bill" {% if r.kind == 'bill' %}selected{% endif %}>Bill</option>
+            <option value="income" {% if r.kind == 'income' %}selected{% endif %}>Income</option>
+          </select>
+          <svg class="select-caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg>
+        </span>
+      </div>
+      <div class="field review-field">
+        <label class="sr-only" for="cad-{{ r.id }}">Cadence</label>
+        <span class="select-wrap">
+          <select class="input" id="cad-{{ r.id }}" name="cadence">
+            {% for key, meta in cadences.items() %}
+            <option value="{{ key }}" {% if r.cadence == key %}selected{% endif %}>{{ meta[0] }}</option>
+            {% endfor %}
+          </select>
+          <svg class="select-caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg>
+        </span>
+      </div>
+      <div class="field review-field review-amount">
+        <label class="sr-only" for="amt-{{ r.id }}">Amount</label>
+        <input class="input" id="amt-{{ r.id }}" name="amount" inputmode="decimal"
+               value="{{ r.amount_cents|money_input }}">
+      </div>
+      <div class="review-actions">
+        <button class="btn btn-primary btn-sm" type="submit" name="action" value="accept">Accept</button>
+        <button class="btn btn-ghost btn-sm" type="submit" name="action" value="edit">Save cadence</button>
+        <button class="btn btn-ghost btn-sm" type="submit" name="action" value="ignore">Ignore</button>
+      </div>
+    </form>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<section class="card empty-card">
+  <h2>Nothing to review</h2>
+  <p class="sub">Every repeating merchant has been dealt with. Scanning the ledger again may find new ones.</p>
+  <div class="empty-actions">
+    <form method="post" action="/recurring/scan">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn btn-primary" type="submit">Scan history</button>
+    </form>
+    <a class="btn btn-ghost" href="/recurring">Back to recurring</a>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

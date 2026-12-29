@@ -1,0 +1,271 @@
+{% extends "base.html" %}
+{% block title %}Recurring · {{ app_name }}{% endblock %}
+
+{% macro row_menu(r, next_url) %}
+<details class="row-menu">
+  <summary class="icon-btn row-menu-btn" aria-label="More for {{ r.name }}" title="More">⋯</summary>
+  <div class="menu-list">
+    <a href="/bills/{{ r.id }}">Edit</a>
+    <form method="post" action="/recurring/{{ r.id }}/skip">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="due_on" value="{{ r.due_iso }}">
+      <input type="hidden" name="next" value="{{ next_url }}">
+      <button type="submit">Skip this month</button>
+    </form>
+    {% if r.paid %}
+    <form method="post" action="/recurring/{{ r.id }}/unpaid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="due_on" value="{{ r.due_iso }}">
+      <input type="hidden" name="next" value="{{ next_url }}">
+      <button type="submit">Not paid after all</button>
+    </form>
+    {% else %}
+    <form method="post" action="/recurring/{{ r.id }}/paid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="due_on" value="{{ r.due_iso }}">
+      <input type="hidden" name="next" value="{{ next_url }}">
+      <button type="submit">Mark paid manually</button>
+    </form>
+    {% endif %}
+    <form method="post" action="/bills/{{ r.id }}/end">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit">Stop tracking</button>
+    </form>
+  </div>
+</details>
+{% endmacro %}
+
+{% macro rec_row(r, next_url) %}
+<li class="recur-row" data-rec-row="{{ r.id }}" data-due="{{ r.due_iso }}">
+  <span class="rec-badge {{ 'is-income' if r.kind == 'income' else '' }}" aria-hidden="true">{{ r.initial }}</span>
+  <div class="recur-main">
+    <p class="recur-name"><a href="/bills/{{ r.id }}">{{ r.name }}</a>
+      {% if r.varies %}<span class="chip chip-muted">varies</span>{% endif %}
+    </p>
+    <p class="recur-meta">{{ r.cadence }}{% if r.account %} · {{ r.account }}{% endif %}</p>
+  </div>
+  <span class="recur-date">{{ r.due_label }}<em>{{ r.rel }}</em></span>
+  <span class="recur-cat">{% if r.emoji %}<span aria-hidden="true">{{ r.emoji }}</span> {% endif %}{{ r.category or '—' }}</span>
+  <span class="recur-amount {{ 'pos' if r.kind == 'income' else '' }}">
+    {{ ('+' if r.kind == 'income' else '') }}{{ r.amount_cents|money }}</span>
+  <span class="recur-state"><span class="chip state-{{ r.chip }}">{{ r.chip }}</span></span>
+  {{ row_menu(r, next_url) }}
+</li>
+{% endmacro %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Recurring</h1>
+    <p class="sub">Bills and income that come around. Confirmed rows feed the forecast and the budget.</p>
+  </div>
+  <div class="head-actions">
+    <a class="btn btn-ghost" href="/recurring/manage">Manage recurring</a>
+    <a class="btn btn-primary" href="/bills/new">Add</a>
+  </div>
+</div>
+
+<div class="page-tabs recur-tabs" role="tablist" aria-label="Recurring views">
+  <a role="tab" class="page-tab{% if tab == 'monthly' %} is-active{% endif %}" aria-selected="{{ 'true' if tab == 'monthly' else 'false' }}"
+     href="/recurring?tab=monthly&month={{ panel.month }}&view={{ view }}">Monthly</a>
+  <a role="tab" class="page-tab{% if tab == 'all' %} is-active{% endif %}" aria-selected="{{ 'true' if tab == 'all' else 'false' }}"
+     href="/recurring?tab=all">All recurring</a>
+</div>
+
+{% if saved %}<div class="alert alert-ok">Saved.</div>{% endif %}
+{% if scanned is not none and scanned != '' %}
+<div class="alert alert-ok">{{ scanned }} recurring charge{{ '' if scanned == '1' else 's' }} found. Review them below.</div>
+{% endif %}
+{% if request.query_params.get('error') %}<div class="alert alert-error" role="alert">{{ request.query_params.get('error')|replace('+', ' ') }}</div>{% endif %}
+
+{% if panel.review_count %}
+<div class="review-banner" data-review-banner>
+  <span class="review-dot" aria-hidden="true"></span>
+  <span>{{ panel.review_count }} new recurring merchant{{ '' if panel.review_count == 1 else 's' }} to review</span>
+  <a class="btn btn-ghost btn-sm" href="/recurring/review">Review now</a>
+</div>
+{% endif %}
+
+{% if tab == 'monthly' %}
+<section class="card recur-card" data-recur-card>
+  <div class="recur-head">
+    <div class="month-switch">
+      <a class="btn btn-ghost btn-sm" href="/recurring?tab=monthly&month={{ panel.prev }}&view={{ view }}" aria-label="Previous month">←</a>
+      <h2 class="month-name">{{ panel.label }}</h2>
+      <a class="btn btn-ghost btn-sm" href="/recurring?tab=monthly&month={{ panel.next }}&view={{ view }}" aria-label="Next month">→</a>
+      {% if not panel.is_current %}<a class="btn btn-ghost btn-sm" href="/recurring?tab=monthly&view={{ view }}">Today</a>{% endif %}
+    </div>
+    <div class="flow-toggle" role="group" aria-label="List or calendar">
+      <a class="flow-opt{% if view == 'list' %} is-on{% endif %}" href="/recurring?tab=monthly&month={{ panel.month }}&view=list">List</a>
+      <a class="flow-opt{% if view == 'calendar' %} is-on{% endif %}" href="/recurring?tab=monthly&month={{ panel.month }}&view=calendar">Calendar</a>
+    </div>
+  </div>
+
+  <div class="recur-tiles">
+    <div class="recur-tile">
+      <p class="label">Income</p>
+      <p class="recur-tile-figure pos" data-tile="income-received">{{ panel.tiles.income_received_cents|money }}</p>
+      <p class="recur-tile-note">received of {{ panel.tiles.income_total_cents|money }}
+        · <span class="muted">{{ panel.tiles.income_remaining_cents|money }} remaining</span></p>
+    </div>
+    <div class="recur-tile">
+      <p class="label">Expenses</p>
+      <p class="recur-tile-figure" data-tile="expense-paid">{{ panel.tiles.expense_paid_cents|money }}</p>
+      <p class="recur-tile-note">paid of {{ panel.tiles.expense_total_cents|money }}
+        · <span class="muted">{{ panel.tiles.expense_remaining_cents|money }} remaining</span></p>
+    </div>
+    <div class="recur-tile">
+      <p class="label">Credit cards</p>
+      {% if panel.tiles.card_bills_count %}
+      <p class="recur-tile-figure" data-tile="card-bills">{{ panel.tiles.card_bills_cents|money }}</p>
+      <p class="recur-tile-note">{{ panel.tiles.card_bills_count }} bill{{ '' if panel.tiles.card_bills_count == 1 else 's' }} charged to a card</p>
+      {% else %}
+      <p class="recur-tile-figure muted" data-tile="card-bills">—</p>
+      <p class="recur-tile-note">No bills are tied to a credit card this month</p>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if view == 'calendar' %}
+  <div class="cal-legend">
+    <span><span class="cal-dot income"></span> Income</span>
+    <span><span class="cal-dot bill"></span> Bill</span>
+    <span><span class="cal-dot paid"></span> Paid</span>
+  </div>
+  <div class="cal recur-cal">
+    <div class="cal-dow" aria-hidden="true">
+      <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
+    </div>
+    <div class="cal-grid">
+      {% for week in panel.weeks %}
+        {% for day in week %}
+          {% if day is none %}
+          <span class="cal-blank"></span>
+          {% else %}
+          <div class="cal-day recur-day{% if day.is_today %} is-today{% endif %}" data-cal-day="{{ day.iso }}">
+            <span class="cal-num">{{ day.day }}</span>
+            {% if day['items'] %}
+            <span class="recur-day-totals">
+              {% if day.income_cents %}<span class="pos">+{{ day.income_cents|money }}</span>{% endif %}
+              {% if day.expense_cents %}<span>−{{ day.expense_cents|money }}</span>{% endif %}
+            </span>
+            <ul class="recur-day-list">
+              {% for i in day['items'][:3] %}
+              <li><a class="recur-pill {{ 'is-income' if i.kind == 'income' else '' }}{% if i.paid %} is-paid{% endif %}"
+                     href="/bills/{{ i.id }}" title="{{ i.name }} · {{ i.amount_cents|money_plain }}">{{ i.name }}</a></li>
+              {% endfor %}
+              {% if day['items']|length > 3 %}<li class="recur-more">+{{ day['items']|length - 3 }}</li>{% endif %}
+            </ul>
+            {% endif %}
+          </div>
+          {% endif %}
+        {% endfor %}
+      {% endfor %}
+    </div>
+  </div>
+  {% else %}
+  {% for group in panel.groups %}
+  {% if group.rows %}
+  <section class="recur-group" data-recur-group="{{ group.key }}">
+    <h3 class="recur-group-head">{{ group.label }} <span class="count">{{ group.rows|length }}</span></h3>
+    <ul class="recur-list">
+      {% for r in group.rows %}{{ rec_row(r, '/recurring?tab=monthly&month=' ~ panel.month) }}{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+  {% endfor %}
+  {% if panel.items and not panel.counts.overdue and not panel.counts.upcoming and not panel.counts.later and panel.counts.completed %}
+  <p class="sub recur-empty">Everything scheduled this month is settled.</p>
+  {% endif %}
+  {% endif %}
+
+  {% if panel.mismatch %}
+  <p class="field-hint recur-note">
+    Bills scheduled this month: {{ panel.mismatch.recurring_cents|money }} · the month's expense budget:
+    {{ panel.mismatch.planned_cents|money }}. Recurring is what comes around, not what you spent — the Budget
+    and Cash Flow pages own the spend total.
+  </p>
+  {% endif %}
+</section>
+
+{% if not panel.items %}
+<section class="card empty-card">
+  <h2>Nothing scheduled in {{ panel.label }}</h2>
+  <p class="sub">Scan the ledger for repeating charges, or add a bill by hand.</p>
+  <div class="empty-actions">
+    <form method="post" action="/recurring/scan">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn btn-primary" type="submit">Scan history</button>
+    </form>
+    <a class="btn btn-ghost" href="/bills/new">Add a bill</a>
+    <a class="btn btn-ghost" href="/bills/new?kind=income">Add income</a>
+  </div>
+</section>
+{% endif %}
+
+{% else %}
+<section class="card">
+  <div class="card-title-row">
+    <h2 class="card-title">All recurring</h2>
+    <form method="post" action="/recurring/scan">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn btn-ghost btn-sm" type="submit">Scan history</button>
+    </form>
+  </div>
+  {% if all_rows %}
+  <ul class="recur-list all-list">
+    {% for r in all_rows %}
+    <li class="recur-row" data-all-row="{{ r.id }}">
+      <span class="rec-badge {{ 'is-income' if r.kind == 'income' else '' }}" aria-hidden="true">{{ r.name[:1]|upper }}</span>
+      <div class="recur-main">
+        <p class="recur-name"><a href="/bills/{{ r.id }}">{{ r.name }}</a>
+          {% if r.status != 'confirmed' %}<span class="chip chip-muted">{{ r.status_label }}</span>{% endif %}</p>
+        <p class="recur-meta">{{ r.cadence_label }}{% if r.account %} · {{ r.account }}{% endif %}{% if r.category %} · {{ r.category }}{% endif %}</p>
+      </div>
+      <span class="recur-date">{{ r.next_due_on|datefmt }}</span>
+      <span class="recur-cat">{{ r.kind_label }}</span>
+      <span class="recur-amount {{ 'pos' if r.kind == 'income' else '' }}">{{ ('+' if r.kind == 'income' else '') }}{{ r.amount_cents|money }}</span>
+      <span class="recur-state">
+        {% if r.paused %}
+        <form method="post" action="/recurring/{{ r.id }}/resume">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn btn-ghost btn-sm" type="submit">Resume</button>
+        </form>
+        {% elif r.status == 'confirmed' %}
+        <form method="post" action="/recurring/{{ r.id }}/pause">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn btn-ghost btn-sm" type="submit">Pause</button>
+        </form>
+        {% else %}
+        <a class="btn btn-ghost btn-sm" href="/recurring/review">Review</a>
+        {% endif %}
+      </span>
+      <a class="btn btn-ghost btn-sm" href="/bills/{{ r.id }}">Edit</a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="sub">Nothing tracked yet. <a href="/bills/new">Add a bill</a> or scan your history.</p>
+  {% endif %}
+</section>
+
+{% if trash_rows %}
+<section class="card">
+  <h2 class="card-title">Deleted</h2>
+  <ul class="recur-list">
+    {% for t in trash_rows %}
+    <li class="recur-row">
+      <span class="rec-badge" aria-hidden="true">{{ t.name[:1]|upper }}</span>
+      <div class="recur-main"><p class="recur-name">{{ t.name }}</p></div>
+      <span class="recur-amount">{{ t.amount_cents|money }}</span>
+      <form method="post" action="/recurring/trash/{{ t.id }}/restore">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn btn-ghost btn-sm" type="submit">Undo</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}
