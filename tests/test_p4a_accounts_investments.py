@@ -807,6 +807,7 @@ def test_the_page_explains_a_portfolio_total_that_differs_from_the_cards(client)
     assert [a["label"] for a in note["outside"]] == ["P4a Checking"]
     assert note["missing"] == []
     page = client.get("/investments").text
+    assert "investment cards read" in page
     assert "add to portfolio" in page
     assert "P4a Checking" in page
     # With the flag off, the two agree and no note is printed.
@@ -814,4 +815,4 @@ def test_the_page_explains_a_portfolio_total_that_differs_from_the_cards(client)
     rows = portfolio.holdings(hid)
     rows += portfolio.account_value_rows(hid, rows)
     assert investing.balance_note(hid, rows) is None
-    assert "This total is what the portfolio holds" not in client.get("/investments").text
+    assert "investment cards read" not in client.get("/investments").text
