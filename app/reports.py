@@ -992,8 +992,10 @@ def sankey_flow(household_id: int, start: str, end: str, depth: str = "category"
     if deficit:
         columns[0].append({"key": "savings", "label": "From savings", "value": deficit,
                            "tone": "savings", "cls": None, "href": ""})
-        links.append(("savings", "income", deficit))
         columns[1][0]["value"] = expense_total
+    # One link per source, including "From savings": it is already a member of columns[0],
+    # so appending it here as well drew its ribbon twice — the second copy started where
+    # the first ended and ran past the node's bottom, below the chart.
     for node in columns[0]:
         links.append((node["key"], "income", int(node["value"])))
     for node in columns[2]:

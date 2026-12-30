@@ -455,6 +455,89 @@ def test_sankey_draws_a_from_savings_leg_when_spending_passed_income(client):
     assert flow["left_cents"] == flow["right_cents"]
 
 
+NODE_W = 13.0
+
+
+def _ribbons(flow: dict) -> list[dict]:
+    """Each ribbon's geometry from its path: source x, start y, thickness, lowest y.
+
+    The path is `M x0,y0 C mid,y0 mid,y1 x1,y1 L x1,y1+t C … x0,y0+t Z`, so the
+    coordinate pairs in order are: (x0,y0) (mid,y0) (mid,y1) (x1,y1) (x1,y1+t)
+    (mid,y1+t) (mid,y0+t) (x0,y0+t).
+    """
+    out = []
+    for link in flow["links"]:
+        pairs = [(float(a), float(b)) for a, b in
+                 re.findall(r"(-?\d+\.?\d*),(-?\d+\.?\d*)", link["d"])]
+        assert len(pairs) == 8, link["d"]
+        out.append({"src": link["src"], "dst": link["dst"], "src_x": pairs[0][0],
+                    "y0": pairs[0][1], "dst_x": pairs[3][0], "y1": pairs[3][1],
+                    "thickness": round(pairs[4][1] - pairs[3][1], 2),
+                    "bottom": max(y for _x, y in pairs)})
+    return out
+
+
+def _assert_ribbons_fit_their_nodes(flow: dict) -> None:
+    assert flow["links"], "nothing drawn"
+    ribbons = _ribbons(flow)
+    pairs = [(r["src"], r["dst"]) for r in ribbons]
+    assert len(pairs) == len(set(pairs)), f"a ribbon was drawn twice: {pairs}"
+    for node in flow["nodes"]:
+        # Match on x and on the node's own band: nodes in one column share an x.
+        band = (node["y"] - 0.5, node["y"] + node["h"] + 1.0)
+        out = [r for r in ribbons if abs(r["src_x"] - (node["x"] + NODE_W)) < 0.2
+               and band[0] <= r["y0"] <= band[1]]
+        into = [r for r in ribbons if abs(r["dst_x"] - node["x"]) < 0.2
+                and band[0] <= r["y1"] <= band[1]]
+        for ribbon in out:
+            assert ribbon["thickness"] > 0
+            assert ribbon["y0"] >= node["y"] - 0.5, (node["label"], ribbon)
+            assert ribbon["y0"] + ribbon["thickness"] <= node["y"] + node["h"] + 1.0, \
+                (node["label"], ribbon, node["h"])
+        for ribbon in into:
+            assert ribbon["y1"] + ribbon["thickness"] <= node["y"] + node["h"] + 1.0, \
+                (node["label"], ribbon, node["h"])
+        # Every ribbon leaving a node is accounted for by that node's own height. A
+        # terminal node (Unspent, a category) sends nothing on, so it has no ribbons.
+        if out:
+            assert abs(sum(r["thickness"] for r in out) - node["h"]) <= 1.0 + 0.8 * len(out), \
+                (node["label"], node["h"], sum(r["thickness"] for r in out))
+    for ribbon in ribbons:
+        assert 0 <= ribbon["y0"] and ribbon["bottom"] <= flow["height"] + 0.001, ribbon
+
+
+def test_sankey_ribbons_fit_their_nodes_deficit_surplus_and_no_income(client):
+    hid, account, names = seed(client)
+    # Surplus: the seeded month (income ahead of spend).
+    surplus = reports.view_rows(hid, {"month": M, "tab": "cashflow"})["sankey"]
+    assert surplus["deficit_cents"] == 0
+    _assert_ribbons_fit_their_nodes(surplus)
+
+    # Deficit: spending past income puts "From savings" in the left column, once.
+    add_txn(hid, account, -900000, f"{M}-09", "P3 Big Bill", names["Rent / Mortgage"])
+    deficit = reports.view_rows(hid, {"month": M, "tab": "cashflow"})["sankey"]
+    assert deficit["deficit_cents"] > 0
+    _assert_ribbons_fit_their_nodes(deficit)
+    assert [r["src"] for r in _ribbons(deficit)].count("From savings") == 1
+
+    # No income at all: "From savings" is the only source, and the chart still closes.
+    quiet = budgets.shift_month(M, -3)
+    add_txn(hid, account, -45000, f"{quiet}-12", "P3 Quiet Month", names["Groceries"])
+    no_income = reports.view_rows(hid, {"month": quiet, "tab": "cashflow"})["sankey"]
+    assert no_income["income_cents"] == 0 and no_income["deficit_cents"] > 0
+    _assert_ribbons_fit_their_nodes(no_income)
+
+    # The older builder (no page renders it now, the reconciliation tests still call it)
+    # already split each use once between its two sources: no leg is drawn twice.
+    legacy = reports.sankey(M, "category",
+                            [{"name": "Groceries", "spent_cents": 700000, "cls": 1},
+                             {"name": "Rent", "spent_cents": 500000, "cls": 2}],
+                            600000, 1200000)
+    assert legacy is not None
+    titles = [link["title"].split(" · ")[0] for link in legacy["links"]]
+    assert len(titles) == len(set(titles)), titles
+
+
 def test_reports_every_view_renders_for_every_dimension(client):
     hid, _account, _names = seed(client)
     for view in ("donut", "bars", "line", "table", "treemap"):
