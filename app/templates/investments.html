@@ -219,11 +219,6 @@
         <b class="perf-value" data-chart-value="{{ line.key }}">{{ '%+.1f%%'|format(line.change_pct) }}</b></span>
       {% endfor %}
     </div>
-    <p class="field-hint bt-note">
-      Backtested with today’s holdings, priced backwards — contributions, sales and option marks are not modelled.
-      Benchmark closes are real market data from the cached feed and each chip says how old its last close is;
-      a benchmark with no history reads “no data” rather than being drawn.
-    </p>
     {% else %}
     <div class="empty">
       <span class="empty-ico" aria-hidden="true">∑</span>

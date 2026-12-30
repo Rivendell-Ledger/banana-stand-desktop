@@ -645,7 +645,11 @@ def test_comparison_indexes_every_line_to_100(client, monkeypatch):
     assert card["lines"][1]["change_pct"] == 4.0
     page = client.get("/investments?bench=portfolio,spy").text
     assert "Backtested performance" in page
-    assert "backtested with today" in page.lower()
+    # 2.0.4 dropped the footnote under the chart; the chips keep their own "as of" /
+    # "no data" facts, which is where that information belongs.
+    assert "backtested with today" not in page.lower()
+    assert "bt-note" not in page
+    assert "no data" in page or "as of" in page
 
 
 def test_allocation_splits_by_class_and_admits_unknown_sectors(client):
