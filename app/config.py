@@ -28,7 +28,7 @@ _load_dotenv(Path(os.environ.get("BANANA_ENV_FILE") or (BASE_DIR / ".env")))
 
 APP_NAME = "The Banana Stand"
 APP_SLUG = "banana-stand"
-VERSION = "2.0.2"  # keep in step with the release tag; CI fails a tag that disagrees
+VERSION = "2.0.3"  # keep in step with the release tag; CI fails a tag that disagrees
 # The bell shows "what is new" until this key has been acknowledged. It is not the
 # release version: a 2.0.1 fix release must not re-announce 2.0.
 WHATS_NEW_KEY = "2.0"

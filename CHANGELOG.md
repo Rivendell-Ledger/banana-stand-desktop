@@ -3,6 +3,40 @@
 Plain language, newest first. This file describes what changed for the person using
 the app; it contains no household data.
 
+## 2.0.3 — Accounts, reorganised
+
+The Accounts section now has five tabs — Overview, Accounts, Investments, Debt, Connections —
+so the portfolio is one click from the section instead of a detour through the credit-card
+payoff history.
+
+- **Overview** — the net-worth hero, its chart (with the estimated history), the accounts by
+  type and the summary. The ledgers and the long lists moved to their own tab.
+- **Accounts** — the full list, grouped by type, with filters, search, sort, edit and add.
+- **Investments** — its own tab. Holdings, the backtested comparison, allocation, options and
+  bitcoin were always here; they were just hard to find.
+- **Debt** — the cards, the loans and the payoff history, plus the way into the payoff
+  planner. The payoff history is a destination now, not a doorway.
+- **Connections** — which banks feed the sheet, what is stale, the data-health detail and the
+  recovery kit. It is read-only: nothing here ever re-links a bank on its own.
+- Every old address still lands on the tab that owns it: `/portfolio`, `/performance`,
+  `/accounts/credit-cards` and every `/accounts?...` deep link.
+
+**One net worth chart.** The Dashboard card, the Accounts Overview and the Net worth page now
+draw the same chart from the same data: the same range pills (1W 1M 3M 6M YTD 1Y 2Y All), the
+same crosshair with a date-and-value tooltip, the same series picker, the same dashed estimated
+segment and its switch. The dashboard card's controls were dead before; they work now, by
+pointer and by keyboard.
+
+**Net worth back to the start of the ledger.** The estimated line no longer stops at the first
+balance row. Before it, each account's balance is stepped backwards from its first recorded
+balance through its own transactions, measured against the real balances where the two overlap,
+and only drawn for the accounts that pass. Investments, property and anything without a
+transaction flow are held flat and labelled as such. Nothing is written to the database and no
+current figure moved.
+
+**Pills.** Every selector is the same segmented control: one height, one padding, one selected
+state, and a browser check that fails a page whose pills disagree or clip a label.
+
 ## 2.0.2 — fix release
 
 Three things the Monarch import turned up, plus the first round of Zach's notes from

@@ -7,12 +7,14 @@
     <h1 class="page-title">What's new in the Stand 2.0</h1>
     <p class="sub">The same ledger, laid out the way you already think about money. Nothing was moved
     out of your account, and every old address still works.</p>
-    <p class="field-hint">You are running <strong>{{ version }}</strong>. 2.0.2 is a fix release on
-    top of 2.0: a rule that renames a merchant, marks it reviewed or sets its owner now saves
-    (it used to be refused by the database and lost), balance history reaches a few more closed
-    accounts, and the net worth chart shows the stretch before November 2026 as a dashed
-    <em>estimated</em> line built from the account balances — with a switch to hide it. Real
-    snapshots stay solid and no figure elsewhere changed.</p>
+    <p class="field-hint">You are running <strong>{{ version }}</strong>. 2.0.3 reorganises the
+    Accounts section into five tabs — <em>Overview</em>, <em>Accounts</em>, <em>Investments</em>,
+    <em>Debt</em> and <em>Connections</em> — so the portfolio is one click away instead of a
+    detour through the credit-card payoff history. The Dashboard's net worth card now behaves
+    exactly like the chart on the Accounts and Net worth pages (the same range pills, the same
+    drag-to-read crosshair and tooltip, the same switch for the estimated history), and the
+    estimated line reaches back to the first transaction in your ledger instead of stopping at
+    the first recorded balance. Nothing was written and no current figure changed.</p>
   </div>
   <div class="head-actions">
     <a class="btn btn-ghost" href="/">Back to the dashboard</a>
@@ -25,8 +27,9 @@
     <ul class="bullets">
       <li><strong>Dashboard</strong> — the day's money in cards you can arrange. Hide the ones you
         do not use; the tray at the top says what needs you.</li>
-      <li><strong>Accounts</strong> — every balance in one place, grouped by type, with a net-worth
-        hero and a data-health card that tells you which bank is behind.</li>
+      <li><strong>Accounts</strong> — five tabs: Overview (the net-worth hero, chart and summary),
+        the full list grouped by type, Investments, Debt (cards, loans and payoff history) and
+        Connections (which bank feeds what, and how fresh it is).</li>
       <li><strong>Transactions</strong> — day-by-day with running totals, saved views, a details
         drawer, and a filter panel you can keep open.</li>
       <li><strong>Cash Flow</strong> — month, quarter or year: what came in, what went out, and what

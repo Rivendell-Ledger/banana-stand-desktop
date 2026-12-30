@@ -8,7 +8,7 @@ computer.
 
 > *There's always money in the banana stand.*
 
-**Status:** 2.0.2. The Windows installer is built and tested; macOS and Linux run from source and
+**Status:** 2.0.3. The Windows installer is built and tested; macOS and Linux run from source and
 are not yet packaged. What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
 
 ---
@@ -62,7 +62,7 @@ per-user install — no administrator password. Windows SmartScreen may warn bec
 not yet code-signed: choose **More info → Run anyway**.
 
 For a scripted install or upgrade, use Inno Setup's silent switches:
-`BananaStandSetup-2.0.2.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS`. An
+`BananaStandSetup-2.0.3.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS`. An
 upgrade only replaces program files; the data folder is never touched. The full list, and the silent
 uninstall, are in [SETUP-WINDOWS.txt](SETUP-WINDOWS.txt).
 
