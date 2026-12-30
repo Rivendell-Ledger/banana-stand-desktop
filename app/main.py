@@ -895,19 +895,13 @@ def accounts_page(request: Request, archived: int = 0, type: str = "", owner: st
     if group:
         cards = [c for c in cards if c["key"] == group]
 
-    perf = None
-    if chart == "performance":
-        try:
-            perf = performance.curve(hid, days=performance.days_for(period))
-        except Exception:  # a price source hiccup must not break the page
-            logger.warning("accounts performance curve failed", exc_info=True)
-            perf = None
     # The chart on the Overview is the same component the Dashboard and Net worth pages
     # draw: one payload builder, one set of pills, one crosshair, one estimated prefix.
+    # It also fetches the performance line itself — no caller passes `perf` any more, so no
+    # surface can offer the Performance pill and hand the chart nothing to draw.
     nwchart = networth.chart_view(
         hid, period, series=chart, base="/accounts", range_param="period",
-        series_param="chart", extra={"tab": "overview"}, width=1100, height=260,
-        perf=perf)
+        series_param="chart", extra={"tab": "overview"}, width=1100, height=260)
     base_qs = {"sort": sort, "direction": direction, "period": period, "chart": chart,
                "type": type, "owner": owner, "status": status,
                "archived": "1" if archived else "", "tab": acct_tab}
@@ -1474,11 +1468,12 @@ def net_worth_page(request: Request):
     est_rows = [r for r in estimate["rows"]
                 if rows and r["as_of_date"] < rows[0]["as_of_date"]] if estimated else []
     net_rows = (est_rows + rows) if estimated else rows
-    # One chart payload for every surface that draws net worth.
+    # One chart payload for every surface that draws net worth. Cached closes only: this page
+    # can sit open all day, and `investing.warm()` refreshes the price cache in the background.
     nwchart = networth.chart_view(
         hid, win["key"] if win else "1m",
         series=(request.query_params.get("series") or "net").lower(),
-        base="/net-worth", series_param="series", width=640, height=160)
+        base="/net-worth", series_param="series", width=640, height=160, perf_fetch=False)
     response = render(
         request,
         "net_worth.html",

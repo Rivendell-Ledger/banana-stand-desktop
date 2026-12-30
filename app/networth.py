@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import bisect
+import logging
 from datetime import date, timedelta
 from urllib.parse import urlencode
 
 from . import db
+
+logger = logging.getLogger(__name__)
 
 LIABILITY_TYPES = {"credit_card", "loan", "mortgage", "other_liability"}
 BITCOIN_TYPE = "crypto"
@@ -756,16 +759,39 @@ def chart_href(base: str, params: dict, fragment: str = "") -> str:
     return base + (("?" + query) if query else "") + (fragment or "")
 
 
+def performance_curve(household_id: int, key: str, *, fetch: bool = True) -> dict | None:
+    """The backtest line for a chart range, or None when there is nothing to draw.
+
+    This is the one place the chart asks for prices. Every surface that offers the
+    Performance pill goes through `chart_view`, so none of them can render the pill
+    without data (the 2.0.3 unification left two of the three passing nothing, and the
+    pill drew an empty box for a whole release). A price source hiccup is logged and
+    renders the empty note — it must never take the page down.
+    """
+    from . import performance  # performance imports networth; keep the cycle off module load
+    try:
+        return performance.curve(household_id, days=performance.days_for(key), fetch=fetch)
+    except Exception:  # noqa: BLE001 — a quote source failing is not a page failure
+        logger.warning("performance curve failed for range %s", key, exc_info=True)
+        return None
+
+
 def chart_view(household_id: int, key: str = "1m", *, series: str = "net",
                base: str = "/net-worth", range_param: str = "range",
                series_param: str = "", extra: dict | None = None, fragment: str = "",
                width: int = 640, height: int = 160, perf: dict | None = None,
+               perf_fetch: bool = True,
                allow_estimate: bool = True, series_options: bool = True) -> dict:
     """Everything one net worth chart needs, for any surface that draws it."""
     # Old links keep working: the dashboard used to offer 30D and 3Y.
     key = {"30d": "1m", "3y": "2y"}.get((key or "").lower(), (key or "").lower())
     key = key if key in RANGE_LABELS else "1m"
     series = series if series in dict(SERIES_OPTIONS) else "net"
+    if series == "performance" and perf is None:
+        # The chart asks for its own line, so a caller cannot offer the pill and pass nothing.
+        # `perf_fetch=False` (Dashboard, Net worth) reads only the cached closes: those pages
+        # can sit open all day, and `investing.warm()` fills the cache in the background.
+        perf = performance_curve(household_id, key, fetch=perf_fetch)
     estimate = estimated_history(household_id) if allow_estimate else {"rows": [], "start": None}
     win = window(household_id, key)
     rows = (win or {}).get("rows") or []
@@ -837,9 +863,7 @@ def chart_view(household_id: int, key: str = "1m", *, series: str = "net",
             "start": start, "end": end, "ranges": ranges, "series_options": series_list,
             "real_start": rows[0]["as_of_date"] if rows else "",
             "note": ESTIMATE_NOTE, "estimated": bool(estimated) or bool(est_rows),
-            "empty": ("No price history for a performance line yet — the closes are cached in "
-                      "the background; Investments → Performance shows what is priced."
-                      if series == "performance" else
+            "empty": ("No price history yet" if series == "performance" else
                       "Not enough history in this range yet — one snapshot is written every "
                       "night and whenever a balance changes."),
             "estimate": estimate}

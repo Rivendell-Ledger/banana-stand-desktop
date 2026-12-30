@@ -386,9 +386,11 @@ def _networth(hid: int, key: str = "1m", series: str = "net") -> dict:
     """
     accounts = networth.list_accounts(hid)
     totals = networth.totals(accounts)
+    # Cached closes only: the card can sit on screen all day, so it must never block on a
+    # quote fetch per symbol. `investing.warm()` refreshes the cache in the background.
     view = networth.chart_view(hid, key, series=series, base="/", range_param="range",
                                series_param="series", fragment="#card-networth",
-                               width=320, height=110)
+                               width=320, height=110, perf_fetch=False)
     return {"accounts": accounts, "totals": totals, "frame": view["win"], "chart": view}
 
 

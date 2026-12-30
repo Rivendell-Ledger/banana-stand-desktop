@@ -197,10 +197,11 @@ def test_hero_chart_toggles_between_four_series(client):
         assert page.status_code == 200
         assert f'data-keys="{key}"' in page.text
         assert 'class="chart-area"' in page.text
-    # Performance needs price history; with none it says so instead of drawing a line.
+    # Performance needs price history; with none it says so (one short line) instead of
+    # drawing a line.
     page = client.get("/accounts?chart=performance")
     assert page.status_code == 200
-    assert "No price history for a performance line" in page.text
+    assert "No price history yet" in page.text
 
 
 def test_a_short_history_is_labelled_not_stretched(client):

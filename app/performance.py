@@ -198,12 +198,19 @@ def positions(household_id: int) -> tuple[list[tuple[str | None, float, int]], d
 
 
 def days_for(period: str | None, today: date | None = None) -> int:
-    """The Investments page's period selector, in days. Same frames `curve()` uses."""
+    """A named period in days. Same frames `curve()` uses.
+
+    Accepts both vocabularies: the Investments page's (30d/3m/1y/3y/all) and the net worth
+    chart's range pills (1w/1m/3m/6m/ytd/1y/2y/all). A key neither knows is the old 3M.
+    """
     today = today or db.local_today()
     key = (period or "3m").lower()
     if key == "ytd":
         return (today - date(today.year, 1, 1)).days + 1
-    return {"1m": 30, "3m": 91, "6m": 182, "1y": 365, "all": 3650}.get(key, 91)
+    return {
+        "1w": 7, "30d": 30, "1m": 30, "3m": 91, "6m": 182,
+        "1y": 365, "2y": 730, "3y": 1095, "all": 3650,
+    }.get(key, 91)
 
 
 def credit_cards(household_id: int, days: int = 180) -> dict | None:
