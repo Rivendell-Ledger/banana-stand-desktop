@@ -212,3 +212,67 @@ def test_sidebar_badge_is_not_clipped(browser, gui_household):
     assert box["clipped"] is False and box["w"] >= 24 and box["h"] == 20, box
 
 
+# ---------------------------------------------------------------- D: budget tables
+BUDGET_FACTS = """(() => {
+  const cards = [...document.querySelectorAll('.bud-table')];
+  const money = (el) => (el ? el.textContent.trim() : null);
+  return {cards: cards.map((c) => ({cls: c.className,
+                                   band: (c.querySelector('.bud-thead') || {}).textContent,
+                                   top: Math.round(c.getBoundingClientRect().top)})),
+          plan: money(document.querySelector('[data-budget-income]')),
+          actual: money(document.querySelector('[data-budget-actual-income]')),
+          remaining: money(document.querySelector('[data-income-remaining]')),
+          panelPlanned: money(document.querySelector('[data-panel-income-planned]')),
+          panelRemaining: money(document.querySelector('[data-panel-income-remaining]')),
+          left: money(document.querySelector('[data-budget-left]')),
+          rows: document.querySelectorAll('.bud-table-income .bud-row-income').length,
+          totalRows: [...document.querySelectorAll('.bud-table-income .bud-total')].length,
+          planEditors: document.querySelectorAll('.bud-table-income [data-plan-edit][data-kind="income"]').length};
+})()"""
+
+
+def edit_income(page, value: str):
+    page.eval("""document.querySelector('.bud-table-income [data-plan-edit][data-kind="income"]').click()""")
+    page.wait_for("document.querySelector('.bud-editor input') !== null")
+    page.eval("""(() => { const i = document.querySelector('.bud-editor input');
+        i.value = %s; i.dispatchEvent(new Event('input', {bubbles: true})); })()"""
+              % json.dumps(value))
+    page.call("Input.dispatchKeyEvent", type="keyDown", key="Enter", windowsVirtualKeyCode=13)
+    page.call("Input.dispatchKeyEvent", type="keyUp", key="Enter", windowsVirtualKeyCode=13)
+
+
+@pytest.mark.parametrize("width,mobile", [(1440, False), (390, True)])
+def test_budget_is_two_tables_and_planned_income_edits_in_place(browser, gui_household, shots,
+                                                                width, mobile):
+    page = browser.page
+    sign_in(page, gui_household, width=width, height=1000, mobile=mobile)
+    page.goto(gui_household["url"] + "/budget")
+    page.wait_for("document.querySelector('.bud-table-income') !== null")
+    before = page.eval(BUDGET_FACTS)
+    assert len(before["cards"]) == 2, before["cards"]
+    assert before["cards"][0]["top"] < before["cards"][1]["top"], "Income is the first table"
+    assert "Income" in (before["cards"][0]["band"] or "")
+    assert "Expenses" in (before["cards"][1]["band"] or "")
+    # A household with one income line shows it once: no Total row repeating it.
+    if before["rows"] == 1:
+        assert before["totalRows"] == 0 and before["planEditors"] == 1, before
+    else:
+        assert before["totalRows"] == 1 and before["planEditors"] == 1, before
+
+    original = float((before["plan"] or "$0").replace("$", "").replace(",", "") or 0)
+    if width == 1440:
+        raised = original + 100.0
+        edit_income(page, f"{raised:.2f}")
+        time.sleep(1.0)
+        after = page.eval(BUDGET_FACTS)
+        assert after["plan"] == f"${raised:,.2f}", after
+        assert after["panelPlanned"] == f"${raised:,.2f} planned", after
+        assert after["left"] != before["left"], "left to budget follows the plan"
+        assert after["remaining"] != before["remaining"], "the income pill was not repainted"
+        # Put the household back the way it was.
+        edit_income(page, f"{original:.2f}")
+        time.sleep(1.0)
+        restored = page.eval(BUDGET_FACTS)
+        assert restored["plan"] == before["plan"], restored
+    if shots:
+        page.screenshot(shots / f"p11-budget-{width}.png")

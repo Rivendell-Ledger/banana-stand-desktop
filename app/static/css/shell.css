@@ -1094,20 +1094,22 @@ body.tx-multi .tx-pick, .tx-row-wrap.is-picked .tx-pick { visibility: visible; }
 .bud-main { display: grid; gap: var(--sp-4); min-width: 0; }
 
 .bud-table { padding: 0; overflow: hidden; }
-.bud-thead, .bud-band, .bud-row, .bud-group-row, .bud-total, .bud-inc-row {
+/* Income and Expenses are two cards now, so the form between them is the column that
+   spaces them (the form is one grid item inside .bud-main). */
+.budget-form { display: grid; gap: var(--sp-4); min-width: 0; }
+.bud-thead, .bud-row, .bud-group-row, .bud-total {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 118px 132px 122px 118px 30px;
   gap: var(--sp-3);
   align-items: center;
   padding: 0 var(--sp-4);
 }
-.bud-thead, .bud-band {
+.bud-thead {
   font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--faint);
   padding-top: 12px; padding-bottom: 8px;
   background: var(--surface-2); border-bottom: 1px solid var(--border-soft);
 }
-.bud-band { border-top: 1px solid var(--border-soft); }
-.bud-num, .bud-thead span:nth-child(n+3), .bud-band span:nth-child(n+3) {
+.bud-num, .bud-thead span:nth-child(n+3) {
   text-align: right; font-variant-numeric: tabular-nums;
 }
 .bud-row { padding-top: 9px; padding-bottom: 9px; border-bottom: 1px solid var(--border-soft); font-size: 13.5px; }
@@ -1160,10 +1162,6 @@ a.bud-actual-link:hover { color: var(--accent-text); }
 .bud-caret { display: inline-block; color: var(--faint); transition: transform var(--dur-fast) var(--ease); }
 .bud-group.is-collapsed .bud-caret { transform: rotate(-90deg); }
 .bud-group.is-collapsed .bud-group-body { display: none; }
-.bud-group-income .bud-caret { visibility: hidden; }
-.bud-inc-row { background: color-mix(in srgb, var(--accent) 8%, var(--surface-2)); cursor: default;
-  font-weight: 700; padding-top: 11px; padding-bottom: 11px; }
-.bud-group-income { background: color-mix(in srgb, var(--accent) 8%, var(--surface-2)); }
 .bud-group-body { display: block; padding-left: var(--sp-2); }
 .bud-row-income { background: color-mix(in srgb, var(--accent) 4%, transparent); }
 .bud-unbudgeted { border-top: 1px dashed var(--border); }
@@ -1412,16 +1410,16 @@ a.bud-actual-link:hover { color: var(--accent-text); }
   .bud-panel { position: static; }
 }
 @media (max-width: 1000px) {
-  .bud-thead, .bud-band, .bud-row, .bud-group-row, .bud-total, .bud-inc-row {
+  .bud-thead, .bud-row, .bud-group-row, .bud-total {
     grid-template-columns: minmax(0, 1fr) 92px 112px 104px 104px 26px; gap: var(--sp-2);
   }
 }
 @media (max-width: 760px) {
-  .bud-thead, .bud-band { display: none; }
+  .bud-thead { display: none; }
   /* Two lines per row: the name, then Planned and Remaining. The Actual column folds
      away because Remaining already says what the plan has left, and the ledger is one
      tap away on the name. Every number that stays carries its own label. */
-  .bud-row, .bud-group-row, .bud-total, .bud-inc-row {
+  .bud-row, .bud-group-row, .bud-total {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
       "cat tail"

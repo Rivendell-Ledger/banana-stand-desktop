@@ -116,6 +116,35 @@
 
       if (isIncome) {
         write("[data-budget-income]", money.format((json.expected_income_cents || 0) / 100));
+        if (json.actual_income_cents !== undefined) {
+          write("[data-budget-actual-income]", money.format((json.actual_income_cents || 0) / 100));
+        }
+        write("[data-panel-income-planned]",
+              `${money.format((json.expected_income_cents || 0) / 100)} planned`);
+        if (json.actual_income_cents !== undefined) {
+          write("[data-panel-income-note]",
+                `Planned ${money.format((json.expected_income_cents || 0) / 100)} · `
+                + `earned ${money.format((json.actual_income_cents || 0) / 100)}`);
+        }
+        if (json.income_remaining_cents !== undefined && json.income_remaining_cents !== null) {
+          const remaining = json.income_remaining_cents;
+          const pillText = (remaining < 0 ? "\u2212" : "+")
+            + money.format(Math.abs(remaining) / 100);
+          write("[data-income-remaining]", pillText);
+          write("[data-panel-income-remaining]", pillText);
+          document.querySelectorAll("[data-income-remaining]").forEach((el) => {
+            el.classList.toggle("pill-neg", remaining < 0);
+            el.classList.toggle("pill-pos", remaining >= 0);
+          });
+        }
+        if (json.actual_income_cents !== undefined && json.expected_income_cents) {
+          const pct = Math.max(0, Math.min(100,
+            json.actual_income_cents / json.expected_income_cents * 100));
+          document.querySelectorAll("[data-panel-income-fill]").forEach((el) => {
+            el.dataset.pct = pct.toFixed(1);
+            el.style.width = `${pct}%`;
+          });
+        }
         if (json.left_to_budget_cents !== undefined && json.left_to_budget_cents !== null) {
           write("[data-budget-left]", money.format(json.left_to_budget_cents / 100));
         }

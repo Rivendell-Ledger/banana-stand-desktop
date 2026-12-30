@@ -4865,6 +4865,9 @@ async def budget_save(request: Request):
             "budgeted_cents": g["budgeted_cents"],
             "spent_cents": g["all_spent_cents"],
             "expected_income_cents": g["expected_income_cents"],
+            "actual_income_cents": g["actual_income_cents"],
+            "income_remaining_cents": int(g["expected_income_cents"] or 0)
+                                     - int(g["actual_income_cents"] or 0),
             "left_to_budget_cents": g["left_to_budget_cents"],
         })
     return redirect(f"/budget?month={month}")

@@ -663,6 +663,54 @@ def test_budget_page_keeps_the_old_form_contract(client):
     assert "Copy last month" in html and "Auto-budget" in html
 
 
+def _income_rows(html: str) -> str:
+    """The income card's row markup, split on its own rows and total."""
+    card = html.split('class="card bud-table bud-table-income"', 1)[1]
+    card = card.split('class="card bud-table bud-table-expense"', 1)[0]
+    return card
+
+
+def test_budget_income_is_its_own_table_with_one_plan(client):
+    """2.0.4: Income and Expenses are two tables, and the income plan is printed once."""
+    hid, account, names = seed(client)
+    # Two whole months of income behind it, so this month's plan is the auto average and
+    # the "Planned income is…" note is rendered.
+    for back in (1, 2):
+        prev = budgets.shift_month(M, -back)
+        add_txn(hid, account, 500000, f"{prev}-05", "P3 Payroll", names["Income"])
+    html = client.get(f"/budget?month={M}").text
+    assert 'bud-table-income' in html and 'bud-table-expense' in html
+    assert html.index("bud-table-income") < html.index("bud-table-expense"), "Income first"
+    income = _income_rows(html)
+    # The seeded household has a single income category, so it is one row carrying the
+    # plan: no Total income row repeating the same three figures underneath.
+    assert "Total income" not in income, "a one-line income section repeated itself"
+    assert income.count('data-plan-edit data-kind="income"') == 1
+    assert income.count('data-budget-income') == 1
+    assert income.count('data-income-hidden') == 1
+    assert income.count('data-budget-actual-income') == 1
+    assert "bud-row-income" in income
+    # The expenses table keeps its own band, groups and total.
+    assert "Total expenses" in html and "bud-group-row" in html
+    assert "Planned income is" in income, "the note belongs under the income table"
+    assert "Planned income is" not in html.split('bud-table-income', 1)[0], "not in the header"
+
+
+def test_budget_income_with_several_lines_ends_in_one_total(client):
+    hid, account, names = seed(client)
+    other = db.execute("INSERT INTO categories(household_id, name, kind, created_at)"
+                       " VALUES (?,?,?,?)", (hid, "P3 Rent Income", "income", db.utcnow()))
+    add_txn(hid, account, 120000, f"{M}-07", "P3 Lodger", other)
+    html = client.get(f"/budget?month={M}").text
+    income = _income_rows(html)
+    assert income.count("bud-row-income") == 2, "one row per income category"
+    assert income.count("Total income") == 1
+    assert income.count('data-plan-edit data-kind="income"') == 1, "only the total owns the plan"
+    assert income.count('data-budget-actual-income') == 1
+    # Every category line states its own actual and txn count; the total carries the plan.
+    assert income.count("txn") >= 2
+
+
 def test_cash_flow_and_reports_are_private_safe(client):
     """Privacy mode blurs money on the new pages through the one `.mny` hook.
 
