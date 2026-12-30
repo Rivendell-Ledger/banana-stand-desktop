@@ -148,7 +148,6 @@
     <header class="dash-card-head">
       <div class="dash-card-titles">
         <h2 class="dash-card-title" id="h-{{ item.key }}">{{ card.label }}</h2>
-        <p class="dash-card-sub">{{ card.desc }}</p>
       </div>
       <div class="dash-card-tools">
         <span class="dash-drag" data-drag-handle draggable="false" title="Drag to reorder"
@@ -448,14 +447,6 @@
         <div class="recap-lead">
           <p class="dash-mini-label">Spent in {{ recap.label }}</p>
           <p class="figure dash-figure" data-recap-spent>{{ recap.spent_cents|money }}</p>
-          <p class="dash-note">
-            {{ recap.delta_cents|money(signed=True) }} against {{ recap.last_label }}
-            {% if recap.last_spent_cents %}({{ (recap.delta_cents / recap.last_spent_cents * 100)|round(1) }}%){% endif %}
-          </p>
-          <p class="dash-note">
-            {% if recap.savings_rate is not none %}Savings rate {{ recap.savings_rate }}%{% else %}No income recorded this month{% endif %}
-            · longest no-spend streak {{ recap.streak }} day{{ '' if recap.streak == 1 else 's' }}
-          </p>
         </div>
         <div class="recap-block">
           <p class="dash-mini-label">Top categories</p>
@@ -490,14 +481,6 @@
       <p class="dash-figure-sm">
         {% if retirement.result.succeeded %}{{ retirement.result.balance_at_retirement_cents|money }}
         {% else %}{{ retirement.result.fail_year }}{% endif %}
-      </p>
-      <p class="dash-note">
-        {% if retirement.result.succeeded %}
-          In {{ retirement.result.retirement_year }} ({{ retirement.result.years_to_retirement }} year{{ '' if retirement.result.years_to_retirement == 1 else 's' }} away),
-          spending {{ retirement.result.spend_at_retirement_cents|money }}/yr in that year &gt;&gt; {{ retirement.result.final_cents|money }} left at age {{ retirement.max_age }}.
-        {% else %}
-          Spending outruns the portfolio in {{ retirement.result.fail_year }} — before age {{ retirement.max_age }}.
-        {% endif %}
       </p>
       <a class="dash-link" href="/retirement">The plan {{ icon('arrow-right', 14) }}</a>
       {% else %}

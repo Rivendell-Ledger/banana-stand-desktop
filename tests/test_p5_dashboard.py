@@ -211,6 +211,63 @@ def test_month_recap_numbers_come_from_spend(client):
     assert 'data-card="recap"' in client.get("/").text
 
 
+def test_no_card_carries_a_header_subtitle(client):
+    """2.0.4: the card is its title. The descriptions survive only in the gallery."""
+    seed(client)
+    home = client.get("/").text
+    assert "dash-card-sub" not in home
+    for card in dashboard.CARDS:
+        assert card["desc"] not in home, card["desc"]
+    gallery = client.get("/settings/dashboard").text
+    assert dashboard.BY_KEY["recap"]["desc"] in gallery
+
+
+def test_recap_and_retirement_print_no_note_under_the_figure(client):
+    seed(client)
+    home = client.get("/").text
+    for gone in ("longest no-spend streak", "Savings rate", "No income recorded this month",
+                 "left at age", "Spending outruns the portfolio"):
+        assert gone not in home, gone
+    # The figures and the functional lines around them stay.
+    assert "Spent in" in home and "Top categories" in home
+    assert "Biggest change" in home and "Largest transaction" in home
+    assert "against" in home  # "... against <last month>" under Biggest change
+
+
+def test_saved_layout_is_normalised_once_for_the_recap_row(client):
+    """A household saved before 2.0.4 keeps its arrangement except for the recap row."""
+    seed(client)
+    user = db.query_one("SELECT id FROM users")
+    legacy = [
+        {"key": "networth", "size": "s", "hidden": 1},
+        {"key": "spending", "size": "m", "hidden": 0},
+        {"key": "recap", "size": "l", "hidden": 0},
+        {"key": "review", "size": "s", "hidden": 0},
+        {"key": "retirement", "size": "m", "hidden": 0},
+    ]
+    db.execute("INSERT INTO dashboard_layout(user_id, layout_json, norm_version, updated_at)"
+               " VALUES (?,?,?,?)", (user["id"], json.dumps(legacy), 0, db.utcnow()))
+    layout = dashboard.load_layout(user["id"], "home")
+    keys = [c["key"] for c in layout]
+    assert keys[:4] == ["networth", "spending", "recap", "retirement"]
+    assert keys.index("retirement") == keys.index("recap") + 1
+    sizes = {c["key"]: c["size"] for c in layout}
+    assert sizes["recap"] == "m" and sizes["retirement"] == "s"
+    assert sizes["spending"] == "m"      # other cards untouched
+    assert layout[0]["hidden"] == 1      # hidden flags untouched
+    row = db.query_one("SELECT layout_json, norm_version FROM dashboard_layout WHERE user_id = ?",
+                       (user["id"],))
+    assert row["norm_version"] == dashboard.LAYOUT_VERSION
+    assert json.loads(row["layout_json"])[2]["key"] == "recap"
+
+    # The shape change is one-shot: a household that resizes the recap keeps that size.
+    saved = [dict(c) for c in layout]
+    saved[[c["key"] for c in saved].index("recap")]["size"] = "l"
+    dashboard.save_layout(user["id"], saved, "home")
+    again = dashboard.load_layout(user["id"], "home")
+    assert next(c for c in again if c["key"] == "recap")["size"] == "l"
+
+
 # ---------------------------------------------------------------- tray
 def test_tray_counts_equal_the_filtered_pages(client):
     hid, _aid = seed(client)

@@ -1957,7 +1957,6 @@ a.bud-actual-link:hover { color: var(--accent-text); }
 }
 .dash-card-titles { min-width: 0; }
 .dash-card-title { font-size: 14px; font-weight: 650; letter-spacing: -.01em; }
-.dash-card-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
 .dash-card-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 8px; }
 .dash-card-tools { display: none; align-items: center; gap: 4px; flex: 0 0 auto; }
 .dash-grid.is-editing .dash-card-tools { display: inline-flex; }
@@ -2049,12 +2048,27 @@ a.dash-row-main:hover { color: var(--accent-text); text-decoration: none; }
 .goal-mini-figure { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--ink-2); white-space: nowrap; }
 .goal-mini-figure em { color: var(--muted); font-style: normal; }
 
-/* month recap */
-.recap-grid { display: grid; grid-template-columns: 1.15fr 1fr 1fr 1fr; gap: 16px; }
+/* month recap — the card answers S, M and L alike: the blocks re-flow from the card's
+   own width (a container query), never from the viewport, so a one-third card at 1440
+   has the same readable layout as a full-width one. Four fixed columns at a third of
+   the grid put the big figure on top of the next block. */
+.dash-card[data-card="recap"] .dash-card-body { container-type: inline-size; }
+.recap-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.recap-lead, .recap-block { min-width: 0; }
+.recap-lead .dash-figure { font-size: clamp(22px, 7cqi, 32px); overflow-wrap: anywhere; }
+@container (min-width: 360px) {
+  .recap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .recap-lead { grid-column: 1 / -1; }
+}
+@container (min-width: 840px) {
+  .recap-grid { grid-template-columns: minmax(0, 1.15fr) repeat(3, minmax(0, 1fr)); }
+  .recap-lead { grid-column: auto; }
+}
 .recap-list { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 3px; }
-.recap-list li { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
-.recap-list b { font-variant-numeric: tabular-nums; }
-.recap-block { min-width: 0; }
+.recap-list li { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; min-width: 0; }
+.recap-list li span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recap-list b { font-variant-numeric: tabular-nums; flex: none; }
+.recap-block .dash-note { overflow-wrap: anywhere; }
 .dash-chat { display: grid; gap: 10px; justify-items: start; }
 
 /* needs-attention tray */
@@ -2115,14 +2129,12 @@ a.dash-row-main:hover { color: var(--accent-text); text-decoration: none; }
 
 @media (max-width: 1119px) {
   .dash-card.span-s { grid-column: span 6; }
-  .recap-grid { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 719px) {
   .dash-card.span-s, .dash-card.span-m, .dash-card.span-l { grid-column: span 12; }
   /* One column: every card is already full width, so S/M/L cannot change anything and
      a drag handle has nowhere to drag to. Hide both rather than offer dead controls. */
   .dash-sizes, .dash-drag { display: none; }
-  .recap-grid { grid-template-columns: 1fr; }
   .dash-split { grid-template-columns: 1fr 1fr; }
   .dash-skeleton { grid-template-columns: 1fr; }
   .tray-item { flex-wrap: wrap; }

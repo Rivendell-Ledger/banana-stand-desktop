@@ -27,12 +27,15 @@ CARDS: tuple[dict, ...] = (
     {"key": "goals", "label": "Goals", "size": "s", "desc": "Closest to done first"},
     {"key": "accounts_health", "label": "Accounts health", "size": "s", "desc": "Sync state and logins"},
     {"key": "review", "label": "Needs review", "size": "s", "desc": "The queue in one number"},
-    {"key": "recap", "label": "Your month in money", "size": "l", "desc": "Spend, top categories, streaks"},
+    {"key": "recap", "label": "Your month in money", "size": "m", "desc": "Spend, top categories, streaks"},
     {"key": "retirement", "label": "Retirement", "size": "s", "desc": "The planner's own headline"},
 )
 
 BY_KEY = {card["key"]: card for card in CARDS}
 SIZES = ("s", "m", "l")
+# Bumped when a release needs to re-shape saved layouts once. 1 = 2.0.4 (recap is a
+# two-thirds card and Retirement sits beside it).
+LAYOUT_VERSION = 1
 DEFAULT_LAYOUT = [{"key": c["key"], "size": c["size"], "hidden": 0} for c in CARDS]
 
 
@@ -69,27 +72,64 @@ def _valid(items: list, edition: str) -> list[dict]:
     return out
 
 
+def _normalise(items: list[dict]) -> list[dict]:
+    """2.0.4: the recap is a two-thirds card, with Retirement on its row.
+
+    Only those two entries change — every other card keeps its size, its hidden
+    flag and its position. Runs once per saved layout (``norm_version``), so a
+    household that resizes either card afterwards is not overruled on every load.
+    """
+    by_key = {item["key"]: item for item in items}
+    recap = by_key.get("recap")
+    if recap is None:
+        return items
+    recap["size"] = "m"
+    retirement = by_key.get("retirement")
+    if retirement is None:
+        return items
+    retirement["size"] = "s"
+    rest = [item for item in items if item["key"] != "retirement"]
+    rest.insert([item["key"] for item in rest].index("recap") + 1, retirement)
+    return rest
+
+
 def load_layout(user_id: int, edition: str = "home") -> list[dict]:
     try:
-        row = db.query_one("SELECT layout_json FROM dashboard_layout WHERE user_id = ?",
-                           (user_id,))
-    except Exception:      # a database restored before migration 027 still renders
-        row = None
+        row = db.query_one("SELECT layout_json, norm_version FROM dashboard_layout"
+                           " WHERE user_id = ?", (user_id,))
+    except Exception:      # a database restored before migration 030 still renders
+        try:
+            row = db.query_one("SELECT layout_json FROM dashboard_layout WHERE user_id = ?",
+                               (user_id,))
+        except Exception:
+            row = None
     if row is None:
         return default_layout(edition)
     try:
-        return _valid(json.loads(row["layout_json"] or "[]"), edition)
+        items = _valid(json.loads(row["layout_json"] or "[]"), edition)
     except (TypeError, ValueError):
         return default_layout(edition)
+    version = row["norm_version"] if "norm_version" in row.keys() else LAYOUT_VERSION
+    if (version or 0) < LAYOUT_VERSION:
+        # One-time shape change; the row remembers it, so a household that resizes the
+        # recap afterwards keeps that choice on every later load.
+        items = _normalise(items)
+        try:
+            db.execute("UPDATE dashboard_layout SET layout_json = ?, norm_version = ?"
+                       " WHERE user_id = ?", (json.dumps(items), LAYOUT_VERSION, user_id))
+        except Exception:  # a read-only copy still renders the corrected arrangement
+            pass
+    return items
 
 
 def save_layout(user_id: int, items: list, edition: str = "home") -> list[dict]:
     clean = _valid(items, edition)
     db.execute(
-        """INSERT INTO dashboard_layout(user_id, layout_json, updated_at) VALUES (?,?,?)
+        """INSERT INTO dashboard_layout(user_id, layout_json, norm_version, updated_at)
+           VALUES (?,?,?,?)
            ON CONFLICT(user_id) DO UPDATE SET layout_json = excluded.layout_json,
-             updated_at = excluded.updated_at""",
-        (user_id, json.dumps(clean), db.utcnow()),
+             norm_version = excluded.norm_version, updated_at = excluded.updated_at""",
+        (user_id, json.dumps(clean), LAYOUT_VERSION, db.utcnow()),
     )
     return clean
 
