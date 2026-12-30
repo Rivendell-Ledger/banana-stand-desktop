@@ -3,6 +3,15 @@
 Plain language, newest first. This file describes what changed for the person using
 the app; it contains no household data.
 
+## 2.0.6 — The circle moves into the sidebar
+
+The back-to-top button sits in the sidebar on desktop.
+
+- **The back-to-top circle sits in the sidebar.** On a desktop it is in the empty space
+  under Retirement and above Settings, centred in the column, instead of floating over the
+  bottom-left corner of the page. It still appears only once you have scrolled down, and a
+  phone or tablet keeps the floating button exactly where it was.
+
 ## 2.0.5 — Performance draws
 
 One line, put right: the Performance series on the dashboard's net worth card and on the
