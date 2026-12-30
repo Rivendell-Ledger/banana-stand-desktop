@@ -57,11 +57,13 @@ def group_for(account_type: str) -> str:
 # `networth.window` rules the Net worth page has always used (including its "history is
 # shorter than this frame" honesty).
 PERIODS: tuple[tuple[str, str, str], ...] = (
+    ("1w", "1W", "1w"),
     ("1m", "1M", "30d"),
     ("3m", "3M", "3m"),
     ("6m", "6M", "6m"),
     ("ytd", "YTD", "ytd"),
     ("1y", "1Y", "1y"),
+    ("2y", "2Y", "2y"),
     ("all", "All", "all"),
 )
 PERIOD_KEYS = {key: window for key, _, window in PERIODS}
@@ -319,49 +321,6 @@ def group_cards(hid: int, accounts: list[dict], win: dict | None, *, sort: str =
                 c["cls"] == "chip-pending" for c in r["sync"]["chips"]) for r in rows),
         })
     return cards
-
-
-# ---------------------------------------------------------------- hero
-def hero(win: dict | None, totals: dict, chart: str = "net", perf: dict | None = None) -> dict:
-    """The hero chart's series for the chosen toggle."""
-    chart = chart if chart in {key for key, _ in CHART_KEYS} else "net"
-    rows = (win or {}).get("rows") or []
-    labels = [r["as_of_date"] for r in rows]
-    keys = {
-        "net": ("net", "Net worth", "net_cents"),
-        "assets": ("assets", "Assets", "assets_cents"),
-        "liabilities": ("liabilities", "Liabilities", "liabilities_cents"),
-    }
-    series = []
-    if chart in keys:
-        key, name, column = keys[chart]
-        values = [int(r[column]) for r in rows]
-        series = [{"key": key, "name": name, "values": values}]
-        if len(values) > 1:
-            positions = networth.line_points(values, 1100, 260)
-            area = f"6,254 {positions} 1094,254"
-        else:
-            positions, area = "", ""
-        lo, hi = (min(values), max(values)) if values else (0, 0)
-    else:
-        values = []
-        if perf and perf.get("lines"):
-            line = perf["lines"][0]
-            values = [round(v, 2) for v in line["values"]]
-            series = [{"key": "performance", "name": "Investments", "values": values}]
-        if len(values) > 1:
-            positions = networth.line_points(values, 1100, 260)
-            area = f"6,254 {positions} 1094,254"
-        else:
-            positions, area = "", ""
-        lo, hi = (min(values), max(values)) if values else (0, 0)
-    return {
-        "key": chart, "labels": labels, "series": series, "points": positions,
-        "area": area, "lo": lo, "hi": hi,
-        "has_data": len(values) > 1,
-        "unit": "pct" if chart == "performance" else "money",
-        "start": labels[0] if labels else "", "end": labels[-1] if labels else "",
-    }
 
 
 # ---------------------------------------------------------------- attribution

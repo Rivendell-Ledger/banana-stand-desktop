@@ -120,7 +120,7 @@ def test_bitcoin_account_is_entered_in_btc(client):
     assert row["include_in_budget"] == 1  # BTC counts toward safe to spend
     assert networth.TYPE_LABELS[row["type"]] == "Bitcoin"
 
-    page = client.get("/accounts")
+    page = client.get("/accounts?tab=list")
     assert "Bitcoin" in page.text
     assert "0.25 BTC" in page.text
     assert "$15,000.00" in page.text

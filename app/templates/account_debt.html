@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}Debt · {{ app_name }}{% endblock %}
+
+{% block content %}
+{% include "_acct_nav.html" %}
+
+<div class="page-head" data-head="accounts-debt">
+  <div>
+    <p class="eyebrow">Balance sheet</p>
+    <h1>Debt</h1>
+    <p class="sub">
+      {{ cards|length }} card{{ '' if cards|length == 1 else 's' }} ·
+      {{ loans|length }} loan{{ '' if loans|length == 1 else 's' }} ·
+      {{ debt_total|money }} owed
+    </p>
+  </div>
+  <div class="head-actions">
+    <a class="btn btn-ghost" href="/goals?tab=debt">Payoff planner</a>
+    <a class="btn btn-primary" href="/accounts/new">Add account</a>
+  </div>
+</div>
+
+{% if not cards and not loans %}
+<section class="card empty-card">
+  <h2>Nothing owed on file</h2>
+  <p class="sub">A card, a mortgage or a loan added on <a href="/accounts/new">Accounts</a> shows its balance, payoff history and planner here.</p>
+</section>
+{% else %}
+
+<section class="totals report-totals">
+  <div class="total">
+    <p class="label">Total owed</p>
+    <p class="total-figure">{{ debt_total|money }}</p>
+  </div>
+  <div class="total">
+    <p class="label">Credit cards</p>
+    <p class="total-figure">{{ card_total|money }}</p>
+  </div>
+  <div class="total">
+    <p class="label">Loans</p>
+    <p class="total-figure">{{ loan_total|money }}</p>
+  </div>
+</section>
+
+{# ------------------------------------------------------- credit card payoff history #}
+<section class="card" id="payoff-history">
+  <div class="card-title-row">
+    <h2 class="card-title">Credit-card payoff history</h2>
+    <span class="muted">
+      {% if cc %}{{ cc.start|datefmt }} → {{ cc.end|datefmt }}{% else %}balances across every card{% endif %}
+    </span>
+  </div>
+
+  {% if not cc %}
+  <p class="sub">No credit cards yet. Add one and its daily balance is reconstructed here.</p>
+  {% else %}
+  <div class="chart-wrap chart-wrap-short">
+    <div class="chart-yaxis" aria-hidden="true">
+      {% for t in cc.ticks|reverse %}<span>{{ t.label }}</span>{% endfor %}
+    </div>
+    <div class="chart-scroll">
+      <svg class="perf-chart" viewBox="0 0 {{ cc.width }} {{ cc.height }}" preserveAspectRatio="none"
+           role="img" aria-label="Total credit card balance from {{ cc.start }} to {{ cc.end }}">
+        <polygon class="cc-area" points="6,{{ cc.height - 6 }} {{ cc.points }} {{ cc.width - 6 }},{{ cc.height - 6 }}"></polygon>
+        <polyline class="perf-line perf-cc" points="{{ cc.points }}" vector-effect="non-scaling-stroke"></polyline>
+      </svg>
+      <div class="chart-axis" aria-hidden="true">
+        <span>{{ cc.start|datefmt }}</span><span>{{ cc.end|datefmt }}</span>
+      </div>
+    </div>
+  </div>
+  <p class="field-hint">
+    Reconstructed from each card's posted charges and payments, walked back from today's balance.
+    A card with no feed shows a flat line.
+    <a href="/goals?tab=debt">Plan a payoff</a> to see what a monthly payment does to this line.
+  </p>
+  {% endif %}
+</section>
+
+{# ------------------------------------------------------- the cards themselves #}
+{% if cards %}
+<section class="card">
+  <h2 class="card-title">Cards</h2>
+  <ul class="debt-list">
+    {% for a in cards %}
+    <li class="debt-row" data-account="{{ a.id }}">
+      <span class="debt-id">
+        <a class="debt-name" href="/accounts/{{ a.id }}">{{ a.label }}</a>
+        <span class="muted">{{ a.institution or 'Manual' }}{% if a.mask %} · ••{{ a.mask }}{% endif %}</span>
+      </span>
+      <span class="debt-money">
+        <span class="money">{{ a.current_balance_cents|money }}</span>
+        {% if a.utilization %}
+        <span class="acct-util{{ ' is-high' if a.utilization.over }}"
+              title="{{ a.current_balance_cents|money_plain }} of {{ a.utilization.limit_cents|money_plain }} limit">{{ a.utilization.label }}</span>
+        {% endif %}
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{# ------------------------------------------------------- loans and mortgages #}
+{% if loans %}
+<section class="card">
+  <h2 class="card-title">Loans &amp; mortgage</h2>
+  <ul class="debt-list">
+    {% for a in loans %}
+    <li class="debt-row" data-account="{{ a.id }}">
+      <span class="debt-id">
+        <a class="debt-name" href="/accounts/{{ a.id }}">{{ a.label }}</a>
+        <span class="muted">{{ a.institution or 'Manual' }} · {{ a.type_label }}</span>
+      </span>
+      <span class="debt-money">
+        <span class="money">{{ a.current_balance_cents|money }}</span>
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="field-hint">Balances come from the bank feed or the last manual balance. The payoff planner lives with the other goals so one screen answers “what if I pay more”.</p>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

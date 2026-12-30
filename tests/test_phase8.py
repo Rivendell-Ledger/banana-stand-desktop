@@ -409,7 +409,8 @@ def test_credit_card_series_walks_back_through_the_feed(client):
     assert cc["values"][0] == 10000, "the first charge lands on day one of the feed"
     assert cc["values"][-1] == 15000 and cc["change_cents"] == 5000
     page = client.get("/accounts/credit-cards").text
-    assert "Total card balance" in page and "Owed today" in page
+    # The payoff history is part of the Debt tab now; the old URL redirects to it.
+    assert "Credit-card payoff history" in page and "Total owed" in page
 
 
 def test_retirement_projects_the_real_accounts_to_age_95(client):

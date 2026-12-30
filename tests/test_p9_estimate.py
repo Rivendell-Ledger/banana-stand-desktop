@@ -190,7 +190,7 @@ def test_net_worth_page_draws_the_estimate_dashed_and_offers_the_switch(client):
     html = page.text
     assert "chart-line-est" in html                 # the dashed segment exists
     assert "data-estimated-toggle" in html          # and can be hidden
-    assert "Estimated from account balances; untracked assets held flat" in html
+    assert networth.ESTIMATE_NOTE in html
     assert 'data-estimated="' in html
     # The dashed line is a prefix of the solid one, not a second series.
     assert html.index("data-est-line") < html.index("data-real-line")

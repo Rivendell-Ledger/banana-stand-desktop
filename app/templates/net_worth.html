@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_nw_chart.html" import nw_chart %}
 {% block title %}Net worth · {{ app_name }}{% endblock %}
 
 {% block content %}
@@ -28,17 +29,6 @@
       Add an account to start the trend.
     {% endif %}
   </p>
-  <div class="chart-tabs range-tabs">
-    {% for tab in range_tabs %}
-    {% if tab.available %}
-    <a class="chart-tab{% if tab.active %} is-active{% endif %}"
-       href="/net-worth?range={{ tab.key }}">{{ tab.label }}</a>
-    {% else %}
-    <span class="chart-tab is-disabled{% if tab.active %} is-active{% endif %}"
-          title="History starts {{ change.history_start|datefmt if change else 'today' }} — this range cannot be shown yet">{{ tab.label }}</span>
-    {% endif %}
-    {% endfor %}
-  </div>
 </section>
 
 <section class="totals">
@@ -56,47 +46,9 @@
   </div>
 </section>
 
-{% if charts or estimated %}
-<section class="card chart-card" data-chart data-keys="net" data-series='{{ net_chart_data|tojson }}'{% if estimated %} data-estimated="1"{% endif %}>
-  <div class="chart-head">
-    <h2 class="card-title">Net worth</h2>
-    {% if estimated %}
-    <label class="chart-toggle">
-      <input type="checkbox" data-estimated-toggle checked>
-      <span>Show estimated history</span>
-    </label>
-    {% endif %}
-    <p class="chart-readout" data-readout>Drag to inspect</p>
-  </div>
-  {% if estimated %}
-  <p class="chart-legend" data-est-legend><span><i class="sw sw-est"></i>{{ estimate_note }}</span></p>
-  {% endif %}
-  <div class="chart-plot">
-    <svg class="chart" viewBox="0 0 640 160" preserveAspectRatio="none" role="img" aria-label="Net worth over time{% if estimated %}; the dashed part before {{ estimated.join|datefmt }} is estimated{% endif %}">
-      {% if estimated %}
-      <polygon points="{{ estimated.real_area }}" class="chart-area" data-real-area
-               data-area-on="{{ estimated.real_area }}" data-area-off="{{ estimated.real_only_area }}"/>
-      <polyline points="{{ estimated.est_points }}" class="chart-line chart-line-est" data-est-line
-                vector-effect="non-scaling-stroke"/>
-      <polyline points="{{ estimated.real_points }}" class="chart-line" data-real-line
-                data-on="{{ estimated.real_points }}" data-off="{{ estimated.real_only_points }}"
-                vector-effect="non-scaling-stroke"/>
-      {% else %}
-      <polygon points="{{ charts.net.area }}" class="chart-area"/>
-      <polyline points="{{ charts.net.points }}" class="chart-line" vector-effect="non-scaling-stroke"/>
-      {% endif %}
-    </svg>
-    <div class="chart-cursor" data-cursor hidden></div>
-  </div>
-  <div class="chart-axis">
-    {% if estimated %}
-    <span data-axis-start data-est="{{ estimated.start|datefmt }}" data-real="{{ series[0].as_of_date|datefmt }}">{{ estimated.start|datefmt }}</span>
-    {% else %}
-    <span>{{ series[0].as_of_date|datefmt }}</span>
-    {% endif %}
-    <span>{{ series[-1].as_of_date|datefmt }}</span>
-  </div>
-</section>
+{# The net-worth line is the shared chart: same pills, crosshair, tooltip and estimated
+   prefix as the Dashboard card and the Accounts Overview. #}
+{{ nw_chart(nwchart, title='Net worth', readout='Drag the line to read a day') }}
 
 {% if charts %}
 <section class="card chart-card" data-chart data-keys="assets,liabilities" data-unit="pct" data-series='{{ chart_data|tojson }}'>
@@ -122,13 +74,12 @@
   </div>
 </section>
 {% endif %}
-{% else %}
+
+{% if not series %}
 <section class="card empty-card">
   <h2>Not enough history yet</h2>
-  <p class="sub">History starts {% if series %}{{ series[0].as_of_date|datefmt }} at {{ series[0].net_cents|money }}{% else %}the day you add an account{% endif %}. The line draws once the next snapshot lands — one is written every time balances change.</p>
+  <p class="sub">The line draws once the first snapshot exists — one is written every night and whenever a balance changes.</p>
 </section>
 {% endif %}
-
-
 
 {% endblock %}

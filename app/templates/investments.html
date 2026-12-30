@@ -4,6 +4,7 @@
 {% block content %}
 {% set qs = {'group': group_key, 'sort': sort, 'direction': direction, 'period': period} %}
 {% set tab_href = '/investments?tab=' %}
+{% include "_acct_nav.html" %}
 
 <div class="page-head" data-head="investments">
   <div>

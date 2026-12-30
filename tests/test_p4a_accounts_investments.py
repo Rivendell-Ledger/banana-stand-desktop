@@ -275,7 +275,7 @@ def test_hidden_account_leaves_the_list_but_stays_in_net_worth(client):
     assert db.query_one("SELECT hidden FROM accounts WHERE id = ?", (hide,))["hidden"] == 1
     assert networth.totals(networth.list_accounts(hid))["net"] == before, "hiding moved net worth"
 
-    default = sheet(client.get("/accounts").text)
+    default = sheet(client.get("/accounts?tab=list").text)
     assert "P4a Keep" in default and "P4a Hidden" not in default, "a hidden row leaves the list"
     assert "1 hidden account" in default
     hidden_only = sheet(client.get("/accounts?status=hidden").text)
@@ -284,7 +284,7 @@ def test_hidden_account_leaves_the_list_but_stays_in_net_worth(client):
     client.post(f"/accounts/{hide}/hidden", data={"csrf": csrf_of(page.text), "hidden": "0"},
                 follow_redirects=False)
     assert db.query_one("SELECT hidden FROM accounts WHERE id = ?", (hide,))["hidden"] == 0
-    assert "P4a Hidden" in sheet(client.get("/accounts").text)
+    assert "P4a Hidden" in sheet(client.get("/accounts?tab=list").text)
 
 
 def test_include_in_net_worth_toggle_posts_the_existing_edit_form(client):
@@ -317,7 +317,7 @@ def test_inline_rename_owner_and_type_write_through(client):
     row = db.query_one("SELECT * FROM accounts WHERE id = ?", (account_id,))
     assert row["display_name"] == "P4a Everyday" and row["type"] == "checking"
     assert row["owner_person"] == 1
-    page = client.get("/accounts").text
+    page = client.get("/accounts?tab=list").text
     assert "P4a Everyday" in page
     assert "P4a Raw Name" in page, "the bank's own name stays as the subtitle"
 
@@ -336,7 +336,7 @@ def test_drag_order_is_written_to_the_database(client):
         "SELECT id FROM accounts WHERE household_id = ? ORDER BY display_order", (hid,))]
     assert order == [third, first, second]
     # The list follows it. (Anchor on the name link: "P4a B" is a prefix of "P4a Bank".)
-    listing = sheet(client.get("/accounts").text)
+    listing = sheet(client.get("/accounts?tab=list").text)
     assert (listing.index(">P4a C</a>") < listing.index(">P4a A</a>")
             < listing.index(">P4a B</a>"))
 
@@ -363,7 +363,8 @@ def test_collapse_is_persisted_per_user(client):
     assert response.status_code == 200
     user_id = db.query_one("SELECT id FROM users WHERE household_id = ?", (hid,))["id"]
     assert uistate.get_bool(user_id, "accounts.collapse.cash") is True
-    assert '<details class="acct-card" data-acct-card="cash" >' in client.get("/accounts").text
+    assert '<details class="acct-card" data-acct-card="cash" >' in \
+        client.get("/accounts?tab=list").text
     # A bad group is refused, and a missing token changes nothing.
     assert client.post("/accounts/collapse", data={"csrf": "nope", "group": "cash",
                                                    "collapsed": "0"}).status_code == 400
@@ -468,7 +469,7 @@ def test_data_health_flags_transactions_behind_balance(client):
                " available_cents, source, created_at) VALUES (?,?,?,?,?,?)",
                (account_id, (TODAY - timedelta(days=10)).isoformat(), 90000, None, "nightly",
                 db.utcnow()))
-    page = client.get("/accounts").text
+    page = client.get("/accounts/connections").text
     assert "Transactions behind balance" in page
     health = acctviews.health(hid, networth.list_accounts(hid))
     assert [r["id"] for r in health["behind"]] == [account_id]
@@ -480,7 +481,7 @@ def test_a_connection_that_needs_a_login_points_at_the_fix(client):
     db.execute("INSERT INTO plaid_items(plaid_item_id, household_id, institution_name, status,"
                " access_token_enc, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
                ("item-p4a", hid, "P4a Bank", "login_required", "x", db.utcnow(), db.utcnow()))
-    page = client.get("/accounts").text
+    page = client.get("/accounts/connections").text
     assert "needs login" in page
     assert "/settings/institutions" in page
     assert "1 connection needs you" in page

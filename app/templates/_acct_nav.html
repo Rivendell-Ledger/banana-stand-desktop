@@ -1,6 +1,22 @@
-<nav class="subnav" aria-label="Accounts">
-  {% set path = request.url.path %}
-  <a href="/accounts" class="{{ 'active' if path.startswith('/accounts') and not path.startswith('/accounts/credit-cards') else '' }}">Accounts</a>
-  <a href="/investments" class="{{ 'active' if path.startswith('/investments') else '' }}">Investments</a>
-  <a href="/accounts/credit-cards" class="{{ 'active' if path.startswith('/accounts/credit-cards') else '' }}">Credit cards</a>
+{# The Accounts section's five top tabs. One definition, included by every Accounts
+   screen, so the active state, the order and the URLs cannot drift apart. `acct_tab`
+   is passed by each route; a page that forgets it highlights nothing rather than
+   guessing from the path. #}
+{% set active_tab = acct_tab|default('') %}
+<nav class="acct-tabs seg" role="tablist" aria-label="Accounts sections" data-acct-tabs>
+  <a class="seg-item{% if active_tab == 'overview' %} is-active{% endif %}" role="tab"
+     aria-selected="{{ 'true' if active_tab == 'overview' else 'false' }}"
+     href="/accounts">Overview</a>
+  <a class="seg-item{% if active_tab == 'list' %} is-active{% endif %}" role="tab"
+     aria-selected="{{ 'true' if active_tab == 'list' else 'false' }}"
+     href="/accounts?tab=list">Accounts</a>
+  <a class="seg-item{% if active_tab == 'investments' %} is-active{% endif %}" role="tab"
+     aria-selected="{{ 'true' if active_tab == 'investments' else 'false' }}"
+     href="/investments">Investments</a>
+  <a class="seg-item{% if active_tab == 'debt' %} is-active{% endif %}" role="tab"
+     aria-selected="{{ 'true' if active_tab == 'debt' else 'false' }}"
+     href="/accounts/debt">Debt</a>
+  <a class="seg-item{% if active_tab == 'connections' %} is-active{% endif %}" role="tab"
+     aria-selected="{{ 'true' if active_tab == 'connections' else 'false' }}"
+     href="/accounts/connections">Connections</a>
 </nav>

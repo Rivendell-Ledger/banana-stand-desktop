@@ -298,7 +298,7 @@ def test_a_display_name_shows_on_the_list_and_the_account_page(client):
     assert row["name"] == "Cash Flow"            # the bank's name is kept
     assert row["owner_label"] == "Shared"
 
-    listing = client.get("/accounts").text
+    listing = client.get("/accounts?tab=list").text
     assert "Schwab Brokerage" in listing
     assert "Cash Flow" in listing                # the subtitle still names the source
     assert "Shared" in listing

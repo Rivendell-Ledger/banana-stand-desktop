@@ -134,8 +134,11 @@ def test_z3_03_accounts_page_marks_and_reconciles_excluded_balances(client):
     make_account(hid, "College 529", "529", cents=2000000, include_net=0)
     networth.recalc(hid)
 
-    page = client.get("/accounts").text
+    # The excluded marker and its reconciliation live on the list tab now; the Overview
+    # still says how many accounts are not counted.
+    page = client.get("/accounts?tab=list").text
     assert "Not in net worth" in page
+    assert "not in net worth" in client.get("/accounts").text
     assert "$20,000.00" in page                        # the excluded line states the sum
     totals = networth.totals(networth.list_accounts(hid))
     assert totals["assets"] == 500000                  # the excluded balance is not in it

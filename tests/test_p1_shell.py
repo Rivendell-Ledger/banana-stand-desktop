@@ -170,7 +170,9 @@ def test_page_header_carries_title_subtitle_and_actions(client):
     make_household(client)
     html = client.get("/accounts").text
     assert 'class="page-head"' in html
-    assert "<h1>Accounts</h1>" in html
+    # The section is Accounts; its landing tab is the Overview.
+    assert "<h1>Overview</h1>" in html
+    assert 'aria-label="Accounts sections"' in html
     assert "/accounts/new" in html and "Add account" in html
     reports = client.get("/reports").text
     assert "<h1>Reports</h1>" in reports

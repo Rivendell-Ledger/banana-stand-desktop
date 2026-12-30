@@ -307,15 +307,19 @@ def month_recap(hid: int, today: date | None = None) -> dict:
 
 
 # ---------------------------------------------------------------- card data
-def _networth(hid: int, key: str = "30d") -> dict:
+def _networth(hid: int, key: str = "1m", series: str = "net") -> dict:
+    """The card's chart is the shared component, not a second static drawing.
+
+    Same payload builder as the Accounts Overview and the Net worth page, so the range
+    pills, the crosshair with its tooltip and the dashed estimate cannot work on one
+    screen and be dead on this one.
+    """
     accounts = networth.list_accounts(hid)
     totals = networth.totals(accounts)
-    frame = networth.window(hid, key)
-    chart = None
-    if frame and len(frame.get("rows") or []) > 1:
-        chart = networth.chart_geometry(frame["rows"], width=320, height=110)
-    return {"accounts": accounts, "totals": totals, "frame": frame, "chart": chart,
-            "ranges": networth.range_tabs(hid, key)}
+    view = networth.chart_view(hid, key, series=series, base="/", range_param="range",
+                               series_param="series", fragment="#card-networth",
+                               width=320, height=110)
+    return {"accounts": accounts, "totals": totals, "frame": view["win"], "chart": view}
 
 
 def _spending(hid: int, today: date) -> dict:
@@ -433,7 +437,7 @@ def _retirement(hid: int) -> dict:
 
 
 def page_data(user: dict, edition: str, today: date | None = None,
-              range_key: str = "30d") -> dict:
+              range_key: str = "1m", series_key: str = "net") -> dict:
     hid = user["household_id"]
     today = today or db.local_today()
     # One month grid feeds the tray's "over budget" count and the Budget card; it used to
@@ -443,7 +447,7 @@ def page_data(user: dict, edition: str, today: date | None = None,
         "layout": load_layout(user["id"], edition),
         "cards": {c["key"]: c for c in cards_for(edition)},
         "tray": tray_items(hid, user["id"], today, grid_data=grid_data),
-        "networth": _networth(hid, range_key),
+        "networth": _networth(hid, range_key, series_key),
         "spending": _spending(hid, today),
         "budget": _budget(hid, today, grid_data=grid_data),
         "cashflow": _cashflow(hid, today),

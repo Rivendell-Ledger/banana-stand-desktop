@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% block title %}Connections · {{ app_name }}{% endblock %}
+
+{% block content %}
+{% include "_acct_nav.html" %}
+
+<div class="page-head" data-head="accounts-connections">
+  <div>
+    <p class="eyebrow">Balance sheet</p>
+    <h1>Connections</h1>
+    <p class="sub">
+      {{ items|length }} bank connection{{ '' if items|length == 1 else 's' }} ·
+      {{ health.account_count }} account{{ '' if health.account_count == 1 else 's' }} on the sheet ·
+      {{ health.manual_count }} hand-kept
+    </p>
+  </div>
+  <div class="head-actions">
+    <form method="post" action="/accounts/sync-all" data-sync-all data-no-swipe>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn btn-ghost" type="submit" data-busy="Syncing…">Refresh balances</button>
+    </form>
+    <a class="btn btn-primary" href="/settings/institutions">Manage connections</a>
+  </div>
+</div>
+
+{% if not plaid_ready and not items %}
+<div class="alert alert-info" role="status">
+  Bank feeds are not configured on this install. Balances can still be kept by hand — add an account and update its balance.
+</div>
+{% endif %}
+
+<section class="card">
+  <div class="card-title-row">
+    <h2 class="card-title">Banks</h2>
+    <span class="muted">reconnecting is always manual</span>
+  </div>
+  {% if not items %}
+  <p class="sub">No bank is linked. <a href="/settings/institutions">Connect a bank</a> in Settings → Institutions; every account it returns lands on this sheet.</p>
+  {% else %}
+  <div class="conn-list">
+    {% for i in items %}
+    <article class="conn-row{% if i.needs_attention %} needs-attention{% endif %}" data-conn="{{ i.plaid_item_id }}">
+      <div class="conn-main">
+        <p class="conn-name">
+          {{ i.institution_name or 'Institution' }}
+          {% if i.status == 'good' %}<span class="chip">connected</span>
+          {% elif i.status == 'login_required' %}<span class="chip chip-pending">needs login</span>
+          {% else %}<span class="chip chip-pending">{{ i.status or 'error' }}</span>{% endif %}
+        </p>
+        <p class="conn-meta">
+          {{ i.account_count or 0 }} account{{ '' if (i.account_count or 0) == 1 else 's' }}
+          {%- if i.last_sync_at %} · last sync {{ i.last_sync_at[:10]|datefmt }}{% endif %}
+          {%- if i.holdings_count %} · {{ i.holdings_count }} holding{{ '' if i.holdings_count == 1 else 's' }}{% endif %}
+        </p>
+        {% if i.account_names %}
+        <p class="conn-accounts">
+          {% for name in i.account_names %}<span class="chip chip-muted">{{ name }}</span>{% endfor %}
+        </p>
+        {% endif %}
+      </div>
+      <div class="conn-actions">
+        {% if i.status == 'good' %}
+        <a class="link-btn" href="/settings/institutions">Institution settings</a>
+        {% else %}
+        <a class="btn btn-ghost btn-sm" href="/settings/institutions">Reconnect</a>
+        {% endif %}
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <p class="field-hint">
+    A bank that asks for a sign-in is never re-linked behind your back: nothing here opens a login,
+    spends a Plaid slot or swaps a token until you press Reconnect. Reconnecting an existing
+    connection keeps its slot; linking the same bank again spends a new one.
+  </p>
+</section>
+
+<section class="card acct-health" data-health>
+  <div class="card-title-row">
+    <h2 class="card-title">Data health</h2>
+    {% if health.needs_attention %}<span class="chip chip-pending">{{ health.needs_attention }} need attention</span>{% endif %}
+  </div>
+  <p class="sub acct-health-lead">
+    {% if health.needs_attention %}
+    {{ health.needs_attention }} connection{{ '' if health.needs_attention == 1 else 's' }} need{{ 's' if health.needs_attention == 1 else '' }} you.
+    A bank that is asked to sign in again is fixed in <a href="/settings/institutions">Settings → Institutions</a> — reconnecting there never spends a new slot.
+    {% else %}
+    Every connection is reporting. {{ health.manual_count }} account{{ '' if health.manual_count == 1 else 's' }} {{ 'is' if health.manual_count == 1 else 'are' }} hand-kept.
+    {% endif %}
+  </p>
+
+  {% if health.behind %}
+  <div class="health-behind">
+    <p class="health-behind-title">Transactions behind balance</p>
+    <ul class="health-list">
+      {% for r in health.behind %}
+      <li>
+        <span>{{ r.label }}</span>
+        <span class="muted">balance moved, no new transactions for {{ r.lag_days if r.lag_days is not none else health.lag_days }}+ days</span>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="field-hint">A balance that updates while the transaction feed stays quiet is exactly how one bank hid two months of spending. It is upstream, not in this app.</p>
+  </div>
+  {% endif %}
+
+  <details class="health-all" {% if health.needs_attention %}open{% endif %}>
+    <summary class="link-btn">Every account’s last sync</summary>
+    <p class="muted health-manual">{{ health.manual_count }} hand-kept account{{ '' if health.manual_count == 1 else 's' }} of {{ health.account_count }}</p>
+    <ul class="health-list">
+      {% for r in health.rows %}
+      <li>
+        <span>{{ r.label }}</span>
+        <span class="muted">{{ 'manual' if r.manual else (r.status or 'connected') }} · {{ r.synced }}{% if r.last_transaction %} · last txn {{ r.last_transaction|datefmt }}{% endif %}</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </details>
+</section>
+
+<section class="card">
+  <h2 class="card-title">Recovery kit</h2>
+  <p class="sub">The Fernet key encrypts the bank tokens and the backup file restores the ledger. Keep a copy somewhere that is not this machine.</p>
+  <p class="health-manage">
+    <a class="btn btn-ghost" href="/settings/recovery">Open the recovery kit</a>
+  </p>
+</section>
+{% endblock %}

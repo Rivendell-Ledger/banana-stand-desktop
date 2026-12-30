@@ -40,11 +40,17 @@ PASSWORD = "correct horse battery staple"
 # the copy so a detail page is a real row, not a 404.
 PAGES: list[tuple[str, str]] = [
     ("Dashboard", "/"),
-    ("Accounts", "/accounts"),
-    ("Accounts · credit cards", "/accounts/credit-cards"),
+    ("Accounts · overview", "/accounts"),
+    ("Accounts · list", "/accounts?tab=list"),
+    ("Accounts · list · archived", "/accounts?tab=list&archived=1"),
+    ("Accounts · overview · all", "/accounts?period=all"),
+    ("Accounts · debt", "/accounts/debt"),
+    ("Accounts · connections", "/accounts/connections"),
     ("Accounts · detail", "/accounts/{account}"),
     ("Accounts · new", "/accounts/new"),
     ("Net worth", "/net-worth"),
+    ("Net worth · 1Y", "/net-worth?range=1y"),
+    ("Net worth · assets", "/net-worth?range=all&series=assets"),
     ("Transactions", "/transactions"),
     ("Transactions · income", "/transactions?kind=income"),
     ("Transactions · transfers", "/transactions?kind=transfer"),
@@ -120,7 +126,9 @@ def pages_for(edition: str) -> list[tuple[str, str]]:
         return list(PAGES)
     return [p for p in PAGES if p[1] not in DESKTOP_ONLY]
 
-OLD_URLS = ["/dashboard", "/portfolio", "/performance", "/retirement", "/forecast",
+OLD_URLS = ["/dashboard", "/portfolio", "/performance", "/accounts/credit-cards",
+            "/accounts?tab=debt", "/accounts?tab=connections", "/accounts?tab=investments",
+            "/retirement", "/forecast",
             "/networth", "/cash-flow", "/budget/plan", "/categories", "/rules",
             "/import", "/bills", "/settings?tab=bank", "/settings?tab=manage",
             "/settings?tab=about", "/alerts"]
@@ -183,6 +191,8 @@ OVERFLOW_JS = r"""
       if (getComputedStyle(p).position === 'fixed') return true;
     }
     if (el.closest('[hidden], template, .drawer, .modal, .popover, .palette, .sheet, .shortcut-veil, [data-offcanvas], .chat-panel, .sidebar, .chat-fab')) return true;
+    // A closed <details> still reports rects for its children; nothing of it is painted.
+    if (el.closest('details:not([open])')) return true;
     return false;
   };
   const out = [];
@@ -248,6 +258,53 @@ CLIP_JS = r"""
   return out.slice(0, 8);
 })()
 """
+
+
+def summarise(parts: dict) -> dict:
+    """The verdict for a run (or the merge of its shards). One rule, one place."""
+    results = parts.get("results") or []
+    statuses = parts.get("http") or []
+    return {
+        "edition": parts.get("edition"),
+        "pages": parts.get("pages"),
+        "loads": len(results),
+        "failed": [r for r in results if r.get("status") not in (200, "skipped-empty")],
+        "skipped_empty": [r for r in results if r.get("status") == "skipped-empty"],
+        "with_errors": [r for r in results if r.get("errors")],
+        "overflow": [{"page": r["page"], "width": r["width"], "theme": r["theme"],
+                      "doc": r["doc_wide"], "elements": r["overflow"]}
+                     for r in results if r.get("doc_wide") or r.get("overflow")],
+        "clipped": [{"page": r["page"], "width": r["width"], "theme": r["theme"],
+                     "items": r["clipped"]} for r in results if r.get("clipped")],
+        "pills": [{"page": r["page"], "width": r["width"], "theme": r["theme"],
+                   "groups": r["pills"]} for r in results if r.get("pills")],
+        "privacy_leaks": parts.get("privacy") or [],
+        "old_urls": parts.get("old") or [],
+        "http": statuses,
+        "http_bad": [s for s in statuses if s["status"] not in (200, 301, 302, 303)],
+    }
+
+
+def merge_shards(paths: list[Path], out: str = "") -> int:
+    """Merge the shard files into one report and one exit code."""
+    merged = {"results": [], "privacy": [], "old": [], "http": [], "edition": None,
+              "pages": 0}
+    for path in paths:
+        if not path.exists():
+            raise SystemExit(f"missing shard file: {path}")
+        parts = json.loads(path.read_text())
+        merged["edition"] = parts.get("edition") or merged["edition"]
+        merged["pages"] = max(merged["pages"], parts.get("pages") or 0)
+        for key in ("results", "privacy", "old", "http"):
+            merged[key].extend(parts.get(key) or [])
+    summary = summarise(merged)
+    if out:
+        Path(out).write_text(json.dumps(summary, indent=1))
+    print(json.dumps(summary, indent=1)[:12000])
+    hard = (summary["failed"] or summary["with_errors"] or summary["privacy_leaks"]
+            or summary["http_bad"] or summary["pills"]
+            or [o for o in summary["old_urls"] if int(o["status"]) >= 400])
+    return 1 if hard else 0
 
 
 def iso(dt: datetime) -> str:
@@ -383,15 +440,29 @@ def main() -> int:
     ap.add_argument("--shots", default=os.environ.get("BANANA_GUI_SHOTS"))
     ap.add_argument("--json", default=os.environ.get("BANANA_GUI_JSON"))
     ap.add_argument("--widths", default="1440,1024,390")
+    ap.add_argument("--timeout", type=int, default=45,
+                    help="per-page navigation timeout in seconds (a cold report can take 20)")
+    ap.add_argument("--shard", default="", help="i/n — run only every n-th load, starting at i")
+    ap.add_argument("--out", default="", help="write this shard's records here (JSON)")
+    ap.add_argument("--merge", default="", help="merge the given comma-separated shard files")
     ap.add_argument("--themes", default="light,dark")
     ap.add_argument("--privacy", action="store_true", default=True)
     ap.add_argument("--no-screens", action="store_true")
     args = ap.parse_args()
+    if args.merge:
+        return merge_shards([Path(p) for p in args.merge.split(",") if p.strip()],
+                            out=args.json or "")
     if not args.db:
         raise SystemExit("BANANA_GUI_DB (a throwaway copy of the database) is required")
     if not chrome_path():
         raise SystemExit("no Chromium binary (set BANANA_CHROME)")
 
+    shard_i = shard_n = 0
+    if args.shard:
+        shard_i, shard_n = (int(x) for x in args.shard.split("/"))
+        if not (0 <= shard_i < shard_n):
+            raise SystemExit("--shard i/n needs 0 <= i < n")
+    load_no = 0
     widths = [int(w) for w in args.widths.split(",")]
     themes = args.themes.split(",")
     shots = Path(args.shots) if args.shots else None
@@ -426,12 +497,16 @@ def main() -> int:
                               url=server.url + "/", path="/", httpOnly=True)
                     page.call("Network.deleteCookies", name="bs_privacy", url=server.url + "/")
                     for label, template in pages_for(args.edition):
+                        if shard_n and (load_no % shard_n) != shard_i:
+                            load_no += 1
+                            continue
+                        load_no += 1
                         path = template.format(**fills)
                         url = server.url + path
                         record = {"page": label, "path": path, "width": width, "theme": theme}
                         try:
                             page.clear_errors()
-                            page.goto(url, timeout=25)
+                            page.goto(url, timeout=args.timeout)
                             page.wait_for("document.readyState === 'complete'", timeout=8)
                             time.sleep(0.12)
                             title = page.eval("document.title") or ""
@@ -462,8 +537,12 @@ def main() -> int:
                             record["status"] = "skipped-empty"
                             record["errors"] = []
                         results.append(record)
-            # Privacy: legible money on any page is a leak.
-            if args.privacy:
+            if args.out:
+                Path(args.out).write_text(json.dumps(
+                    {"edition": args.edition, "results": results, "privacy": [],
+                     "old": [], "http": [], "pages": len(pages_for(args.edition))}))
+            # Privacy: legible money on any page is a leak. One shard does it.
+            if args.privacy and shard_i == 0:
                 set_pref(server.db, user_id, theme="light", privacy=1)
                 page.call("Emulation.setDeviceMetricsOverride", width=1440, height=900,
                           deviceScaleFactor=1, mobile=False)
@@ -471,11 +550,16 @@ def main() -> int:
                 for label, template in pages_for(args.edition):
                     path = template.format(**fills)
                     try:
-                        page.goto(server.url + path, timeout=25)
+                        page.goto(server.url + path, timeout=args.timeout)
                         time.sleep(0.1)
                         hits = page.eval(PRIVACY_JS) or []
                         if hits:
                             privacy_hits.append((label, 1440, hits))
+                    except CDPError:
+                        # The browser went away (memory, mostly): stop the privacy walk and
+                        # keep the sweep that already finished rather than losing both.
+                        print("privacy pass stopped: browser closed", file=sys.stderr)
+                        break
                     except Exception:  # noqa: BLE001
                         pass
                 set_pref(server.db, user_id, theme="light", privacy=0)
@@ -485,34 +569,22 @@ def main() -> int:
         old = []
         statuses = []
         with httpx.Client(base_url=server.url, follow_redirects=False,
-                          cookies={"bs_session": token}) as client:
-            for path in OLD_URLS:
-                r = client.get(path)
-                old.append({"path": path, "status": r.status_code,
-                            "location": r.headers.get("location", "")})
-            for label, template in pages_for(args.edition):
-                path = template.format(**fills)
-                r = client.get(path)
-                statuses.append({"page": label, "path": path, "status": r.status_code})
-        summary = {
-            "edition": args.edition,
-            "pages": len(pages_for(args.edition)),
-            "loads": len(results),
-            "failed": [r for r in results if r.get("status") not in (200, "skipped-empty")],
-            "skipped_empty": [r for r in results if r.get("status") == "skipped-empty"],
-            "with_errors": [r for r in results if r.get("errors")],
-            "overflow": [{"page": r["page"], "width": r["width"], "theme": r["theme"],
-                          "doc": r["doc_wide"], "elements": r["overflow"]}
-                         for r in results if r.get("doc_wide") or r.get("overflow")],
-            "clipped": [{"page": r["page"], "width": r["width"], "theme": r["theme"],
-                         "items": r["clipped"]} for r in results if r.get("clipped")],
-            "pills": [{"page": r["page"], "width": r["width"], "theme": r["theme"],
-                       "groups": r["pills"]} for r in results if r.get("pills")],
-            "privacy_leaks": privacy_hits,
-            "old_urls": old,
-            "http": statuses,
-            "http_bad": [s for s in statuses if s["status"] not in (200, 301, 302, 303)],
-        }
+                          cookies={"bs_session": token}, timeout=30) as client:
+            # One shard answers for the whole edition; the rest skip the second pass.
+            if shard_i == 0:
+                for path in OLD_URLS:
+                    r = client.get(path)
+                    old.append({"path": path, "status": r.status_code,
+                                "location": r.headers.get("location", "")})
+                for label, template in pages_for(args.edition):
+                    path = template.format(**fills)
+                    r = client.get(path)
+                    statuses.append({"page": label, "path": path, "status": r.status_code})
+        parts = {"edition": args.edition, "results": results, "privacy": privacy_hits,
+                 "old": old, "http": statuses, "pages": len(pages_for(args.edition))}
+        summary = summarise(parts)
+        if args.out:
+            Path(args.out).write_text(json.dumps(parts))
         if args.json:
             Path(args.json).write_text(json.dumps({"summary": summary, "results": results}, indent=1))
         print(json.dumps(summary, indent=1)[:12000])

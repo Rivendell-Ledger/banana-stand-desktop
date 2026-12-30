@@ -125,7 +125,7 @@ def test_estimated_segment_and_switch(gui_household, gui_server, browser, shots,
     assert s["dash"] not in ("", "none"), f"estimated line is not dashed ({s['dash']})"
     assert s["estStroke"] != s["solidStroke"], "estimate and snapshots share one colour"
     assert s["estFirstX"] < s["realFirstX"], "the estimate must come before the snapshots"
-    assert s["legendShown"] and "untracked assets held flat" in s["legendText"].lower()
+    assert s["legendShown"] and "held flat" in s["legendText"].lower()
     assert s["mode"] == "on"
     assert s["overflow"] <= 0, f"page overflows by {s['overflow']}px at 1440"
     shot(page, shots, f"p9-networth-{theme}-1440-estimated")

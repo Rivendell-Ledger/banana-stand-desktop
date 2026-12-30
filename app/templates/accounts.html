@@ -2,12 +2,15 @@
 {% from "_charts.html" import sparkline %}
 {% block title %}Accounts · {{ app_name }}{% endblock %}
 
+{% from "_nw_chart.html" import nw_chart %}
 {% block content %}
+{% set on_list = acct_tab == 'list' %}
+{% include "_acct_nav.html" %}
 <div class="page-head" data-head="accounts">
   <input type="hidden" id="acct-csrf" value="{{ csrf }}">
   <div>
     <p class="eyebrow">Balance sheet</p>
-    <h1>Accounts</h1>
+    <h1>{{ 'All accounts' if on_list else 'Overview' }}</h1>
     <p class="sub">
       {{ summary.count }} account{{ '' if summary.count == 1 else 's' }} counted
       {%- if summary.excluded_count %} · {{ summary.excluded_count }} not in net worth{% endif %}
@@ -15,6 +18,7 @@
     </p>
   </div>
   <div class="head-actions">
+    {% if on_list %}
     <details class="acct-filter" data-acct-filter>
       <summary class="btn btn-ghost">
         Filters{% if filters_active %} <span class="count">{{ (1 if filters.type else 0) + (1 if filters.owner else 0) + (1 if filters.status else 0) }}</span>{% endif %}
@@ -65,6 +69,9 @@
         </div>
       </form>
     </details>
+    {% else %}
+    <a class="btn btn-ghost" href="/net-worth">Net worth</a>
+    {% endif %}
 
     <form method="post" action="/accounts/sync-all" data-sync-all data-no-swipe>
       <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -90,9 +97,8 @@
 {% if error == 'csrf' %}<div class="alert alert-error" role="alert">Session expired. Try again.</div>{% endif %}
 
 {# ---------------------------------------------------------------- net-worth hero #}
-<section class="card nw-hero" data-chart data-keys="{{ chart.key }}"
-         data-series='{{ {"labels": chart.labels, "series": chart.series}|tojson }}'
-         data-unit="{{ chart.unit }}">
+{% if not on_list %}
+<section class="card nw-hero">
   <div class="nw-hero-head">
     <div class="nw-hero-figure">
       <p class="tile-label">Net worth</p>
@@ -113,56 +119,9 @@
         {% endif %}
       </p>
     </div>
-    <div class="nw-hero-controls">
-      <div class="seg seg-chart" role="tablist" aria-label="Chart series">
-        {% for link in chart_links %}
-        <a class="seg-item{% if link.active %} is-active{% endif %}" role="tab"
-           aria-selected="{{ 'true' if link.active else 'false' }}"
-           href="{{ link.href }}">{{ link.label }}</a>
-        {% endfor %}
-      </div>
-      <div class="seg seg-period" role="tablist" aria-label="Period">
-        {% for link in period_links %}
-        <a class="seg-item{% if link.active %} is-active{% endif %}" role="tab"
-           aria-selected="{{ 'true' if link.active else 'false' }}"
-           href="{{ link.href }}">{{ link.label }}</a>
-        {% endfor %}
-      </div>
-    </div>
   </div>
 
-  {% if chart.has_data %}
-  <div class="chart-plot nw-plot">
-    <svg class="chart nw-chart" viewBox="0 0 1100 260" preserveAspectRatio="none" role="img"
-         aria-label="{{ chart_key|capitalize }} over {{ period|upper }}">
-      <polygon points="{{ chart.area }}" class="chart-area"/>
-      <polyline points="{{ chart.points }}" class="chart-line" vector-effect="non-scaling-stroke"/>
-    </svg>
-    <div class="chart-cursor" data-cursor hidden></div>
-  </div>
-  <div class="nw-foot">
-    <p class="chart-readout" data-readout>Drag the line to read a day</p>
-    <div class="chart-axis">
-      <span>{{ chart.start|datefmt }}</span>
-      <span>{{ chart.end|datefmt }}</span>
-    </div>
-  </div>
-  {% elif chart_key == 'performance' %}
-  <div class="empty nw-empty">
-    <span class="empty-ico" aria-hidden="true">∑</span>
-    <p class="empty-title">No price history for a performance line</p>
-    <p class="empty-body">The performance line is the portfolio's own backtest. It needs cached closes for the holdings and at least two sessions in this period — open <a href="/investments?tab=performance">Investments → Performance</a> to see what is priced.</p>
-  </div>
-  {% else %}
-  <div class="empty nw-empty">
-    <span class="empty-ico" aria-hidden="true">∿</span>
-    <p class="empty-title">Not enough history for a {{ period|upper }} line</p>
-    <p class="empty-body">
-      {% if win %}History starts {{ win.history_start|datefmt }} — one snapshot is written every night and whenever a balance changes.{% else %}Snapshots start the day the first account is added.{% endif %}
-      The totals above are today's; the line draws once a second snapshot lands.
-    </p>
-  </div>
-  {% endif %}
+  {{ nw_chart(nwchart, readout='Drag the line to read a day') }}
 </section>
 
 {# ---------------------------------------------------------------- attribution #}
@@ -196,14 +155,20 @@
 </section>
 
 {# ---------------------------------------------------------------- sheet + panel #}
+{% endif %}
 <div class="acct-layout">
   <div class="acct-main">
     <div class="acct-bar">
       <p class="acct-bar-title">
+        {% if on_list %}
         {{ cards|sum(attribute='count') }} account{{ '' if cards|sum(attribute='count') == 1 else 's' }}
         {% if filters_active %}<span class="chip chip-muted">{{ cards|sum(attribute='count') }} of {{ summary.count }} shown</span>{% endif %}
+        {% else %}
+        By type
+        {% endif %}
       </p>
       <div class="acct-bar-tools">
+        {% if on_list %}
         <details class="acct-menu-wrap">
           <summary class="btn btn-ghost btn-sm">Sort <span class="dd-caret" aria-hidden="true">▾</span></summary>
           <div class="acct-menu-panel">
@@ -217,6 +182,9 @@
         </details>
         <a class="btn btn-ghost btn-sm{% if edit %} is-active{% endif %}"
            href="{{ edit_href }}">{{ 'Done editing' if edit else 'Edit' }}</a>
+        {% else %}
+        <a class="btn btn-ghost btn-sm" href="/accounts?tab=list">All accounts →</a>
+        {% endif %}
       </div>
     </div>
 
@@ -235,10 +203,10 @@
     {% endif %}
 
     {% for card in cards %}
-    <details class="acct-card" data-acct-card="{{ card.key }}" {% if not card.collapsed %}open{% endif %}>
+    <details class="acct-card" data-acct-card="{{ card.key }}"{% if not on_list %} data-static="1"{% endif %}{% if not on_list or not card.collapsed %} open{% endif %} >
       <summary class="acct-card-head">
         <span class="acct-card-name">
-          {{ card.label }}
+          {% if on_list %}{{ card.label }}{% else %}<a href="/accounts?tab=list&amp;type={{ card.key }}">{{ card.label }}</a>{% endif %}
           <span class="acct-card-n">{{ card.count }}</span>
           {% if card.has_attention %}<span class="dot-attention" title="An account in this group needs attention" aria-label="needs attention"></span>{% endif %}
         </span>
@@ -254,6 +222,7 @@
         <span class="acct-card-total">{{ card.total_cents|money }}</span>
       </summary>
 
+      {% if on_list %}
       <div class="acct-rows" data-acct-rows="{{ card.key }}">
         {% for a in card.accounts %}
         <div class="acct-row2{% if a.hidden %} is-hidden{% endif %}{% if not a.include_in_net_worth %} is-excluded{% endif %}"
@@ -378,6 +347,7 @@
         </div>
         {% endfor %}
       </div>
+      {% endif %}
 
       {% if card.hidden_count %}
       <p class="acct-card-note">
@@ -472,7 +442,7 @@
         {% endif %}
       </div>
       <a class="btn btn-ghost acct-csv" href="/accounts/export.csv">Download accounts CSV</a>
-      <a class="link-btn acct-payoff" href="/accounts/credit-cards">Credit-card payoff history →</a>
+      <a class="link-btn acct-payoff" href="/accounts/debt">Debt &amp; payoff history →</a>
     </section>
 
     <section class="card acct-health" data-health>
@@ -480,61 +450,13 @@
       <p class="sub acct-health-lead">
         {% if health.needs_attention %}
         {{ health.needs_attention }} connection{{ '' if health.needs_attention == 1 else 's' }} need{{ 's' if health.needs_attention == 1 else '' }} you.
-        A bank that is asked to sign in again is fixed in
-        <a href="/settings/institutions">Settings → Institutions</a> — reconnecting there never spends a new slot.
         {% else %}
         Every connection is reporting. {{ health.manual_count }} account{{ '' if health.manual_count == 1 else 's' }} {{ 'is' if health.manual_count == 1 else 'are' }} hand-kept.
         {% endif %}
       </p>
-
-      {% if health.attention %}
-      <ul class="health-conns">
-        {% for c in health.attention %}
-        <li class="health-conn">
-          <span class="health-conn-main">
-            <strong>
-              {{ c.institution }}
-              <span class="chip chip-pending">{{ 'needs login' if c.status == 'login_required' else 'error' }}</span>
-            </strong>
-            <span class="muted">{{ c.account_count }} account{{ '' if c.account_count == 1 else 's' }} · last sync {{ c.last_sync }}{% if c.error_code %} · <code>{{ c.error_code }}</code>{% endif %}</span>
-          </span>
-          <a class="link-btn" href="/settings/institutions">Fix</a>
-        </li>
-        {% endfor %}
-      </ul>
-      {% endif %}
-
-      {% if health.behind %}
-      <div class="health-behind">
-        <p class="health-behind-title">Transactions behind balance</p>
-        <ul class="health-list">
-          {% for r in health.behind %}
-          <li>
-            <span>{{ r.label }}</span>
-            <span class="muted">balance moved, no new transactions for {{ r.lag_days if r.lag_days is not none else health.lag_days }}+ days</span>
-          </li>
-          {% endfor %}
-        </ul>
-        <p class="field-hint">A balance that updates while the transaction feed stays quiet is exactly how one bank hid two months of spending. It is upstream, not in this app.</p>
-      </div>
-      {% endif %}
-
       <p class="health-manage">
-        <a class="link-btn" href="/settings/institutions">Manage connections in Settings → Institutions</a>
+        <a class="link-btn" href="/accounts/connections">Connections, sync times and the recovery kit →</a>
       </p>
-
-      <details class="health-all">
-        <summary class="link-btn">Every account’s last sync</summary>
-        <p class="muted health-manual">{{ health.manual_count }} hand-kept account{{ '' if health.manual_count == 1 else 's' }} of {{ health.account_count }}</p>
-        <ul class="health-list">
-          {% for r in health.rows %}
-          <li>
-            <span>{{ r.label }}</span>
-            <span class="muted">{{ 'manual' if r.manual else (r.status or 'connected') }} · {{ r.synced }}{% if r.last_transaction %} · last txn {{ r.last_transaction|datefmt }}{% endif %}</span>
-          </li>
-          {% endfor %}
-        </ul>
-      </details>
     </section>
   </aside>
 </div>

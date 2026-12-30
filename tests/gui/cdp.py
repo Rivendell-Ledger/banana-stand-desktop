@@ -304,6 +304,8 @@ class Browser:
             [binary, "--headless=new", f"--remote-debugging-port={self.port}",
              f"--user-data-dir={self.profile_dir}", "--no-first-run", "--no-default-browser-check",
              "--disable-gpu", "--hide-scrollbars", "--disable-dev-shm-usage",
+             "--disable-extensions", "--disable-background-networking",
+             "--js-flags=--max-old-space-size=256",
              "--no-sandbox", "--force-device-scale-factor=1",
              f"--window-size={self.window[0]},{self.window[1]}", "about:blank"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

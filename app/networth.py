@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import bisect
 from datetime import date, timedelta
+from urllib.parse import urlencode
 
 from . import db
 
@@ -216,17 +217,20 @@ def decimate(rows: list[dict], limit: int) -> list[dict]:
     return [rows[i] for i in sorted(picks)]
 
 
-RANGES: list[tuple[str, str]] = [("30d", "30D"), ("ytd", "YTD"), ("1y", "1Y"), ("3y", "3Y"), ("all", "All")]
+RANGES: list[tuple[str, str]] = [("30d", "30D"), ("ytd", "YTD"), ("1y", "1Y"), ("2y", "2Y"),
+                                 ("3y", "3Y"), ("all", "All")]
 # Enough points for a 1100px chart; more snapshots than this are sampled, never dropped
 # from the figures.
 CHART_POINTS = 720
 RANGE_LABELS = {
     "30d": "over the last 30 days",
+    "1w": "over the last week",
     "1m": "over the last month",
     "3m": "over the last 3 months",
     "6m": "over the last 6 months",
     "ytd": "year to date",
     "1y": "over the last year",
+    "2y": "over the last two years",
     "3y": "over the last 3 years",
     "all": "all time",
 }
@@ -237,8 +241,12 @@ def _range_start(key: str, latest: date) -> date | None:
         return date(latest.year, 1, 1)
     if key == "1y":
         return latest - timedelta(days=365)
+    if key == "2y":
+        return latest - timedelta(days=730)
     if key == "3y":
         return latest - timedelta(days=1095)
+    if key == "1w":
+        return latest - timedelta(days=7)
     if key == "30d" or key == "1m":
         return latest - timedelta(days=30)
     if key == "3m":
@@ -290,7 +298,11 @@ def window(household_id: int, key: str = "30d") -> dict | None:
     }
 
 
-ESTIMATE_NOTE = "Estimated from account balances; untracked assets held flat"
+ESTIMATE_NOTE = ("Estimated from your transactions and account balances; investments and "
+                 "other assets held flat before their first record")
+# A reconstructed account may miss its recorded balances by this much (median, relative)
+# before the estimate refuses to draw it and holds it flat at its earliest known value.
+BACKFILL_TOLERANCE = 0.01
 
 
 def first_snapshot_date(household_id: int) -> str | None:
@@ -299,6 +311,51 @@ def first_snapshot_date(household_id: int) -> str | None:
         (household_id,),
     )
     return row["d"] if row and row["d"] else None
+
+
+def _transaction_flows(household_id: int, ids: list[int]) -> tuple[dict[int, list[tuple[str, int]]], str | None]:
+    """Signed amounts per account by effective date, and the ledger's earliest date.
+
+    `COALESCE(authorized_on, posted_on)` is the app's one effective date — the same one the
+    ledger's day sections use — so a pending charge lands on the day it happened.
+    """
+    if not ids:
+        return {}, None
+    marks = ",".join("?" * len(ids))
+    rows = db.query_all(
+        f"SELECT account_id, COALESCE(authorized_on, posted_on) AS d, amount_cents"
+        f" FROM transactions WHERE household_id = ? AND deleted_at IS NULL"
+        f" AND account_id IN ({marks}) ORDER BY d, id",
+        (household_id, *ids),
+    )
+    flows: dict[int, list[tuple[str, int]]] = {}
+    earliest = None
+    for row in rows:
+        day = row["d"]
+        if not day:
+            continue
+        flows.setdefault(int(row["account_id"]), []).append((day, int(row["amount_cents"] or 0)))
+        if earliest is None or day < earliest:
+            earliest = day
+    return flows, earliest
+
+
+def _backcalc_value(anchor_day: str, anchor_value: int, days: list[str],
+                    cumulative: list[int], day: str) -> int:
+    """The balance on `day`, from the anchored balance and the flow that followed it.
+
+    A transaction moves the account by its signed amount whatever the account type is: a
+    charge of -750 lowers a checking balance by 750 and raises a card's owed balance by
+    750, because a debt is stored as a positive magnitude. Transfers count here — moving
+    money between two of our own accounts really does move both balances; this is
+    account-level bookkeeping, not the income/spend split.
+    """
+    start = bisect.bisect_right(days, day)
+    stop = bisect.bisect_left(days, anchor_day)
+    if stop <= start:
+        return anchor_value
+    moved = cumulative[stop - 1] - (cumulative[start - 1] if start else 0)
+    return anchor_value - moved
 
 
 def estimated_history(household_id: int, limit: int | None = None) -> dict:
@@ -332,13 +389,34 @@ def estimated_history(household_id: int, limit: int | None = None) -> dict:
     by_account: dict[int, list[tuple[str, int]]] = {}
     for r in rows:
         by_account.setdefault(r["account_id"], []).append((r["as_of_date"], r["balance_cents"]))
-    dates = sorted({r["as_of_date"] for r in rows if r["as_of_date"] < first})
-    if not dates:
+    balance_dates = sorted({r["as_of_date"] for r in rows if r["as_of_date"] < first})
+    if not balance_dates:
         return {"rows": [], "start": None, "end": None, "join": first, "points": 0,
-                "accounts": len(accounts), "held_flat": 0, "from_history": 0}
+                "accounts": len(accounts), "held_flat": 0, "from_history": 0,
+                "from_transactions": 0, "accuracy": {}}
+
+    # The transaction ledger is the only evidence older than the first balance row. For an
+    # account whose balance history starts in 2024, the balance on any earlier day is the
+    # first recorded balance minus every transaction that landed between that day and the
+    # anchor. Nothing here is stored; it is a read-time reconstruction and is drawn dashed.
+    flows, earliest_txn = _transaction_flows(household_id, ids)
+    first_row_date = min(pairs[0][0] for pairs in by_account.values())
+
+    # Days to draw: the balance file's own dates (unchanged, so 2024-10 onward is the real
+    # file) plus one row per day from the earliest transaction up to the first balance row.
+    dates = set(balance_dates)
+    if earliest_txn and earliest_txn < first_row_date:
+        day = date.fromisoformat(earliest_txn)
+        stop = date.fromisoformat(first_row_date)
+        while day < stop:
+            dates.add(day.isoformat())
+            day += timedelta(days=1)
+    dates = sorted(d for d in dates if d < first)
 
     # Per account: a list of days and balances, plus what to use before its first row.
     series_for: dict[int, tuple[list[str], list[int], int]] = {}
+    backcalc: dict[int, tuple[str, int, list[str], list[int]]] = {}
+    accuracy: dict[str, dict] = {}
     for account in accounts:
         pairs = by_account.get(account["id"]) or []
         if pairs:
@@ -346,6 +424,55 @@ def estimated_history(household_id: int, limit: int | None = None) -> dict:
                                          pairs[0][1])
         else:
             series_for[account["id"]] = ([], [], int(account["current_balance_cents"]))
+        account_flows = flows.get(int(account["id"])) or []
+        if not pairs or not account_flows:
+            continue
+        anchor_day, anchor_value = pairs[0]
+        days = [f[0] for f in account_flows]
+        cumulative: list[int] = []
+        running = 0
+        for _day, cents in account_flows:
+            running += cents
+            cumulative.append(running)
+        # Does the model reproduce the balances it can see? The test is one step at a time:
+        # predict each recorded balance from the one before it plus the flow in between.
+        # A short step is what the backward walk actually does, so a median step error is
+        # the honest measure of it; a cumulative error over two years would only restate
+        # the ledger's own gaps.
+        errors = []
+        abs_errors = []
+        for (prev_day, prev_value), (row_day, row_value) in zip(pairs, pairs[1:]):
+            predicted = _backcalc_value(prev_day, prev_value, days, cumulative, row_day)
+            abs_errors.append(abs(predicted - row_value))
+            if row_value:
+                errors.append(abs(predicted - row_value) / abs(row_value))
+        kind = account.get("type") or "other"
+        bucket = accuracy.setdefault(kind, {"accounts": 0, "tested": 0, "used": 0,
+                                            "median_pct": None, "p90_pct": None,
+                                            "max_pct": None, "median_abs_cents": None,
+                                            "_medians": [], "_p90": [], "_abs": []})
+        bucket["accounts"] += 1
+        if errors:
+            errors.sort()
+            median = errors[len(errors) // 2]
+            bucket["tested"] += 1
+            bucket["max_pct"] = max(bucket["max_pct"] or 0.0, max(errors)) * 100.0
+            bucket["_medians"].append(median * 100.0)
+            bucket["_p90"].append(errors[int(len(errors) * 0.9)] * 100.0)
+            abs_errors.sort()
+            bucket["_abs"].append(abs_errors[len(abs_errors) // 2])
+            if median < BACKFILL_TOLERANCE:
+                backcalc[account["id"]] = (anchor_day, anchor_value, days, cumulative)
+                bucket["used"] += 1
+    for bucket in accuracy.values():
+        def _mid(values):
+            values = sorted(values)
+            return round(values[len(values) // 2], 3) if values else None
+        bucket["median_pct"] = _mid(bucket.pop("_medians", []))
+        bucket["p90_pct"] = _mid(bucket.pop("_p90", []))
+        bucket["median_abs_cents"] = _mid(bucket.pop("_abs", []))
+        bucket["median_abs_cents"] = int(bucket["median_abs_cents"]) if bucket["median_abs_cents"] is not None else None
+        bucket["max_pct"] = round(bucket["max_pct"], 3) if bucket["max_pct"] is not None else None
     held_flat = sum(1 for a in accounts if not by_account.get(a["id"]))
     # Monarch's export changed the sign it uses for debts part-way through the file (every
     # liability row before 2026 is negative, every recent one positive, and the positive
@@ -360,7 +487,13 @@ def estimated_history(household_id: int, limit: int | None = None) -> dict:
         for account in accounts:
             days, values, fallback = series_for[account["id"]]
             index = bisect.bisect_right(days, day) - 1
-            value = values[index] if index >= 0 else fallback
+            if index >= 0:
+                value = values[index]
+            elif account["id"] in backcalc:
+                anchor_day, anchor_value, flow_days, cumulative = backcalc[account["id"]]
+                value = _backcalc_value(anchor_day, anchor_value, flow_days, cumulative, day)
+            else:
+                value = fallback
             if liability[account["id"]]:
                 liabilities += abs(value)
             else:
@@ -378,6 +511,8 @@ def estimated_history(household_id: int, limit: int | None = None) -> dict:
         "start": out[0]["as_of_date"], "end": last["as_of_date"], "join": first,
         "points": len(out), "accounts": len(accounts), "held_flat": held_flat,
         "from_history": len(accounts) - held_flat,
+        "from_transactions": len(backcalc),
+        "accuracy": accuracy,
         "join_assets_cents": last["assets_cents"],
         "join_liabilities_cents": last["liabilities_cents"],
         "join_net_cents": last["net_cents"],
@@ -432,20 +567,59 @@ def estimated_chart(estimate: dict, real_rows: list[dict], width: int = 640,
     }
 
 
-def range_tabs(household_id: int, active: str) -> list[dict]:
+def estimate_for_window(estimate: dict, win: dict | None, width: int = 640,
+                        height: int = 160) -> dict | None:
+    """The estimated prefix clipped to one frame, or None when the frame has no gap.
+
+    A frame that starts before the first snapshot gets the dashes for exactly the days the
+    estimate covers before it — 1Y and 2Y on a household whose snapshots start eight weeks
+    ago, not just All.
+    """
+    rows = (win or {}).get("rows") or []
+    est = (estimate or {}).get("rows") or []
+    if not rows or not est:
+        return None
+    first = rows[0]["as_of_date"]
+    # The dashes start where the frame starts, not where the ledger does: a 30-day view
+    # must not draw four years of estimate beside one month of snapshots. `from` is the
+    # snapshot at the frame's start, so the frame's own calendar start is what clips it.
+    floor = ""
+    latest = rows[-1]["as_of_date"] if rows else ""
+    if latest:
+        start = _range_start((win or {}).get("key") or "1m", date.fromisoformat(latest))
+        floor = start.isoformat() if start else ""
+    clipped = [r for r in est if r["as_of_date"] < first and r["as_of_date"] >= floor]
+    if not clipped:
+        return None
+    return estimated_chart({"rows": clipped}, rows, width=width, height=height)
+
+
+def range_tabs(household_id: int, active: str, estimate: dict | None = None) -> list[dict]:
     """The range tabs, with the ones the history cannot honour marked unavailable.
 
     Three tabs showing one identical number under three labels is worse than a
     disabled tab: `available` is false whenever the frame starts before the first
-    snapshot, and the template renders those as plain text, not links.
+    snapshot and nothing reconstructs the gap. With an estimate that reaches back
+    through the frame, the tab is honest again and stays a link.
     """
     tabs = []
+    est_start = (estimate or {}).get("start") or ""
+    rows = series(household_id)
+    latest = date.fromisoformat(rows[-1]["as_of_date"]) if rows else None
     for key, label in RANGES:
         win = window(household_id, key)
+        covered = False
+        if estimate and est_start and latest is not None:
+            start = _range_start(key, latest)
+            if start is None:
+                covered = bool(est_start and est_start < (rows[0]["as_of_date"] if rows else ""))
+            else:
+                covered = est_start <= start.isoformat()
         tabs.append({
             "key": key, "label": label,
-            "available": bool(win) and (key == "all" or not win["partial"]),
+            "available": bool(win) and (key == "all" or not win["partial"] or covered),
             "active": key == active,
+            "estimated": bool(covered and (win or {}).get("partial")),
         })
     return tabs
 
@@ -562,3 +736,127 @@ def group_by_institution(accounts):
         {"name": name, "accounts": buckets[name]}
         for name in sorted(buckets, key=lambda n: (n == "No institution", n.lower()))
     ]
+
+
+# ---------------------------------------------------------------- one chart, three surfaces
+# The Dashboard card, the Accounts Overview and the Net worth page draw the same chart. One
+# payload builder and one template macro serve all three, so a range pill, a crosshair or a
+# dashed estimate cannot work on one screen and be dead on another.
+SERIES_OPTIONS: tuple[tuple[str, str], ...] = (("net", "Net worth"), ("assets", "Assets"),
+                                               ("liabilities", "Liabilities"),
+                                               ("performance", "Performance"))
+CHART_RANGES: tuple[tuple[str, str], ...] = (("1w", "1W"), ("1m", "1M"), ("3m", "3M"),
+                                             ("6m", "6M"), ("ytd", "YTD"), ("1y", "1Y"),
+                                             ("2y", "2Y"), ("all", "All"))
+
+
+def chart_href(base: str, params: dict, fragment: str = "") -> str:
+    clean = {k: v for k, v in (params or {}).items() if v not in (None, "")}
+    query = urlencode(clean)
+    return base + (("?" + query) if query else "") + (fragment or "")
+
+
+def chart_view(household_id: int, key: str = "1m", *, series: str = "net",
+               base: str = "/net-worth", range_param: str = "range",
+               series_param: str = "", extra: dict | None = None, fragment: str = "",
+               width: int = 640, height: int = 160, perf: dict | None = None,
+               allow_estimate: bool = True, series_options: bool = True) -> dict:
+    """Everything one net worth chart needs, for any surface that draws it."""
+    # Old links keep working: the dashboard used to offer 30D and 3Y.
+    key = {"30d": "1m", "3y": "2y"}.get((key or "").lower(), (key or "").lower())
+    key = key if key in RANGE_LABELS else "1m"
+    series = series if series in dict(SERIES_OPTIONS) else "net"
+    estimate = estimated_history(household_id) if allow_estimate else {"rows": [], "start": None}
+    win = window(household_id, key)
+    rows = (win or {}).get("rows") or []
+    estimated = estimate_for_window(estimate, win, width=width, height=height) if series == "net" else None
+    est_rows = [r for r in (estimate.get("rows") or [])
+                if rows and r["as_of_date"] < rows[0]["as_of_date"]] if estimated else []
+    if series == "performance":
+        # `performance.curve()` returns benchmark lines plus the dates; accept a bare
+        # values/labels pair too so a caller can hand in either shape.
+        lines = (perf or {}).get("lines") or []
+        values = list(lines[0]["values"]) if lines else list((perf or {}).get("values") or [])
+        labels = list((perf or {}).get("dates") or (perf or {}).get("labels") or [])
+        if len(values) > 1:
+            geometry = line_points(values, width, height)
+            data = {"labels": labels, "estimated": [],
+                    "series": [{"key": "performance", "name": "Investments", "values": values}]}
+            unit, has_data = "pct", True
+            start, end = labels[0], labels[-1]
+        else:
+            geometry, data, unit, has_data = "", {"labels": [], "series": [], "estimated": []}, "pct", False
+            start = end = ""
+        area = f"6,{height - 6} {geometry} {width - 6},{height - 6}" if geometry else ""
+    else:
+        charted = [r for r in rows]
+        data = chart_payload(est_rows + charted, estimated=len(est_rows))
+        for entry in data["series"]:
+            if entry["key"] != series:
+                entry["values"] = [None] * len(entry["values"])
+        data["series"] = [entry for entry in data["series"] if entry["key"] == series]
+        unit = "money"
+        geometry = estimated["real_points"] if estimated else ""
+        if not estimated:
+            values = [r["net_cents"] if series == "net" else
+                      (r["assets_cents"] if series == "assets" else r["liabilities_cents"])
+                      for r in rows]
+            geometry = line_points(values, width, height) if len(values) > 1 else ""
+        area = (estimated["real_area"] if estimated else
+                (f"6,{height - 6} {geometry} {width - 6},{height - 6}" if geometry else ""))
+        # One real snapshot plus a reconstructed prefix is a drawable line; the old rule
+        # ("two snapshots") left a household with a single snapshot staring at an empty box.
+        has_data = bool(geometry) and (len(rows) > 1 or bool(est_rows))
+        start = est_rows[0]["as_of_date"] if est_rows else (rows[0]["as_of_date"] if rows else "")
+        end = rows[-1]["as_of_date"] if rows else ""
+    common = dict(extra or {})
+    ranges = []
+    for rkey, label in CHART_RANGES:
+        tab = _range_status(household_id, rkey, key, estimate)
+        params = dict(common)
+        params[range_param] = rkey
+        if series_param:
+            params[series_param] = series
+        ranges.append({**tab, "label": label,
+                       "href": chart_href(base, params, fragment)})
+    series_list = []
+    if series_options:
+        for skey, label in SERIES_OPTIONS:
+            # Performance stays offered even when its price cache is cold: the pill is how
+            # the household asks for the backtest, and the chart says it is still loading.
+            pass
+            params = dict(common)
+            params[range_param] = key
+            if series_param:
+                params[series_param] = skey
+            series_list.append({"key": skey, "label": label, "active": skey == series,
+                                "href": chart_href(base, params, fragment)})
+    return {"key": key, "series": series, "unit": unit, "width": width, "height": height,
+            "rows": rows, "win": win, "data": data, "chart": estimated,
+            "points": geometry, "area": area, "has_data": has_data,
+            "start": start, "end": end, "ranges": ranges, "series_options": series_list,
+            "real_start": rows[0]["as_of_date"] if rows else "",
+            "note": ESTIMATE_NOTE, "estimated": bool(estimated) or bool(est_rows),
+            "empty": ("No price history for a performance line yet — the closes are cached in "
+                      "the background; Investments → Performance shows what is priced."
+                      if series == "performance" else
+                      "Not enough history in this range yet — one snapshot is written every "
+                      "night and whenever a balance changes."),
+            "estimate": estimate}
+
+
+def _range_status(household_id: int, key: str, active: str, estimate: dict | None) -> dict:
+    win = window(household_id, key)
+    rows = series(household_id)
+    est_start = (estimate or {}).get("start") or ""
+    latest = date.fromisoformat(rows[-1]["as_of_date"]) if rows else None
+    covered = False
+    if est_start and latest is not None:
+        start = _range_start(key, latest)
+        if start is None:
+            covered = bool(rows and est_start < rows[0]["as_of_date"])
+        else:
+            covered = est_start <= start.isoformat()
+    return {"key": key, "active": key == active,
+            "available": bool(win) and (key == "all" or not win["partial"] or covered),
+            "estimated": bool(covered and (win or {}).get("partial"))}

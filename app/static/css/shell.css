@@ -2213,3 +2213,124 @@ body.shortcuts-open { overflow: hidden; }
   /* The date range is the one tile that cannot wrap: give it the whole row on a phone. */
   .mi-tile:has(.mi-tile-small) { grid-column: 1 / -1; }
 }
+
+/* ------------------------------------------------------------------ Accounts section tabs */
+/* Five top tabs shared by every Accounts screen. It is the same segmented control as the
+   pickers below it (one height, one padding, one font, one selected state), so the section
+   reads as one place. While the strip fits it wraps; on a phone it scrolls instead of
+   squeezing a label, and never clips one. */
+.acct-tabs { margin: 0 0 var(--sp-4); flex-wrap: wrap; max-width: 100%; }
+.acct-tabs .seg-item { text-decoration: none; }
+@media (max-width: 559px) {
+  /* Wrap rather than scroll: a scrolling strip leaves the last tab half-visible at rest,
+     which reads as a clipped label. Two rows of whole words is the cleaner collapse. */
+  .acct-tabs { flex-wrap: wrap; }
+  .acct-tabs .seg-item { flex: 0 0 auto; }
+}
+
+/* An Overview type card is a summary, not a fold: the rows are on the list tab, so the
+   summary must not pretend to open something. Its own links stay clickable. */
+.acct-card[data-static] > summary { pointer-events: none; cursor: default; list-style: none; }
+.acct-card[data-static] > summary::-webkit-details-marker { display: none; }
+.acct-card[data-static] > summary a { pointer-events: auto; }
+
+/* ------------------------------------------------------------------ Debt and Connections */
+.debt-list { list-style: none; margin: var(--sp-3) 0 0; padding: 0; }
+.debt-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-3);
+  align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border-soft);
+}
+.debt-row:last-child { border-bottom: 0; }
+.debt-id { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.debt-name { font: 600 15px/1.3 var(--font-ui); color: var(--ink); }
+.debt-money { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; }
+
+.conn-list { display: flex; flex-direction: column; gap: var(--sp-3); margin-top: var(--sp-3); }
+.conn-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-3);
+  align-items: start; padding: 12px 14px;
+  border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface);
+}
+.conn-row.needs-attention { border-color: color-mix(in srgb, var(--warning) 55%, var(--border)); }
+.conn-name {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin: 0; font: 600 15px/1.3 var(--font-ui); color: var(--ink);
+}
+.conn-meta { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
+.conn-accounts { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 0; }
+.conn-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+@media (max-width: 559px) {
+  .conn-row { grid-template-columns: minmax(0, 1fr); }
+  .conn-actions { align-items: flex-start; }
+}
+
+/* The time-range rows were a bare line of bordered pills next to segmented controls that
+   looked nothing like them. Same container, same item: one pill component, everywhere. */
+.chart-tabs, .range-tabs {
+  display: flex; flex-wrap: wrap; gap: 2px; padding: 3px;
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: var(--r-pill); width: fit-content; max-width: 100%;
+}
+.chart-tab {
+  border: 0; background: transparent; min-height: 30px; padding: 0 12px;
+  font: 600 12.5px/1 var(--font-ui);
+}
+.chart-tab:hover { text-decoration: none; color: var(--ink); }
+.chart-tab.is-active {
+  background: var(--surface); color: var(--ink); border: 0;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .12);
+}
+.chart-tab.is-disabled { border: 0; opacity: .45; cursor: not-allowed; }
+
+/* The Overview's readout and its estimated-history legend share one left column. */
+.nw-foot-note { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.nw-foot-note .chart-readout { text-align: left; }
+
+/* The dashboard's net worth card draws the same reconstructed prefix as the Net worth
+   page: dashed and muted, so an estimate never reads as a recorded balance. */
+.dash-line-est { stroke: var(--muted); stroke-dasharray: 5 4; }
+.dash-est-note { display: flex; align-items: baseline; gap: 2px; }
+.dash-est-note .sw { flex: 0 0 auto; }
+.dash-ranges { margin: 8px 0 0; flex-wrap: wrap; }
+
+/* ------------------------------------------------------------------ shared net worth chart */
+/* One component on three surfaces. Inside a card it is flush (no second border, no extra
+   padding); on its own it is the card. */
+.nw-chart-card { display: block; margin: 0; min-width: 0; }
+.card .nw-chart-card { border: 0; background: none; padding: 0; box-shadow: none; }
+.nw-chart-head { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+.nw-chart-head .seg { flex-wrap: wrap; }
+.nw-chart-head .chart-toggle { margin-left: auto; }
+.nw-chart-foot { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; margin-top: var(--sp-3); }
+.nw-ranges { flex-wrap: wrap; justify-content: flex-start; }
+.nw-ranges .seg-item { flex: 0 0 auto; }
+.nw-chart-compact .nw-chart-head { gap: 6px; }
+.nw-chart-compact .nw-chart-head .seg-item { min-height: 26px; padding: 0 8px; font-size: 11.5px; }
+.nw-chart-compact .nw-ranges .seg-item { min-height: 26px; padding: 0 8px; font-size: 11.5px; }
+.nw-chart-compact .chart-toggle { margin-left: 0; font-size: 11.5px; }
+.nw-chart-compact .nw-chart-foot { margin-top: 6px; gap: 6px; }
+.nw-chart-compact .chart-legend { font-size: 11px; }
+.nw-plot-compact, .nw-plot-compact .chart { height: 96px; }
+/* The tooltip rides the crosshair. It is the same text the readout prints, so a phone
+   with the card in view gets the date and the value under the finger. */
+.nw-tip {
+  position: absolute; top: 0; transform: translateX(-50%);
+  margin: 0; padding: 3px 8px; max-width: 92%;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  font: 600 11.5px/1.4 var(--font-ui); white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; pointer-events: none; z-index: 2;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .14);
+}
+html.is-private .nw-tip { filter: blur(6px); }
+
+/* On a phone the chart's series picker owns the row: its items share the width instead of
+   leaving a one-item row floating inside a full-width track. */
+@media (max-width: 720px) {
+  .nw-chart-card:not(.nw-chart-compact) .nw-chart-head { gap: 6px; }
+  .nw-chart-card:not(.nw-chart-compact) .nw-chart-head .seg { flex: 1 1 100%; flex-wrap: wrap; }
+  .nw-chart-card:not(.nw-chart-compact) .nw-chart-head .seg-item {
+    flex: 1 1 auto; justify-content: center; text-align: center;
+  }
+  .nw-chart-card:not(.nw-chart-compact) .chart-toggle { margin-left: 0; }
+}

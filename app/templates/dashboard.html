@@ -177,26 +177,8 @@
       </div>
       <p class="dash-note">{{ networth.frame.label if networth.frame else 'No history yet' }}
         {% if networth.frame and networth.frame.approx %}· since {{ networth.frame.since|datefmt }}{% endif %}</p>
-      {% if networth.chart %}
-      <svg class="dash-spark" viewBox="0 0 320 110" preserveAspectRatio="none" role="img"
-           aria-label="Net worth trend">
-        <polygon class="dash-area" points="{{ networth.chart.net.area }}"></polygon>
-        <polyline class="dash-line" points="{{ networth.chart.net.points }}"
-                  vector-effect="non-scaling-stroke"></polyline>
-      </svg>
-      {% else %}
-      <p class="dash-note">The trend starts once a few nightly snapshots exist; the balance above is live.</p>
-      {% endif %}
-      <div class="dash-chips" role="group" aria-label="Net worth period">
-        {% for tab in networth.ranges %}
-          {% if tab.available %}
-          <a class="dash-chip{{ ' is-on' if tab.active else '' }}" href="/?range={{ tab.key }}#card-networth">{{ tab.label }}</a>
-          {% else %}
-          <span class="dash-chip is-off">{{ tab.label }}</span>
-          {% endif %}
-        {% endfor %}
-      </div>
-      <a class="dash-link" href="/accounts">Accounts {{ icon('arrow-right', 14) }}</a>
+      {% from "_nw_chart.html" import nw_chart %}
+      {{ nw_chart(networth.chart, compact=True, link_href='/net-worth', link_label='Net worth') }}
       {% else %}
       {{ empty_state('No accounts yet', 'Add a checking account, a card or a mortgage and net worth becomes real.', '/accounts/new', 'Add an account') }}
       {% endif %}

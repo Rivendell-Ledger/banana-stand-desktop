@@ -1,0 +1,90 @@
+{# One net worth chart, three surfaces: the Dashboard card, the Accounts Overview and the
+   Net worth page. Everything interactive lives here — range pills, series pills, the drag
+   crosshair with its date + value tooltip, the estimated prefix and its switch — and the
+   behaviour is driven by the one `[data-chart]` handler in app.js. A surface that includes
+   this macro cannot have a dead control the others have. #}
+{% macro nw_chart(c, compact=False, title='', readout='Drag the line to read a day',
+                  toggle=True, link_href='', link_label='') %}
+{% set uid = 'nw-' ~ (c.key|default('chart')) ~ '-' ~ (compact|string) %}
+<section class="nw-chart-card{% if compact %} nw-chart-compact{% endif %}"
+         data-nw-chart="{{ c.key }}"
+         data-chart data-keys="{{ c.series }}" data-unit="{{ c.unit }}"
+         data-series='{{ c.data|tojson }}'
+         {%- if c.estimated and c.series == 'net' %} data-estimated="1"{% endif %}>
+  <div class="nw-chart-head">
+    {% if title %}<h2 class="card-title">{{ title }}</h2>{% endif %}
+    {% if c.series_options %}
+    <div class="seg seg-sm" role="tablist" aria-label="Chart series">
+      {% for link in c.series_options %}
+      <a class="seg-item{{ ' is-active' if link.active }}" role="tab"
+         aria-selected="{{ 'true' if link.active else 'false' }}" href="{{ link.href }}">{{ link.label }}</a>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if c.estimated and c.series == 'net' and toggle %}
+    <label class="chart-toggle">
+      <input type="checkbox" data-estimated-toggle checked
+             aria-label="Show estimated history before the first recorded balance">
+      <span>Show estimated history</span>
+    </label>
+    {% endif %}
+  </div>
+
+  {% if c.estimated and c.series == 'net' %}
+  <p class="chart-legend" data-est-legend><span><i class="sw sw-est"></i>{{ c.note }}</span></p>
+  {% endif %}
+
+  {% if c.has_data %}
+  <div class="chart-plot nw-plot{% if compact %} nw-plot-compact{% endif %}">
+    <svg class="chart nw-chart" viewBox="0 0 {{ c.width }} {{ c.height }}" preserveAspectRatio="none"
+         role="img" tabindex="0"
+         aria-label="{{ (title or 'Net worth') }} from {{ c.start }} to {{ c.end }}{% if c.estimated and c.series == 'net' %}; the dashed part before {{ c.chart.join }} is estimated{% endif %}">
+      {% if c.estimated and c.series == 'net' %}
+      <polygon points="{{ c.chart.real_area }}" class="chart-area" data-real-area
+               data-area-on="{{ c.chart.real_area }}" data-area-off="{{ c.chart.real_only_area }}"/>
+      <polyline points="{{ c.chart.est_points }}" class="chart-line chart-line-est" data-est-line
+                vector-effect="non-scaling-stroke"/>
+      <polyline points="{{ c.chart.real_points }}" class="chart-line" data-real-line
+                data-on="{{ c.chart.real_points }}" data-off="{{ c.chart.real_only_points }}"
+                vector-effect="non-scaling-stroke"/>
+      {% else %}
+      <polygon points="{{ c.area }}" class="chart-area"/>
+      <polyline points="{{ c.points }}" class="chart-line" vector-effect="non-scaling-stroke"/>
+      {% endif %}
+    </svg>
+    <div class="chart-cursor" data-cursor hidden></div>
+    <p class="nw-tip" data-nw-tip hidden aria-live="polite"></p>
+  </div>
+  <div class="nw-foot">
+    <div class="nw-foot-note">
+      <p class="chart-readout" data-readout>{{ readout }}</p>
+    </div>
+    <div class="chart-axis">
+      <span data-axis-start{% if c.estimated and c.series == 'net' %} data-est="{{ c.chart.start|datefmt }}" data-real="{{ c.real_start|datefmt }}"{% endif %}>{{ c.start|datefmt }}</span>
+      <span>{{ c.end|datefmt }}</span>
+    </div>
+  </div>
+  {% else %}
+  <p class="dash-note">{{ c.empty }}</p>
+  {% endif %}
+
+  <div class="nw-chart-foot">
+    <div class="seg seg-range nw-ranges" role="group" aria-label="{{ (title or 'Net worth') }} range">
+      {% for tab in c.ranges %}
+        {% if tab.available %}
+        <a class="seg-item{{ ' is-active' if tab.active }}" role="tab"
+           aria-selected="{{ 'true' if tab.active else 'false' }}"
+           {% if tab.estimated %}title="Includes estimated history"{% endif %}
+           href="{{ tab.href }}">{{ tab.label }}</a>
+        {% else %}
+        <span class="seg-item is-disabled" aria-disabled="true"
+              title="History does not reach this range yet">{{ tab.label }}</span>
+        {% endif %}
+      {% endfor %}
+    </div>
+    {% if link_href %}
+    <a class="dash-link" href="{{ link_href }}">{{ link_label }}</a>
+    {% endif %}
+  </div>
+</section>
+{% endmacro %}

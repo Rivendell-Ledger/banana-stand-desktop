@@ -35,12 +35,11 @@ deploy-home:
 
 # Every page, three widths, light and dark, both editions. Fails on a console error,
 # a CSP refusal, a horizontal overflow or a money figure privacy mode left legible.
+# Sharded and resumable: ~460 loads is more than one tool timeout, and a sweep that is
+# killed proves nothing. `make gui-qa` runs both editions serially through the driver.
 gui-qa:
 	@test -n "$(GUI_DB)" || (echo "set BANANA_GUI_DB to a COPY of the database" && exit 1)
-	BANANA_GUI_DB="$(GUI_DB)" BANANA_GUI_KEY="$(GUI_KEY)" BANANA_EDITION=desktop \
-		$(PY) tests/gui/sweep.py --edition desktop
-	BANANA_GUI_DB="$(GUI_DB)" BANANA_GUI_KEY="$(GUI_KEY)" BANANA_EDITION=home \
-		$(PY) tests/gui/sweep.py --edition home
+	BANANA_GUI_DB="$(GUI_DB)" BANANA_GUI_KEY="$(GUI_KEY)" scripts/gui_qa.sh
 
 doctor:
 	banana doctor

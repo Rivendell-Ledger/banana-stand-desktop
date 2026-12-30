@@ -564,7 +564,8 @@ def home(request: Request):
     except Exception:
         logger.warning("notification evaluation failed", exc_info=True)
     data = dashboard.page_data(user, config.EDITION,
-                               range_key=(request.query_params.get("range") or "30d"))
+                               range_key=(request.query_params.get("range") or "1m"),
+                               series_key=(request.query_params.get("series") or "net"))
     accounts = networth.list_accounts(user["household_id"])
     return render(
         request,
@@ -790,17 +791,36 @@ def _account_form_error(request, status: int, error: str, form: dict[str, str]):
 @app.get("/accounts", response_class=HTMLResponse)
 def accounts_page(request: Request, archived: int = 0, type: str = "", owner: str = "",
                   status: str = "", sort: str = "order", direction: str = "asc",
-                  edit: int = 0, chart: str = "net", period: str = "", group: str = ""):
-    """The balance sheet: hero, attribution, type cards, summary panel and data health.
+                  edit: int = 0, chart: str = "net", period: str = "", group: str = "",
+                  tab: str = ""):
+    """Accounts, as five tabs: Overview, the ledger list, Investments, Debt, Connections.
 
-    Old parameters still work: `?archived=1` shows archived accounts, and every account
-    detail page is unchanged. New view state rides the URL (`type`, `owner`, `status`,
-    `sort`, `direction`, `edit`, `chart`, `period`) so a filtered sheet is shareable.
+    This route renders the first two and forwards the rest. Old deep links keep working:
+    `?archived=1`, `?type=`, `?status=hidden`, `?edit=1` and `?sort=` are list view state
+    and land on the list, while a bare `/accounts` (or the hero's own `?period=`/`?chart=`)
+    is the Overview. `?tab=` names the tab explicitly.
     """
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
     hid = user["household_id"]
+    wanted = (tab or "").strip().lower()
+    if wanted in {"debt", "credit-cards", "cards"}:
+        return redirect("/accounts/debt", status=302)
+    if wanted in {"connections", "institutions"}:
+        return redirect("/accounts/connections", status=302)
+    if wanted in {"investments", "portfolio", "holdings"}:
+        return redirect("/investments", status=302)
+    if wanted in {"performance"}:
+        return redirect("/investments?tab=performance", status=302)
+    if wanted in {"overview", "list"}:
+        acct_tab = wanted
+    else:
+        # A view-state parameter means the household is looking at the ledger itself.
+        list_keys = ("type", "owner", "status", "archived", "edit", "sort", "direction",
+                     "q", "group")
+        acct_tab = "list" if any(request.query_params.get(k) not in (None, "", "0")
+                                 for k in list_keys) else "overview"
     _refresh_btc(hid)
     accounts = networth.list_accounts(hid, include_archived=bool(archived))
     # Archived accounts stay visible when asked for, but never count toward the balance sheet.
@@ -876,16 +896,15 @@ def accounts_page(request: Request, archived: int = 0, type: str = "", owner: st
         except Exception:  # a price source hiccup must not break the page
             logger.warning("accounts performance curve failed", exc_info=True)
             perf = None
-    hero = acctviews.hero(win, totals, chart=chart, perf=perf)
+    # The chart on the Overview is the same component the Dashboard and Net worth pages
+    # draw: one payload builder, one set of pills, one crosshair, one estimated prefix.
+    nwchart = networth.chart_view(
+        hid, period, series=chart, base="/accounts", range_param="period",
+        series_param="chart", extra={"tab": "overview"}, width=1100, height=260,
+        perf=perf)
     base_qs = {"sort": sort, "direction": direction, "period": period, "chart": chart,
                "type": type, "owner": owner, "status": status,
-               "archived": "1" if archived else ""}
-    chart_links = [{"key": key, "label": label, "active": key == chart,
-                    "href": "/accounts?" + acctviews.view_qs(base_qs, chart=key, edit="")}
-                   for key, label in acctviews.CHART_KEYS]
-    period_links = [{"key": key, "label": label, "active": key == period,
-                     "href": "/accounts?" + acctviews.view_qs(base_qs, period=key, edit="")}
-                    for key, label, _w in acctviews.PERIODS]
+               "archived": "1" if archived else "", "tab": acct_tab}
     sort_links = []
     for key, label in acctviews.SORTS:
         flip = "desc" if (sort == key and direction == "asc") else "asc"
@@ -904,11 +923,9 @@ def accounts_page(request: Request, archived: int = 0, type: str = "", owner: st
         archived_accounts=archived_accounts,
         archived_total=archived_total,
         cards=cards,
-        chart=hero,
+        acct_tab=acct_tab,
+        nwchart=nwchart,
         chart_key=chart,
-        chart_keys=acctviews.CHART_KEYS,
-        chart_links=chart_links,
-        period_links=period_links,
         sort_links=sort_links,
         edit_href="/accounts?" + acctviews.view_qs(base_qs, edit="0" if edit else "1"),
         period=period,
@@ -1185,14 +1202,75 @@ def account_create(
     return redirect(f"/accounts/{account_id}?created=1")
 
 
-@app.get("/accounts/credit-cards", response_class=HTMLResponse)
+@app.get("/accounts/credit-cards")
 def credit_cards_page(request: Request):
-    """Must be declared before /accounts/{account_id}, or the int path swallows it."""
+    """The payoff history is part of the Debt tab now. Must be declared before
+    /accounts/{account_id}, or the int path swallows it."""
     user = _require_or_redirect(request)
     if user is None:
         return redirect("/login")
-    return render(request, "credit_cards.html",
-                  cc=performance.credit_cards(user["household_id"]))
+    return redirect("/accounts/debt", status=301)
+
+
+@app.get("/accounts/debt", response_class=HTMLResponse)
+def accounts_debt_page(request: Request):
+    """Debt: the cards, the loans and the payoff history on one screen.
+
+    The payoff chart used to be the only way into the portfolio; it is a leaf here, and
+    Investments is its own tab.
+    """
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    hid = user["household_id"]
+    _refresh_btc(hid)
+    cards, loans = [], []
+    for account in networth.list_accounts(hid):
+        if account["archived_at"]:
+            continue
+        row = dict(account)
+        row["utilization"] = acctviews.utilization(row)
+        if row["type"] == "credit_card":
+            cards.append(row)
+        elif row["is_liability"]:
+            loans.append(row)
+    card_total = sum(abs(int(a["current_balance_cents"] or 0)) for a in cards)
+    loan_total = sum(abs(int(a["current_balance_cents"] or 0)) for a in loans)
+    return render(
+        request,
+        "account_debt.html",
+        acct_tab="debt",
+        cards=cards,
+        loans=loans,
+        card_total=card_total,
+        loan_total=loan_total,
+        debt_total=card_total + loan_total,
+        cc=performance.credit_cards(hid),
+    )
+
+
+@app.get("/accounts/connections", response_class=HTMLResponse)
+def accounts_connections_page(request: Request):
+    """Connections: which banks feed the sheet, what is stale, and where the recovery kit is.
+
+    Read-only on purpose. Every mutation (reconnect, enable holdings, remove) stays in
+    Settings → Institutions, which owns the Plaid slot rules; nothing here relinks a bank.
+    """
+    user = _require_or_redirect(request)
+    if user is None:
+        return redirect("/login")
+    hid = user["household_id"]
+    _refresh_btc(hid)
+    live = [a for a in networth.list_accounts(hid) if not a["archived_at"]]
+    freshness = portfolio.account_freshness(hid)
+    return render(
+        request,
+        "account_connections.html",
+        acct_tab="connections",
+        items=_plaid_items(hid),
+        health=acctviews.health(hid, live, freshness),
+        plaid_ready=plaid.configured(),
+    )
 
 
 @app.get("/accounts/{account_id}", response_class=HTMLResponse)
@@ -1384,23 +1462,33 @@ def net_worth_page(request: Request):
         frame = "all"
     win = networth.window(hid, frame)
     rows = win["rows"] if win else []
-    estimated = networth.estimated_chart(estimate, rows) if win and win["key"] == "all" else None
-    net_rows = (estimate["rows"] + rows) if estimated else rows
+    # Dashes for any frame whose start is older than the first snapshot — 1Y and 2Y as
+    # well as All, now that the estimate reaches back through the transaction ledger.
+    estimated = networth.estimate_for_window(estimate, win)
+    est_rows = [r for r in estimate["rows"]
+                if rows and r["as_of_date"] < rows[0]["as_of_date"]] if estimated else []
+    net_rows = (est_rows + rows) if estimated else rows
+    # One chart payload for every surface that draws net worth.
+    nwchart = networth.chart_view(
+        hid, win["key"] if win else "1m",
+        series=(request.query_params.get("series") or "net").lower(),
+        base="/net-worth", series_param="series", width=640, height=160)
     response = render(
         request,
         "net_worth.html",
+        nwchart=nwchart,
         accounts=accounts,
         groups=networth.group_by_institution(accounts),
         totals=networth.totals(accounts),
         series=rows,
         change=win,
         ranges=networth.RANGES,
-        range_tabs=networth.range_tabs(hid, win["key"] if win else "30d"),
+        range_tabs=networth.range_tabs(hid, win["key"] if win else "30d", estimate),
         range_key=win["key"] if win else "30d",
         chart=networth.sparkline_points(rows),
         charts=networth.chart_geometry(rows) if len(rows) > 1 else {},
         chart_data=networth.chart_payload(rows),
-        net_chart_data=networth.chart_payload(net_rows, estimated=len(estimate["rows"]) if estimated else 0),
+        net_chart_data=networth.chart_payload(net_rows, estimated=len(net_rows) - len(rows) if estimated else 0),
         estimate=estimate,
         estimated=estimated,
         estimate_note=networth.ESTIMATE_NOTE,
@@ -5390,6 +5478,7 @@ def investments_page(request: Request, tab: str = "", group: str = "class",
             raise HTTPException(status_code=404)
     response = render(
         request, "investments.html",
+        acct_tab="investments",
         rows=rows,
         view=view,
         groups=portfolio.group_by_account(rows),

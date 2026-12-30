@@ -171,7 +171,7 @@ def test_accounts_are_grouped_by_type_with_totals_that_add_up(client):
     add_account(client, name="Cash in a drawer", institution="", type="cash", balance="5.00")
     add_account(client, name="Blue card", institution="Fidelity", type="credit_card", balance="50.00")
 
-    page = client.get("/accounts").text
+    page = client.get("/accounts?tab=list").text
     # One collapsible card per type, in the fixed order.
     assert 'data-acct-card="cash"' in page
     assert 'data-acct-card="credit_card"' in page
@@ -187,7 +187,10 @@ def test_accounts_are_grouped_by_type_with_totals_that_add_up(client):
     assert credit < page.index("Blue card") < invest
     assert invest < page.index(">Brokerage</a>")
     # The card totals are the balance sheet: assets 605.00, liabilities 50.00, net 555.00.
-    assert "$605.00" in page and "$50.00" in page and "$555.00" in page
+    # (The net figure is the Overview hero; the list tab carries the same assets/liabilities.)
+    assert "$605.00" in page and "$50.00" in page
+    overview = client.get("/accounts").text
+    assert "$605.00" in overview and "$50.00" in overview and "$555.00" in overview
     from app import acctviews, networth
     accounts = networth.list_accounts(db.query_one("SELECT id FROM households")["id"])
     cards = acctviews.group_cards(db.query_one("SELECT id FROM households")["id"], accounts, None)

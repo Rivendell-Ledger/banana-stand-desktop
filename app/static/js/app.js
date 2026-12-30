@@ -577,11 +577,18 @@
     const showPct = card.dataset.unit === "pct";
     if (!plot || !cursor || !readout) return;
 
+    const tip = card.querySelector("[data-nw-tip]");
     const show = (clientX) => {
       const rect = plot.getBoundingClientRect();
       if (!rect.width) return;
       const t = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-      const i = Math.round(t * last);
+      showIndex(Math.round(t * last));
+    };
+    // One readout for every net worth chart: the cursor, the line under it, the tooltip
+    // beside it and the text below all come from the same index, so the Dashboard card
+    // behaves exactly like the Accounts chart and the Net worth page.
+    const showIndex = (i) => {
+      i = Math.max(0, Math.min(last, i));
       cursor.hidden = false;
       cursor.style.left = (i / last) * 100 + "%";
       const parts = keys
@@ -595,8 +602,14 @@
           return s.name + " " + usd.format(s.values[i] / 100);
         })
         .filter(Boolean);
-      readout.textContent = day(data.labels[i]) + " · " + parts.join(" · ")
+      const label = day(data.labels[i]) + " · " + parts.join(" · ")
         + (Array.isArray(data.estimated) && data.estimated[i] ? " · estimated" : "");
+      readout.textContent = label;
+      if (tip) {
+        tip.hidden = false;
+        tip.textContent = label;
+        tip.style.left = (i / last) * 100 + "%";
+      }
     };
 
     let dragging = false;
@@ -609,6 +622,19 @@
     plot.addEventListener("pointermove", (e) => { if (dragging) show(e.clientX); });
     plot.addEventListener("pointerup", () => { dragging = false; });
     plot.addEventListener("pointercancel", () => { dragging = false; });
+    // Keyboard: the chart is focusable and the arrows walk it, so the same readout is
+    // reachable without a pointer.
+    const svg = plot.querySelector("svg");
+    let at = last;
+    if (svg) {
+      svg.addEventListener("keydown", (e) => {
+        if (!(e.key === "ArrowLeft" || e.key === "ArrowRight")) return;
+        e.preventDefault();
+        at = Math.max(0, Math.min(last, at + (e.key === "ArrowRight" ? 1 : -1)));
+        showIndex(at);
+      });
+      svg.addEventListener("focus", () => showIndex(at));
+    }
   });
 })();
 
@@ -623,8 +649,8 @@
   const est = card.querySelector("[data-est-line]");
   const real = card.querySelector("[data-real-line]");
   const area = card.querySelector("[data-real-area]");
-  const legend = document.querySelector("[data-est-legend]");
-  const axis = document.querySelector("[data-axis-start]");
+  const legend = card.querySelector("[data-est-legend]");
+  const axis = card.querySelector("[data-axis-start]");
 
   const apply = () => {
     const on = box.checked;
