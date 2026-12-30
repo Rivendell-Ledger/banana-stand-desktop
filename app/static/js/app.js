@@ -1578,6 +1578,27 @@
 (() => {
   const btn = document.querySelector("[data-top]");
   if (!btn) return;
+
+  /* One button, two homes. On a desktop the circle belongs in the sidebar's gap under
+     the last nav item (see .side-top in app.css); on a phone or tablet the sidebar is a
+     drawer, so the button goes back to <body> and floats. Re-parenting, never a second
+     copy: the same node keeps its listeners, its label and its show/hide state. */
+  const slot = document.querySelector("[data-top-slot]");
+  const home = btn.parentNode;
+  const after = btn.nextSibling;
+  const wide = window.matchMedia("(min-width: 1024px)");
+  const place = () => {
+    if (!slot) return;
+    if (wide.matches) {
+      if (btn.parentElement !== slot) slot.appendChild(btn);
+    } else if (btn.parentElement !== home) {
+      home.insertBefore(btn, after);
+    }
+  };
+  place();
+  if (wide.addEventListener) wide.addEventListener("change", place);
+  else if (wide.addListener) wide.addListener(place);
+
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
   let shown = false;
 

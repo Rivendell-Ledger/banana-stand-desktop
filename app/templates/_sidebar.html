@@ -32,6 +32,11 @@
     {% endfor %}
   </nav>
 
+  {# The back-to-top circle's desktop home: the gap under the last nav item, above the
+     foot. app.js re-parents the one .top-fab button into this slot at >=1024px and puts
+     it back in <body> (the floating phone copy) below that. Empty on a phone. #}
+  <div class="side-top" data-top-slot></div>
+
   <div class="side-foot">
     {% if features.chat %}
     <button class="side-link side-ask" type="button" data-chat-open title="Ask Dobby">

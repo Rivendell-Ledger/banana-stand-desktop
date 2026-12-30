@@ -187,3 +187,23 @@ def test_back_to_top_button_is_on_every_page_and_starts_hidden(client):
     # The sign-in screen has no session chrome, but the control is harmless there too.
     client.cookies.clear()
     assert 'class="top-fab"' in client.get("/login").text
+
+
+def test_back_to_top_slot_sits_between_the_nav_and_the_foot(client):
+    """On a desktop the circle lives in the sidebar's gap: one button, one slot, in order.
+
+    app.js re-parents the single `.top-fab` node into `[data-top-slot]` at >=1024px and
+    puts it back in <body> below that, so the slot must sit between the last primary nav
+    item (Retirement) and the foot (Ask Dobby / Settings) in the markup.
+    """
+    create_household(client)
+    sign_in(client)
+    page = client.get("/").text
+    assert page.count('class="top-fab"') == 1, "one back-to-top button, not two"
+    assert page.count("data-top-slot") == 1
+    nav = page.index('class="side-nav"')
+    slot = page.index("data-top-slot")
+    foot = page.index('class="side-foot"')
+    assert nav < slot < foot, "the slot must sit between the primary nav and the foot"
+    # The slot ships empty — the button is moved in, never duplicated.
+    assert '<div class="side-top" data-top-slot></div>' in page

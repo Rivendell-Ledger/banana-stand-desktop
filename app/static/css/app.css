@@ -2486,6 +2486,21 @@ input[type="password"]::-ms-clear { display: none; }
 /* The global focus ring is accent-on-accent here, so it would vanish. */
 .top-fab:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 
+/* Desktop: the circle lives in the sidebar, in the gap the sidebar's own flex leaves
+   between the last nav item and the foot (Ask Dobby / Settings). app.js moves the one
+   button into [data-top-slot]; the slot grows to fill that gap and the button is
+   centred in it, so it never sits on Retirement or on Settings. `inset: 0` + `margin:
+   auto` centres it without touching `transform`, which the show/hide fade owns. */
+@media (min-width: 1024px) {
+  .side-top { position: relative; flex: 1 1 auto; min-height: 52px; }
+  .side-top .top-fab {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .22);
+  }
+}
+
 @media (max-width: 559px) {
   .top-fab {
     left: 12px;
