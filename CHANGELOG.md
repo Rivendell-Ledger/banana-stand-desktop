@@ -3,6 +3,33 @@
 Plain language, newest first. This file describes what changed for the person using
 the app; it contains no household data.
 
+## 2.0.4 — Quieter screens
+
+A reading release: less explaining on the page, and four things that looked wrong put
+right. No figure changed.
+
+- **The dashboard reads faster.** A card's header is its name — no grey line under every
+  title. "Your month in money" keeps the month's spend, the top categories, the biggest
+  change and the largest transaction, without the two note lines under the figure that
+  repeated them. Retirement keeps its figure and the way into the plan.
+- **The recap sits beside Retirement.** It is two-thirds of a row now and Retirement is
+  the third, so the bottom of the dashboard is one row instead of two. Resize a card and
+  the recap re-flows to fit its width — one column on a phone, two at two-thirds, four
+  across at full width — so nothing overlaps at any size.
+- **The header's icons line up.** Hints, the bell, the privacy eye and the light/dark
+  switch are one row of one size, and the unread count is a small badge on the bell's
+  corner instead of a pill that covered the bell.
+- **No more stray block on the cash-flow chart.** In a month that spent more than it
+  earned, the "From savings" ribbon was drawn twice and the second copy ran past the
+  bottom of the chart as a green rectangle. It is drawn once.
+- **Budget: income is its own table.** Income and Expenses are two tables now, each with
+  its own header. Income lists every income line once; when there is more than one, a
+  single *Total income* row carries the plan. A household with one income line sees that
+  line and no total repeating it. Click the planned figure to change it, exactly as
+  before.
+- **Investments.** The paragraph under the backtested chart is gone. Each chip still says
+  how old its last close is, and a benchmark with no history still reads "no data".
+
 ## 2.0.3 — Accounts, reorganised
 
 The Accounts section now has five tabs — Overview, Accounts, Investments, Debt, Connections —

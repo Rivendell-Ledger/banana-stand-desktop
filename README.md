@@ -8,7 +8,7 @@ computer.
 
 > *There's always money in the banana stand.*
 
-**Status:** 2.0.3. The Windows installer is built and tested; macOS and Linux run from source and
+**Status:** 2.0.4. The Windows installer is built and tested; macOS and Linux run from source and
 are not yet packaged. What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
 
 ---
