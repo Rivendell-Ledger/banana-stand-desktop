@@ -3,6 +3,17 @@
 Plain language, newest first. This file describes what changed for the person using
 the app; it contains no household data.
 
+## 2.0.5 — Performance draws
+
+One line, put right: the Performance series on the dashboard's net worth card and on the
+Net worth page now draws instead of asking for prices it could not show. No figure changed.
+
+- **Performance draws on the Dashboard and Net worth page.** The pill on the net worth card
+  and on Net worth showed only a note about caching; it now draws the same line
+  Investments → Performance draws, for every range from 1W to All. Those two screens read
+  the cached closes only — they never wait on a quote — and the card's readout says how far
+  the line has moved over the range.
+
 ## 2.0.4 — Quieter screens
 
 A reading release: less explaining on the page, and four things that looked wrong put
