@@ -128,7 +128,8 @@ jobs:
         run: |
           $tag = "${{ github.ref_name }}"
           $version = "${{ steps.version.outputs.version }}"
+          python scripts/release_notes.py $version | Out-File -Encoding utf8 release-notes.md
           gh release create $tag "dist/BananaStandSetup-$version.exe" `
             --draft `
             --title "The Banana Stand $version" `
-            --notes "Windows installer for The Banana Stand $version. Review these notes and publish the release when you are ready."
+            --notes-file release-notes.md
