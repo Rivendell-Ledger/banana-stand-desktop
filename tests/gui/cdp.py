@@ -288,6 +288,12 @@ class Page:
 class Browser:
     """A headless Chromium with its own profile, port and teardown."""
 
+    # A shared CI runner occasionally never binds the DevTools port: the process starts,
+    # prints nothing and the endpoint never answers. That is a launch flake, not a
+    # regression, so the launch is tried again on a clean profile and a fresh port before
+    # anything is blamed on the app.
+    ATTEMPTS = 3
+
     def __init__(self, port: int, profile_dir: Path, window: tuple[int, int] = (1440, 900)):
         self.port = port
         self.profile_dir = Path(profile_dir)
@@ -299,7 +305,29 @@ class Browser:
         binary = chrome_path()
         if not binary:
             raise CDPError("no Chromium binary found (set BANANA_CHROME)")
+        failures: list[str] = []
+        for attempt in range(1, self.ATTEMPTS + 1):
+            try:
+                self._launch(binary, attempt)
+                return self
+            except CDPError as exc:
+                failures.append(f"attempt {attempt}: {exc}")
+                self.stop()
+                if attempt < self.ATTEMPTS:
+                    time.sleep(1.5 * attempt)
+        raise CDPError(
+            f"Chromium did not start after {self.ATTEMPTS} attempts — "
+            + "; ".join(failures)
+            + " (a launch flake, not an app failure: re-run the job)"
+        )
+
+    def _launch(self, binary: str, attempt: int) -> None:
+        """One launch. Each attempt gets a clean profile and its own port."""
+        import shutil
+        shutil.rmtree(self.profile_dir, ignore_errors=True)
         self.profile_dir.mkdir(parents=True, exist_ok=True)
+        if attempt > 1:
+            self.port = free_port(self.port + 1)
         self.process = subprocess.Popen(
             [binary, "--headless=new", f"--remote-debugging-port={self.port}",
              f"--user-data-dir={self.profile_dir}", "--no-first-run", "--no-default-browser-check",
@@ -321,14 +349,11 @@ class Browser:
             except (urllib.error.URLError, OSError, ValueError):
                 time.sleep(0.15)
         if not targets:
-            self.stop()
-            raise CDPError("Chromium did not expose a DevTools endpoint")
+            raise CDPError(f"Chromium did not expose a DevTools endpoint on port {self.port}")
         page = next((t for t in targets if t.get("type") == "page"), None)
         if page is None:
-            self.stop()
             raise CDPError("Chromium exposed no page target")
         self.page = Page(page["webSocketDebuggerUrl"])
-        return self
 
     def stop(self) -> None:
         if self.page:

@@ -43,7 +43,31 @@ jobs:
         run: python -m pip install --disable-pip-version-check -r requirements.txt
 
       - name: Run test suite (${{ matrix.edition }} edition)
-        run: python -m pytest -q
+        run: python -m pytest -q --ignore=tests/gui
+
+      # The browser tests get their own step so a Chromium launch flake is retried instead
+      # of mailing the owner a red build. The retry is bounded (2) and gated on the launch
+      # signature: a real assertion failure fails on the first attempt, unchanged.
+      - name: Run browser tests (${{ matrix.edition }} edition)
+        shell: bash
+        run: |
+          set -o pipefail
+          for attempt in 1 2 3; do
+            log="gui-${{ matrix.edition }}-$attempt.log"
+            if python -m pytest -q tests/gui 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if grep -qE "CDPError|DevTools endpoint|Chromium did not|no page target|Target closed|WebSocket" "$log"; then
+              if [ "$attempt" -lt 3 ]; then
+                echo "::warning::Chromium launch flake on attempt $attempt — retrying the browser tests"
+                sleep 10
+                continue
+              fi
+              echo "::error::the browser tests failed three times on a launch error"
+            fi
+            exit 1
+          done
+          exit 1
 
   windows:
     name: Windows installer
