@@ -268,6 +268,28 @@ def test_saved_layout_is_normalised_once_for_the_recap_row(client):
     assert next(c for c in again if c["key"] == "recap")["size"] == "l"
 
 
+def test_startup_normalises_a_saved_layout_without_a_page_load(client):
+    """The live household is reshaped at the deploy's restart, not on someone's first visit."""
+    seed(client)
+    user = db.query_one("SELECT id FROM users")
+    legacy = [{"key": "recap", "size": "l", "hidden": 0},
+              {"key": "review", "size": "s", "hidden": 1},
+              {"key": "retirement", "size": "m", "hidden": 0}]
+    db.execute("INSERT INTO dashboard_layout(user_id, layout_json, norm_version, updated_at)"
+               " VALUES (?,?,?,?)", (user["id"], json.dumps(legacy), 0, db.utcnow()))
+    assert dashboard.normalise_saved_layouts() == 1
+    row = db.query_one("SELECT layout_json, norm_version FROM dashboard_layout WHERE user_id = ?",
+                       (user["id"],))
+    items = json.loads(row["layout_json"])
+    keys = [item["key"] for item in items]
+    assert keys.index("retirement") == keys.index("recap") + 1
+    assert {item["key"]: item["size"] for item in items}["recap"] == "m"
+    assert {item["key"]: item["hidden"] for item in items}["review"] == 1
+    assert row["norm_version"] == dashboard.LAYOUT_VERSION
+    # Running it again changes nothing.
+    assert dashboard.normalise_saved_layouts() == 0
+
+
 # ---------------------------------------------------------------- tray
 def test_tray_counts_equal_the_filtered_pages(client):
     hid, _aid = seed(client)

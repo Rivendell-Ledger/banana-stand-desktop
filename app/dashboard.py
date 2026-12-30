@@ -138,6 +138,36 @@ def reset_layout(user_id: int, edition: str = "home") -> list[dict]:
     return save_layout(user_id, default_layout(edition), edition)
 
 
+def normalise_saved_layouts() -> int:
+    """Apply the one-shot shape change to every saved layout, at startup.
+
+    `load_layout` does the same for a row it reads, but a household that has not opened
+    the dashboard since the release would keep the old arrangement until it did. This
+    runs on every start and rewrites only rows below `LAYOUT_VERSION`, so it is safe to
+    call repeatedly and never overrules a size the household chose afterwards.
+    """
+    try:
+        rows = db.query_all("SELECT user_id, layout_json, norm_version FROM dashboard_layout")
+    except Exception:  # a database restored before migration 030
+        return 0
+    changed = 0
+    for row in rows:
+        if (row["norm_version"] or 0) >= LAYOUT_VERSION:
+            continue
+        try:
+            raw = json.loads(row["layout_json"] or "[]")
+        except (TypeError, ValueError):
+            continue
+        items = [item for item in raw if isinstance(item, dict) and item.get("key")] \
+            if isinstance(raw, list) else []
+        items = _normalise(items)
+        db.execute("UPDATE dashboard_layout SET layout_json = ?, norm_version = ?"
+                   " WHERE user_id = ?",
+                   (json.dumps(items), LAYOUT_VERSION, row["user_id"]))
+        changed += 1
+    return changed
+
+
 # ---------------------------------------------------------------- needs-attention tray
 def _uncategorized_count(hid: int) -> int:
     row = db.query_one(

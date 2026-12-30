@@ -81,6 +81,12 @@ async def lifespan(_app: FastAPI):
                 updates.refresh_async(row["id"])
     except Exception:  # noqa: BLE001
         logger.exception("net worth startup snapshot failed")
+    try:
+        moved = dashboard.normalise_saved_layouts()
+        if moved:
+            logger.info("dashboard layouts normalised for %s household(s)", moved)
+    except Exception:  # noqa: BLE001
+        logger.exception("dashboard layout normalisation failed")
     logger.info("banana stand %s ready on %s", config.VERSION, config.DB_PATH)
     yield
 
