@@ -141,3 +141,74 @@ def test_every_card_at_every_size_has_no_overlapping_text(browser, gui_household
         page.screenshot(shots / f"p11-sizes-{width}.png")
 
 
+# ---------------------------------------------------------------- B: header controls
+HEADER_BOXES = """(() => {
+  const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect();
+    return {l:+r.left.toFixed(1), t:+r.top.toFixed(1), r:+r.right.toFixed(1), b:+r.bottom.toFixed(1),
+            w:+r.width.toFixed(1), h:+r.height.toFixed(1), cy:+(r.top + r.height / 2).toFixed(1)}; };
+  const inter = (a, c) => a && c ? {dx:+(Math.min(a.r, c.r) - Math.max(a.l, c.l)).toFixed(1),
+                                    dy:+(Math.min(a.b, c.b) - Math.max(a.t, c.t)).toFixed(1)} : null;
+  const bar = box(document.querySelector('.topbar'));
+  const badge = box(document.querySelector('.bell-count'));
+  const glyph = box(document.querySelector('.bell-btn svg path'));
+  const eye = box(document.querySelector('.eye-btn svg'));
+  return {bar, badge, glyph, eye,
+          hints: box(document.querySelector('.hints-btn')),
+          bell: box(document.querySelector('.bell-btn')),
+          eyeBtn: box(document.querySelector('.eye-btn')),
+          theme: box(document.querySelector('.theme-btn')),
+          inside: badge ? badge.t >= bar.t - 0.5 && badge.b <= bar.b + 0.5 : null,
+          badgeEye: inter(badge, eye), badgeGlyph: inter(badge, glyph)};
+})()"""
+
+
+def badge_state(page, value):
+    """Render the badge at a given count: the markup is the template's own span."""
+    page.eval("""((value) => { let n = document.querySelector('.bell-count');
+        if (!n) { n = document.createElement('span'); n.className = 'bell-count';
+                  document.querySelector('.bell-btn').appendChild(n); }
+        n.textContent = value; })(%s)""" % json.dumps(value))
+    time.sleep(0.15)
+    return page.eval(HEADER_BOXES)
+
+
+@pytest.mark.parametrize("width,mobile", [(1440, False), (1024, False), (390, True)])
+def test_header_controls_share_one_line_and_the_badge_is_a_corner_pill(
+        browser, gui_household, shots, width, mobile):
+    page = open_grid(browser, gui_household, width, mobile)
+    for value in ("3", "9+"):
+        d = badge_state(page, value)
+        controls = [d["hints"], d["bell"], d["eyeBtn"], d["theme"]]
+        assert all(c and abs(c["h"] - 34) <= 0.5 for c in controls), controls
+        assert len({c["cy"] for c in controls}) == 1, controls
+        assert d["inside"], f"badge outside the topbar at {width}"
+        assert d["badge"]["w"] <= 20 and d["badge"]["h"] == 15, d["badge"]
+        assert d["badgeEye"]["dx"] <= 0, f"badge overlaps the eye glyph: {d['badgeEye']}"
+        # The bell stays visible: the pill only clips its top-right corner.
+        assert d["badgeGlyph"]["dx"] <= 6 and d["badgeGlyph"]["dy"] <= 3, d["badgeGlyph"]
+    if shots:
+        page.screenshot(shots / f"p11-header-{width}.png")
+
+    # Count 0 is no badge at all, and the row is unchanged.
+    page.eval("const n = document.querySelector('.bell-count'); if (n) n.remove();")
+    d = page.eval(HEADER_BOXES)
+    assert d["badge"] is None
+    assert len({d["hints"]["cy"], d["bell"]["cy"], d["eyeBtn"]["cy"], d["theme"]["cy"]}) == 1
+
+
+def test_sidebar_badge_is_not_clipped(browser, gui_household):
+    page = open_grid(browser, gui_household, 1024)
+    box = page.eval("""(() => {
+      const link = document.querySelector('.side-link');
+      const b = document.createElement('span');
+      b.className = 'side-badge'; b.textContent = '9+';
+      link.appendChild(b);
+      const r = b.getBoundingClientRect(), l = link.getBoundingClientRect();
+      const out = {w: +r.width.toFixed(1), h: +r.height.toFixed(1),
+                   clipped: b.scrollWidth > b.clientWidth + 1 || r.right > l.right + 0.5,
+                   radius: getComputedStyle(b).borderRadius};
+      b.remove();
+      return out; })()""")
+    assert box["clipped"] is False and box["w"] >= 24 and box["h"] == 20, box
+
+

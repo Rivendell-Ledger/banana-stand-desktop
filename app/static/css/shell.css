@@ -189,6 +189,16 @@ body.is-nav-collapsed .side-badge { display: none; }
 .topbar-search:hover { color: var(--ink); background: var(--surface-3); }
 .topbar-search-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topbar-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+/* Every control right of the search box is one 34px box on one centre line: the Hints
+   pill, the bell, the privacy eye and the theme toggle. Two things used to break that —
+   a later `.icon-btn` rule (24px, written for the budget's row buttons) shrank the two
+   icon buttons in the header, and the form around the eye made a block wrapper whose
+   line box pushed its button 2px above the others. */
+.topbar-actions > * { display: flex; align-items: center; height: 34px; }
+.topbar-actions .icon-btn {
+  width: 34px; height: 34px; color: var(--muted); border-radius: var(--r-pill);
+}
+.topbar-actions .icon-btn:hover { color: var(--ink); background: var(--surface-2); }
 /* Keyboard hints live in the global header because the shortcuts are global. A label on
    desktop, the same 34px circle as its neighbours on a phone. */
 .hints-btn {
@@ -212,16 +222,19 @@ html[data-theme="dark"] .theme-glyph-sun { display: none; }
 html[data-theme="dark"] .theme-glyph-moon { display: inline-flex; }
 
 /* ------------------------------------------------------------------ bell */
-.bell-wrap { position: relative; }
+.bell-wrap { position: relative; display: flex; align-items: center; }
 .bell-btn { position: relative; }
+/* The unread pill is a corner badge, not a lid: small, anchored to the bell's top-right,
+   clear of the glyph's body and clear of the eye beside it. */
 .bell-count {
-  position: absolute; top: 1px; right: 0;
-  min-width: 16px; height: 16px; padding: 0 4px;
+  position: absolute; top: -3px; right: -2px;
+  min-width: 15px; height: 15px; padding: 0 3px;
   display: inline-grid; place-items: center;
   border-radius: var(--r-pill);
   background: var(--accent); color: var(--accent-ink);
-  font: 700 10px/1 var(--font-ui);
+  font: 700 9.5px/1 var(--font-ui);
   box-shadow: 0 0 0 2px var(--bg);
+  pointer-events: none;
 }
 .bell-panel {
   position: absolute; top: calc(100% + 10px); right: 0;
@@ -562,7 +575,7 @@ html[data-density="compact"] .form-row { padding: 11px 0; }
   .top-menu { display: inline-grid; }
   .top-brand { display: inline-flex; }
   .topbar-search { display: none; }
-  .topbar-actions { gap: 2px; }
+  .topbar-actions { gap: 4px; }
   .side-close { display: inline-grid; }
   .side-collapse { display: none; }
   .sidebar {
