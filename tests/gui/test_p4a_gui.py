@@ -167,14 +167,19 @@ def same_card_accounts(db: Path, limit: int = 2):
 @pytest.mark.parametrize("dark", [True, False])
 def test_accounts_renders_without_console_errors_or_sideways_scroll(browser, gui_household,
                                                                     shots, width, dark):
-    page = open_page(browser, gui_household, "/accounts", width=width, dark=dark)
-    assert page.wait_for("document.querySelector('.nw-hero') !== null")
+    page = open_page(browser, gui_household, "/accounts?tab=list", width=width, dark=dark)
+    assert page.wait_for("document.querySelector('[data-acct-rows]') !== null")
     assert count(page, ".acct-card") >= 1
-    assert has(page, "[data-acct-rows]")
+    assert page.eval("document.documentElement.scrollWidth") <= page.eval(
+        "document.documentElement.clientWidth"), "the list scrolls sideways"
+    assert not console_problems(page), "console errors on the accounts list"
+    # The Overview carries the hero; both tabs share the section nav.
+    page.goto(gui_household["url"] + "/accounts")
+    assert page.wait_for("document.querySelector('.nw-hero') !== null")
     assert text(page, ".nw-figure") != ""
     assert page.eval("document.documentElement.scrollWidth") <= page.eval(
-        "document.documentElement.clientWidth"), "the page scrolls sideways"
-    assert not console_problems(page), "console errors on /accounts"
+        "document.documentElement.clientWidth"), "the overview scrolls sideways"
+    assert not console_problems(page), "console errors on the accounts overview"
     shot(page, shots, f"width-{width}-{'dark' if dark else 'light'}-accounts")
     page.eval("window.scrollTo(0, 700)")
     shot(page, shots, f"scroll-{width}-{'dark' if dark else 'light'}-accounts")
@@ -182,21 +187,22 @@ def test_accounts_renders_without_console_errors_or_sideways_scroll(browser, gui
 
 def test_hero_period_and_chart_toggles_rerender_the_line(browser, gui_household):
     page = open_page(browser, gui_household, "/accounts")
-    first_series = page.eval("document.querySelector('.nw-hero').dataset.series")
+    first_series = page.eval("document.querySelector('.nw-chart-card').dataset.series")
     page.goto(gui_household["url"] + "/accounts?period=1y")
     assert page.wait_for("document.querySelector('.nw-hero') !== null")
     assert "period=1y" in wait_url(page, "period=1y")
-    active = text(page, ".seg-period .seg-item.is-active")
+    active = text(page, ".nw-ranges .seg-item.is-active")
     assert active == "1Y"
     # A different series is a different dataset: the toggle really re-renders the chart.
     page.goto(gui_household["url"] + "/accounts?chart=assets")
-    assert page.wait_for("document.querySelector('.nw-hero').dataset.keys === 'assets'")
-    assert page.eval("document.querySelector('.nw-hero').dataset.series") != first_series
-    assert "Assets" in text(page, ".seg-chart .seg-item.is-active")
+    assert page.wait_for(
+        "document.querySelector('.nw-chart-card').dataset.keys === 'assets'")
+    assert page.eval("document.querySelector('.nw-chart-card').dataset.series") != first_series
+    assert "Assets" in text(page, ".nw-chart-head .seg-item.is-active")
 
 
 def test_filters_popover_narrows_the_sheet(browser, gui_household, shots):
-    page = open_page(browser, gui_household, "/accounts")
+    page = open_page(browser, gui_household, "/accounts?tab=list")
     before = count(page, "[data-acct-rows] .acct-row2")
     click(page, "[data-acct-filter] > summary")
     assert page.wait_for("document.querySelector('[data-acct-filter]').open === true")
@@ -209,13 +215,13 @@ def test_filters_popover_narrows_the_sheet(browser, gui_household, shots):
     after = count(page, "[data-acct-rows] .acct-row2")
     assert after <= before
     # Clear restores every row.
-    page.goto(gui_household["url"] + "/accounts")
+    page.goto(gui_household["url"] + "/accounts?tab=list")
     assert page.wait_for("document.querySelector('[data-acct-rows] .acct-row2') !== null")
     assert count(page, "[data-acct-rows] .acct-row2") == before
 
 
 def test_sort_menu_orders_by_balance(browser, gui_household):
-    page = open_page(browser, gui_household, "/accounts")
+    page = open_page(browser, gui_household, "/accounts?tab=list")
     click(page, ".acct-bar-tools .acct-menu-wrap > summary")
     assert page.wait_for("document.querySelector('.acct-bar-tools .acct-menu-panel') !== null")
     click(page, ".acct-bar-tools .acct-menu-item:nth-child(3)")   # Balance
@@ -226,7 +232,7 @@ def test_sort_menu_orders_by_balance(browser, gui_household):
 
 
 def test_collapse_is_remembered_across_a_reload(browser, gui_household):
-    page = open_page(browser, gui_household, "/accounts")
+    page = open_page(browser, gui_household, "/accounts?tab=list")
     key = str(page.eval("document.querySelector('[data-acct-card]').dataset.acctCard"))
     page.eval("""(() => { const d = document.querySelector('[data-acct-card]');
         d.open = false; d.dispatchEvent(new Event('toggle')); return true; })()""")
@@ -234,7 +240,7 @@ def test_collapse_is_remembered_across_a_reload(browser, gui_household):
                      "SELECT value FROM ui_state WHERE user_id = ? AND key = ?",
                      (gui_household["user_id"], f"accounts.collapse.{key}"), "value", "1")
     assert row, "the collapse was not written to ui_state"
-    page.goto(gui_household["url"] + "/accounts")
+    page.goto(gui_household["url"] + "/accounts?tab=list")
     assert page.wait_for("document.querySelector('[data-acct-card]') !== null")
     assert page.eval(
         f"document.querySelector('[data-acct-card=\"{key}\"]').open") is False
@@ -246,7 +252,7 @@ def test_collapse_is_remembered_across_a_reload(browser, gui_household):
 
 
 def test_edit_mode_drag_reorders_and_persists(browser, gui_household):
-    page = open_page(browser, gui_household, "/accounts?edit=1")
+    page = open_page(browser, gui_household, "/accounts?tab=list&edit=1")
     assert page.wait_for("document.querySelector('.acct-row2[draggable=\"true\"]') !== null")
     # Work from the DOM's own order inside one card: the database comparison must be
     # relative (A before B), never "display_order == 0", which an earlier run can satisfy.
@@ -283,7 +289,7 @@ def test_edit_mode_drag_reorders_and_persists(browser, gui_household):
         time.sleep(0.15)
     assert order_ok(), "the drag never reached /accounts/order"
     # Reload: the sheet draws in the new order.
-    page.goto(gui_household["url"] + "/accounts")
+    page.goto(gui_household["url"] + "/accounts?tab=list")
     assert page.wait_for("document.querySelector('[data-acct-rows]') !== null")
     ids = page.eval("""Array.from(document.querySelectorAll('[data-acct-rows] .acct-row2'))
         .map((r) => Number(r.dataset.account))""")
@@ -292,7 +298,7 @@ def test_edit_mode_drag_reorders_and_persists(browser, gui_household):
 
 def test_inline_rename_owner_and_type_write_through(browser, gui_household):
     account = customer_accounts(gui_household["db"], 1)[0]
-    page = open_page(browser, gui_household, "/accounts")
+    page = open_page(browser, gui_household, "/accounts?tab=list")
     row = f'.acct-row2[data-account="{account["id"]}"]'
     click(page, f"{row} .acct-more")
     assert page.wait_for(f"document.querySelector('{row} .acct-menu').open === true")
@@ -309,7 +315,7 @@ def test_inline_rename_owner_and_type_write_through(browser, gui_household):
                               "SELECT display_name FROM accounts WHERE id = ?", (account["id"],),
                               "display_name", label)
     assert db_row_found, "the inline rename did not reach the account"
-    wait_path(page, "/accounts")
+    page.goto(gui_household["url"] + "/accounts?tab=list")
     page.wait_for(f"document.querySelector('{row}') !== null")
     assert label in text(page, row), "the sheet shows the new name after saving"
 
@@ -318,6 +324,8 @@ def test_include_toggle_and_hide_unhide(browser, gui_household):
     account = customer_accounts(gui_household["db"], 1)[0]
     page = open_page(browser, gui_household, "/accounts")
     hero_before = text(page, ".nw-figure")
+    page.goto(gui_household["url"] + "/accounts?tab=list")
+    page.wait_for("document.querySelector('[data-acct-rows]') !== null")
     row = f'.acct-row2[data-account="{account["id"]}"]'
     click(page, f"{row} .acct-more")
     assert page.wait_for(f"document.querySelector('{row} .acct-menu').open === true")
@@ -330,8 +338,10 @@ def test_include_toggle_and_hide_unhide(browser, gui_household):
         assert found, "the toggle did not leave net worth"
         page.goto(gui_household["url"] + "/accounts")
         assert page.wait_for("document.querySelector('.nw-figure') !== null")
-        assert "not in net worth" in text(page, row)
         assert text(page, ".nw-figure") != hero_before
+        page.goto(gui_household["url"] + "/accounts?tab=list")
+        assert page.wait_for(f"document.querySelector('{row}') !== null")
+        assert "not in net worth" in text(page, row)
         # Put it back.
         page.eval(f"""(() => {{
             const d = document.querySelector('{row} .acct-menu'); d.open = true;
@@ -343,7 +353,7 @@ def test_include_toggle_and_hide_unhide(browser, gui_household):
 
 def test_hide_then_unhide_from_the_hidden_filter(browser, gui_household):
     account = customer_accounts(gui_household["db"], 1)[0]
-    page = open_page(browser, gui_household, "/accounts")
+    page = open_page(browser, gui_household, "/accounts?tab=list")
     row = f'.acct-row2[data-account="{account["id"]}"]'
     click(page, f"{row} .acct-more")
     assert page.wait_for(f"document.querySelector('{row} .acct-menu').open === true")
@@ -386,7 +396,8 @@ def test_sync_button_reports_a_result(browser, gui_household):
 
 
 def test_data_health_links_to_institutions(browser, gui_household):
-    page = open_page(browser, gui_household, "/accounts")
+    # The full data-health card lives on the Connections tab now.
+    page = open_page(browser, gui_household, "/accounts/connections")
     assert has(page, "[data-health]")
     href = page.eval("""(() => {
       const a = document.querySelector('[data-health] a[href="/settings/institutions"]');

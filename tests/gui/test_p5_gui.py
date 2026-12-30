@@ -108,6 +108,16 @@ def text(page, selector: str) -> str:
         f"(document.querySelector({json.dumps(selector)}) || {{}}).textContent || ''")).strip()
 
 
+
+def open_customize(page, household):
+    """2.0.2 moved Customize out of the dashboard header into Settings › Dashboard."""
+    page.goto(household["url"] + "/settings/dashboard")
+    page.wait_for("document.querySelector('[data-customize-link]') !== null")
+    page.eval("document.querySelector('[data-customize-link]').click()")
+    page.wait_for("location.search.includes('customize=1')")
+    page.wait_for("document.querySelector('[data-customize-done]') !== null")
+
+
 def click(page, selector: str):
     assert page.eval(f"document.querySelector({json.dumps(selector)}) !== null"), selector
     page.eval(f"document.querySelector({json.dumps(selector)}).click()")
@@ -198,7 +208,7 @@ def test_privacy_mode_masks_every_card(browser, gui_household, shots):
 def test_customize_drag_resize_hide_persists_across_reload_and_session(browser, gui_household,
                                                                       shots):
     page = open_dashboard(browser, gui_household, 1440, True)
-    click(page, "[data-customize]")
+    open_customize(page, gui_household)
     page.wait_for("document.querySelector('[data-editbar]').hidden === false")
     shot(page, shots, "dashboard-customize")
 
@@ -251,7 +261,7 @@ def test_customize_drag_resize_hide_persists_across_reload_and_session(browser, 
 
 def test_gallery_shows_a_hidden_card_and_reset_restores_default(browser, gui_household, shots):
     page = open_dashboard(browser, gui_household, 1440, True)
-    click(page, "[data-customize]")
+    open_customize(page, gui_household)
     click(page, '[data-card="review"] [data-card-hide]')
     page.wait_for("document.querySelector('[data-card=\"review\"]').hidden === true")
     click(page, "[data-gallery-toggle]")
