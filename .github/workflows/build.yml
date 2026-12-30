@@ -125,10 +125,19 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          # Windows defaults stdout to cp1252, and a changelog section carrying an arrow or an
+          # em dash then dies inside print() — the pipe leaves an empty file and the draft goes
+          # public with no notes. `-X utf8` fixes the encoding; the length check below makes the
+          # step fail loudly instead of shipping a blank body.
+          PYTHONIOENCODING: utf-8
         run: |
           $tag = "${{ github.ref_name }}"
           $version = "${{ steps.version.outputs.version }}"
-          python scripts/release_notes.py $version | Out-File -Encoding utf8 release-notes.md
+          python -X utf8 scripts/release_notes.py $version | Out-File -Encoding utf8 release-notes.md
+          if ($LASTEXITCODE -ne 0) { throw "release_notes.py failed for $version" }
+          if (-not (Test-Path release-notes.md) -or (Get-Item release-notes.md).Length -lt 20) {
+            throw "release-notes.md is empty - the changelog has no section for $version"
+          }
           gh release create $tag "dist/BananaStandSetup-$version.exe" `
             --draft `
             --title "The Banana Stand $version" `
