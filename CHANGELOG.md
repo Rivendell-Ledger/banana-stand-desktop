@@ -3,6 +3,29 @@
 Plain language, newest first. This file describes what changed for the person using
 the app; it contains no household data.
 
+## 2.0.7 — Five fixes, mostly on a phone
+
+The ledger's controls fit a phone now, and cheque numbers are no longer offered as vendors.
+No figure changed.
+
+- **The back-to-top circle is just an arrow.** The striped awning band across the bottom of
+  the disc read as stray vertical bars inside the circle, so it is gone: a plain banana-yellow
+  button with one up-arrow, wherever it appears.
+- **The Summary button says what it does.** The Transactions toolbar's summary control is a
+  side-panel icon with the label "Summary" instead of a bar-chart glyph that read as "Chart".
+- **The Summary card works on a phone.** Below the two-column width the summary is a card at
+  the top of the list, closed until you ask for it — it used to open at the bottom, a thousand
+  rows below the button that toggles it, which made the button look dead. The X closes it, and
+  the button now opens and closes whatever the current screen needs.
+- **The Filters dialog fits a phone.** On Transactions and Cash Flow the filter dialog stays
+  inside the screen (a sideways phone included), the list scrolls inside the dialog, and the
+  Apply/Clear buttons stay pinned at the bottom instead of being painted over by a long list.
+- **Cheque numbers are not similar vendors.** The "might be the same vendor" suggestions no
+  longer offer "Check #1402" against "Check #1403", a bare number, or a generic word like
+  "Payment" — every cheque is a different payment. Nothing is renamed, merged or deleted; only
+  the suggestions change, and a real variant ("Corner Coffee" / "Corner Coffee Shop") still
+  appears.
+
 ## 2.0.6 — The circle moves into the sidebar
 
 The back-to-top button sits in the sidebar on desktop.
