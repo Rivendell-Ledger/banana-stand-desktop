@@ -1707,6 +1707,10 @@ def transactions_page(request: Request, page: int = 0, added: int = 0):
         today=txns.today_iso(),
         added=bool(added),
         new_txn_open=request.query_params.get("panel") == "new-txn",
+        # Tri-state: `summary=1` open, `summary=0` closed, absent = the default (open on a
+        # desktop, closed on a phone — the stylesheet decides, so there is no flash).
+        summary_state=(request.query_params.get("summary")
+                       if request.query_params.get("summary") in ("0", "1") else "auto"),
         summary_open=request.query_params.get("summary") != "0",
         default_account=accounts[0]["id"] if accounts else None,
     )

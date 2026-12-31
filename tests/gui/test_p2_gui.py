@@ -198,6 +198,67 @@ def test_transactions_layout_three_widths_two_themes(browser, seeded, shots):
                       url=seeded["url"] + "/", path="/", httpOnly=True)
 
 
+def test_phone_summary_card_and_filter_dialog_fit(browser, seeded, shots):
+    """390px: the Summary is a card at the TOP of the list, and the Filters dialog fits.
+
+    Both were reported from a phone. The toggle looked dead because the panel rendered after
+    the whole list (and `display: grid` beat `[hidden]`, so closing it changed nothing); the
+    dialog ran past the bottom of the screen with its footer drawn across the list.
+    """
+    page = browser.page
+    sign_in(page, seeded, 390, 844, mobile=True)
+    open_ledger(page, seeded)
+    assert page.eval("getComputedStyle(document.querySelector('[data-summary-panel]')).display") == "none", \
+        "the summary is closed by default on a phone"
+    assert page.eval("document.querySelector('[data-summary-toggle]').getAttribute('href')").endswith("summary=1"), \
+        "the button must ask for the panel to open"
+    shot(page, shots, "06-transactions-390-summary-closed")
+
+    open_ledger(page, seeded, "?range=all&summary=1")
+    geo = page.eval("""(() => {
+      const p = document.querySelector('[data-summary-panel]').getBoundingClientRect();
+      const l = document.querySelector('[data-tx-list]').getBoundingClientRect();
+      return {display: getComputedStyle(document.querySelector('[data-summary-panel]')).display,
+              top: p.top, bottom: p.bottom, width: p.width, listTop: l.top};
+    })()""")
+    assert geo["display"] != "none"
+    assert geo["top"] < geo["listTop"], "the card sits above the transactions"
+    assert geo["width"] >= 300, "full-width card, not a narrow column"
+    shot(page, shots, "07-transactions-390-summary-open")
+
+    open_ledger(page, seeded, "?range=all&summary=0")
+    assert page.eval("getComputedStyle(document.querySelector('[data-summary-panel]')).display") == "none"
+
+    # The dialog: fits the viewport, its list scrolls, the footer stays on screen.
+    page.call("Emulation.setDeviceMetricsOverride", width=390, height=700, deviceScaleFactor=1, mobile=True)
+    page.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=5)
+    page.call("Network.setCookie", name="bs_session", value=seeded["token"],
+              url=seeded["url"] + "/", path="/", httpOnly=True)
+    open_ledger(page, seeded)
+    click(page, "[data-fx-toggle]")
+    wait_for(page, "getComputedStyle(document.querySelector('.fx-pop')).display !== 'none'")
+    box = page.eval("""(() => {
+      const p = document.querySelector('.fx-pop').getBoundingClientRect();
+      const f = document.querySelector('.fx-foot').getBoundingClientRect();
+      const pane = document.querySelector('.fx-pane:not([hidden])');
+      pane.scrollTop = 99999;
+      return {bottom: p.bottom, foot: f.bottom, vh: innerHeight,
+              scrolls: pane.scrollHeight > pane.clientHeight, scrolled: pane.scrollTop > 0,
+              overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+    })()""")
+    assert box["bottom"] <= box["vh"] + 0.5, f"dialog runs off the screen: {box}"
+    assert box["foot"] <= box["vh"] + 0.5, f"footer is off the screen: {box}"
+    assert box["scrolls"] and box["scrolled"], f"the list does not scroll: {box}"
+    assert box["overflowX"] == 0, box
+    shot(page, shots, "08-transactions-390-filters")
+
+    page.call("Emulation.setDeviceMetricsOverride", width=1440, height=900,
+              deviceScaleFactor=1, mobile=False)
+    page.call("Emulation.setTouchEmulationEnabled", enabled=False, maxTouchPoints=1)
+    page.call("Network.setCookie", name="bs_session", value=seeded["token"],
+              url=seeded["url"] + "/", path="/", httpOnly=True)
+
+
 def test_summary_panel_equals_the_ledger_and_the_canvas(browser, seeded, shots):
     """One filter, one set of numbers: the panel, the rows and the day headers agree."""
     page = browser.page

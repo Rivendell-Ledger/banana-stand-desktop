@@ -2429,8 +2429,9 @@ input[type="password"]::-ms-clear { display: none; }
 .acct-excluded-note { margin: calc(var(--sp-2) * -1) 0 var(--sp-4); }
 
 /* ---------------------------------------------------------------- back to top */
-/* The stand's own awning: a banana-yellow button with the awning stripes, so the
-   scroll control reads as part of the shop rather than a browser chrome default. */
+/* A banana-yellow disc with one clean up-arrow. The striped "awning" band that used
+   to sit across the bottom read as stray vertical bars inside the circle, so the
+   button is a plain disc now: no decoration, nothing but the arrow. */
 .top-fab {
   position: fixed;
   left: 18px;
@@ -2462,21 +2463,6 @@ input[type="password"]::-ms-clear { display: none; }
 .top-fab[data-shown="1"] { opacity: 1; transform: translateY(0); pointer-events: auto; }
 .top-fab[hidden] { display: none; }
 .top-fab svg { position: relative; display: block; margin-top: -3px; }
-/* The stand's awning: a striped band across the bottom of the disc, clipped by
-   the circle so it reads as fabric rather than a stray rule. */
-.top-fab-awning {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 11px;
-  background: repeating-linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--accent-ink) 22%, transparent) 0 5px,
-    transparent 5px 10px
-  );
-  pointer-events: none;
-}
 .top-fab:hover {
   transform: translateY(-2px);
   border-color: var(--brown);
@@ -2508,7 +2494,6 @@ input[type="password"]::-ms-clear { display: none; }
     width: 42px;
     height: 42px;
   }
-  .top-fab-awning { left: 10px; right: 10px; bottom: 9px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

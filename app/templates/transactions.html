@@ -217,7 +217,7 @@
 
     <a class="tx-toolbtn" href="/transactions?{{ state_qs }}{% if summary_open %}&summary=0{% endif %}"
        data-summary-toggle aria-pressed="{{ 'true' if summary_open else 'false' }}"
-       title="{{ 'Hide the summary' if summary_open else 'Show the summary' }}">{{ icon('bars', 15) }}</a>
+       aria-label="Summary" title="Show/Hide the summary">{{ icon('panel-right', 15) }}</a>
   </div>
 
   {# ---------------------------------------------------------------- tabs #}
@@ -360,7 +360,8 @@
   </section>
 
   {# ---------------------------------------------------------------- list + panel #}
-  <div class="tx-layout{% if not summary_open %} no-panel{% endif %}" data-tx-layout>
+  <div class="tx-layout{% if not summary_open %} no-panel{% endif %}" data-tx-layout
+       data-summary-state="{{ summary_state|default('auto') }}">
     <div class="tx-main">
       {% if result.rows %}
       <form class="tx-bulk" id="bulk-form" method="post" action="/transactions/bulk" hidden>

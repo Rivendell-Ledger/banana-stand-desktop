@@ -552,6 +552,61 @@ def undo_merge(household_id: int, merge_id: int, *, user_id: int | None = None) 
 _DUP_CACHE: dict = {}
 _DUP_TTL = 300.0
 
+# Statement lines that name a *reference*, not a shop. Every cheque is a different payment,
+# so "Check #1402" and "Check #1403" are not two spellings of one vendor — on the live
+# ledger they were the entire 40-pair list. Same for a bare number and for the words a bank
+# prints instead of a payee ("Payment", "Deposit"), which contain-match half the ledger.
+_REFERENCE_NAME = re.compile(
+    r"(?i)^(check|cheque|chk)\b"      # Check #1402, CHECK 2210, CHK 88
+    r"|\bdraft\b"                      # DRAFT 1042
+    r"|^withdrawal\b"                  # Withdrawal Trans To Loan ############1328
+    r"|^teller cashed check\b"
+)
+_NUMERIC_NAME = re.compile(r"^[\d\s#*./-]+$")
+_GENERIC_NAMES = frozenset({
+    "payment", "payments", "deposit", "deposits", "withdrawal", "withdrawals",
+    "transfer", "transfers", "purchase", "purchases", "check", "checks", "cheque",
+    "debit", "credit", "atm", "pos", "ach", "fee", "fees", "interest", "refund",
+    "adjustment", "misc", "unknown", "card", "online", "internet", "recurring",
+})
+
+
+def is_reference_name(name: str) -> bool:
+    """True when a merchant name is a reference number or statement noise, not a vendor.
+
+    Used to keep cheque numbers and bare ids out of the "might be the same vendor" list.
+    It only filters *suggestions* — no merchant row is renamed, merged or deleted.
+    """
+    text = (name or "").strip()
+    if not text:
+        return True
+    norm = normalize(text)
+    if not norm:
+        return True
+    if _REFERENCE_NAME.search(text) or _REFERENCE_NAME.search(norm):
+        return True
+    if _NUMERIC_NAME.match(norm):
+        return True
+    return norm in _GENERIC_NAMES
+
+
+def _digit_runs(text: str) -> list[str]:
+    return re.findall(r"\d+", text or "")
+
+
+def differs_only_by_digits(a: str, b: str) -> bool:
+    """True when two names are identical once their numbers are removed *and* the numbers
+    are what differs — "Zelle 123" vs "Zelle 456", "POS 4412" vs "POS 4413".
+
+    A pair whose digit runs are the same ("7-eleven" vs "7 eleven") is a real duplicate of
+    one shop, so it stays a suggestion.
+    """
+    runs_a, runs_b = _digit_runs(a), _digit_runs(b)
+    if not runs_a or not runs_b or runs_a == runs_b:
+        return False
+    return (re.sub(r"\s+", " ", re.sub(r"\d+", "", a)).strip()
+            == re.sub(r"\s+", " ", re.sub(r"\d+", "", b)).strip())
+
 
 def possible_duplicates(household_id: int, threshold: float = 0.86) -> list[dict]:
     """Merchant pairs whose normalised names are similar enough to be one shop.
@@ -559,6 +614,7 @@ def possible_duplicates(household_id: int, threshold: float = 0.86) -> list[dict
     Uses the normalised name (statement noise removed) and a similarity ratio, and
     also pairs a name with another that contains it as a whole word — "coffee shop"
     and "coffee shop 1234" are the same shop. Sorted by score, strongest first.
+    Reference names (cheque numbers, bare ids, generic bank words) never take part.
     """
     rows = [dict(r) for r in db.query_all(
         """SELECT m.id, m.name, m.normalized, COUNT(t.id) AS n
@@ -575,8 +631,11 @@ def possible_duplicates(household_id: int, threshold: float = 0.86) -> list[dict
     hit = _DUP_CACHE.get(cache_key)
     if hit and time.time() - hit[0] < _DUP_TTL:
         return hit[1]
+    # Cheque numbers and statement noise are not vendors: drop them before pairing, so they
+    # cannot crowd the (capped) list with pairs nobody should merge.
+    pair_rows = [row for row in rows if not is_reference_name(row["name"])]
     by_letter: dict[str, list[dict]] = {}
-    for row in rows:
+    for row in pair_rows:
         name = row["normalized"] or ""
         if name:
             by_letter.setdefault(name[0], []).append(row)
@@ -589,7 +648,7 @@ def possible_duplicates(household_id: int, threshold: float = 0.86) -> list[dict
     # vs "coffee shop"), which the bucket would miss. Those are whole-word matches worth
     # 0.9 anyway, so pair them explicitly with a substring test (no ratio needed).
     contained: list[tuple[dict, dict]] = []
-    lowered = [(row, row["normalized"]) for row in rows if row["normalized"]]
+    lowered = [(row, row["normalized"]) for row in pair_rows if row["normalized"]]
     for row, name in lowered:
         if len(name) < 5:
             continue
@@ -608,6 +667,9 @@ def possible_duplicates(household_id: int, threshold: float = 0.86) -> list[dict
         a, b = left["normalized"], right["normalized"]
         if not a or not b or a == b:
             continue
+        # Two names that differ only in their numbers are a reference, not a vendor.
+        if differs_only_by_digits(a, b):
+            continue
         longest = max(len(a), len(b))
         # Cheap band first: two names more than 40% apart in length are never one shop.
         if abs(len(a) - len(b)) > max(4, longest * 0.4):
@@ -625,6 +687,8 @@ def possible_duplicates(household_id: int, threshold: float = 0.86) -> list[dict
             pairs.append({"left": left, "right": right, "score": round(score, 3)})
     for left, right in contained:
         if left["id"] == right["id"]:
+            continue
+        if differs_only_by_digits(left["normalized"], right["normalized"]):
             continue
         pairs.append({"left": left, "right": right, "score": 0.9})
     # The containment pass can pair the same two merchants twice (once from each side).

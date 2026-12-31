@@ -870,7 +870,18 @@ body.tx-multi .tx-pick, .tx-row-wrap.is-picked .tx-pick { visibility: visible; }
 .tx-panel { position: sticky; top: calc(var(--topbar-h) + 10px); display: grid; gap: 2px;
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card);
   box-shadow: var(--card-shadow); padding: 14px; }
-@media (max-width: 1180px) { .tx-panel { position: static; } }
+/* `display: grid` above beats the UA's `[hidden] { display: none }`, so `?summary=0` left
+   the panel rendered at the bottom of the list — the toggle looked dead on a phone. */
+.tx-panel[hidden] { display: none; }
+/* Below 1180px there is no second column, so the panel used to render after the whole
+   list — a thousand rows below the button that toggles it, which read as a dead control.
+   It is a full-width card at the TOP of the list there, closed until `?summary=1` asks
+   for it (the stylesheet owns the default, so nothing flashes before JS runs). */
+@media (max-width: 1180px) {
+  .tx-panel { position: static; }
+  .tx-layout[data-summary-state="auto"] .tx-panel { display: none; }
+  .tx-layout[data-summary-state="1"] .tx-panel { order: -1; }
+}
 .tx-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .tx-panel-title { font: 650 13.5px/1.2 var(--font-ui); }
 .tx-panel-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
@@ -886,23 +897,37 @@ body.tx-multi .tx-pick, .tx-row-wrap.is-picked .tx-pick { visibility: visible; }
 .tx-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
 
 /* filters popover (two panes) */
+/* The dialog is a fixed box, so it must fit the *viewport*, not the page: `dvh` (the
+   on-screen keyboard shrinks it), a flex column whose middle can actually shrink, and
+   `overflow: hidden` so a long list scrolls inside the pane instead of painting over the
+   footer and past the bottom edge. Flex, not grid: a `1fr` grid row inside a *max-height*
+   container is sized by its content (the available space is indefinite), so the list grew
+   to 1900px and the footer was drawn across it. `flex: 1 1 auto` + `min-height: 0` shrinks. */
 .fx-pop {
   position: fixed; z-index: 60; top: calc(var(--topbar-h) + 64px); left: 50%; transform: translateX(-50%);
-  width: min(660px, calc(100vw - 24px)); max-height: min(72vh, 620px);
+  width: min(660px, calc(100vw - 24px));
+  max-height: min(72dvh, 620px, calc(100dvh - var(--topbar-h) - 72px));
   background: var(--bg-elev); border: 1px solid var(--border); border-radius: 14px;
-  box-shadow: var(--shadow); display: grid; grid-template-rows: auto 1fr auto;
+  box-shadow: var(--shadow); display: flex; flex-direction: column;
+  overflow: hidden;
 }
 .fx-pop[hidden] { display: none; }
-.fx-head { padding: 12px 14px 8px; font: 700 13px/1 var(--font-ui); display: flex; justify-content: space-between; align-items: center; }
-.fx-body { display: grid; grid-template-columns: 168px minmax(0, 1fr); min-height: 0; border-top: 1px solid var(--border-soft); }
-.fx-nav { display: grid; align-content: start; gap: 2px; padding: 8px; border-right: 1px solid var(--border-soft); overflow-y: auto; }
+.fx-head { flex: 0 0 auto; padding: 12px 14px 8px; font: 700 13px/1 var(--font-ui); display: flex; justify-content: space-between; align-items: center; }
+.fx-body { flex: 1 1 auto; display: grid; grid-template-columns: 168px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+  min-height: 0; overflow: hidden; border-top: 1px solid var(--border-soft); }
+.fx-nav { display: grid; align-content: start; gap: 2px; padding: 8px; border-right: 1px solid var(--border-soft);
+  overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
 .fx-nav button {
   text-align: left; padding: 8px 10px; border: 0; border-radius: 8px; background: none;
   color: var(--ink-2); font: 500 13px/1.2 var(--font-ui); cursor: pointer;
 }
 .fx-nav button:hover { background: var(--surface-2); color: var(--ink); }
 .fx-nav button.is-active { background: color-mix(in srgb, var(--accent) 14%, var(--surface-2)); color: var(--ink); font-weight: 600; }
-.fx-pane { padding: 10px 12px; overflow-y: auto; min-height: 0; }
+.fx-pane { padding: 10px 12px; overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+/* The panes live inside this wrapper, so *it* is the grid item that has to be pinned to the
+   row height — otherwise the wrapper grows to the list's full 1900px and the pane inside it
+   never gets a scrollbar (the list was simply clipped by .fx-body). */
+.fx-panes { min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr); overflow: hidden; }
 .fx-pane[hidden] { display: none; }
 .fx-search { width: 100%; height: 32px; padding: 0 10px; margin-bottom: 8px; border-radius: 8px;
   border: 1px solid var(--border); background: var(--surface-2); color: var(--ink); font-size: 13px; }
@@ -914,7 +939,7 @@ body.tx-multi .tx-pick, .tx-row-wrap.is-picked .tx-pick { visibility: visible; }
 .fx-opt input { accent-color: var(--accent); width: 15px; height: 15px; }
 .fx-opt .fx-n { margin-left: auto; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .fx-all { display: flex; align-items: center; gap: 8px; padding: 6px 4px; font-size: 12.5px; color: var(--muted); }
-.fx-foot { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border-soft); }
+.fx-foot { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border-soft); }
 .fx-count { font-size: 12px; color: var(--muted); margin-left: auto; }
 .fx-range { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 
@@ -996,9 +1021,18 @@ body.tx-multi .tx-pick, .tx-row-wrap.is-picked .tx-pick { visibility: visible; }
   .tx-toolbar .tx-toolbtn[data-summary-toggle] { padding: 0 8px; }
   .tx-tabs { gap: 2px; }
   .tx-tab { padding: 6px 9px; font-size: 12px; }
-  .fx-pop { top: 8px; left: 8px; right: 8px; transform: none; width: auto; }
+  .fx-pop { top: 8px; left: 8px; right: 8px; transform: none; width: auto;
+            max-height: calc(100dvh - 16px); }
   .fx-body { grid-template-columns: 118px minmax(0, 1fr); }
+  .fx-foot { flex-wrap: wrap; row-gap: 6px; }
+  .fx-count { margin-left: 0; order: -1; flex: 1 1 100%; }
   .tx-drawer { width: 100vw; }
+}
+
+/* A phone held sideways has ~360px of height: the dialog keeps its 8px margins and
+   gives the rest to the list, whatever the width. */
+@media (max-height: 560px) {
+  .fx-pop { top: 8px; max-height: calc(100dvh - 16px); }
 }
 
 
@@ -1244,6 +1278,7 @@ a.bud-actual-link:hover { color: var(--accent-text); }
 .pop {
   position: absolute; z-index: 40; top: calc(100% + 6px); right: 0;
   min-width: 260px; max-width: min(360px, calc(100vw - 32px));
+  max-height: min(72dvh, calc(100dvh - 24px)); overflow-y: auto; overscroll-behavior: contain;
   background: var(--bg-elev); border: 1px solid var(--border); border-radius: 14px;
   box-shadow: var(--shadow); padding: 12px; display: grid; gap: 8px;
 }
@@ -1332,8 +1367,22 @@ a.bud-actual-link:hover { color: var(--accent-text); }
 .cf-bar { display: block; height: 7px; border-radius: var(--r-pill); background: var(--surface-3); overflow: hidden; }
 .cf-bar-fill { display: block; height: 100%; width: 0; border-radius: var(--r-pill); background: currentColor; }
 .cf-empty { padding: 22px 6px; color: var(--muted); font-size: 13px; }
-.cf-filter-pop { min-width: 320px; }
-.cf-filter-grid { display: grid; gap: 10px; max-height: min(46vh, 380px); overflow-y: auto; }
+/* The shared filter popover is the same shape as the ledger's: a fixed-height box whose
+   list scrolls and whose Clear all / Apply footer stays put. Without this it ran off the
+   bottom of a phone in landscape and the buttons were unreachable. */
+.cf-filter-pop { min-width: 320px; display: flex; flex-direction: column; overflow: hidden;
+  max-height: min(72dvh, 620px, calc(100dvh - 24px)); }
+.cf-filter-pop > form { flex: 1 1 auto; display: flex; flex-direction: column;
+  gap: 8px; min-height: 0; }
+.cf-filter-grid { flex: 1 1 auto; display: grid; gap: 10px; max-height: min(46dvh, 380px); min-height: 0;
+  overflow-y: auto; overscroll-behavior: contain; }
+/* A phone held sideways has ~360px of height and this popover opens under a button near the
+   top of a long page, so an absolutely-positioned box still ran past the bottom edge. Pin it
+   to the viewport there: the list scrolls, Clear all / Apply stay reachable. */
+@media (max-height: 560px) {
+  .cf-filter-pop { position: fixed; top: 8px; right: 8px; left: auto; bottom: auto;
+                   max-height: calc(100dvh - 16px); }
+}
 .cf-filter-group { border: 0; margin: 0; padding: 0; display: grid; gap: 2px; }
 .cf-filter-group legend { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--faint); padding: 0 0 4px; }
 .cf-check { display: flex; align-items: center; gap: 7px; font-size: 12.5px; padding: 3px 2px; border-radius: 6px; cursor: pointer; }

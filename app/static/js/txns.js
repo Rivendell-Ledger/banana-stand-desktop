@@ -282,5 +282,28 @@
     panel.hidden = true;
   }
 
+  /* ---------------------------------------------------------------- the summary toggle */
+  /* One button, two layouts. On a desktop the panel is the right-hand column and open by
+     default; below 1180px it is a card at the top of the list and closed by default (the
+     stylesheet owns that default, so nothing flashes). A tap therefore has to do whatever
+     the *current* viewport needs, so the href is rebuilt from the panel's real visibility
+     instead of the server's desktop-shaped guess — that guess is what made the button look
+     dead on a phone. */
+  const summaryToggle = document.querySelector("[data-summary-toggle]");
+  if (panel && summaryToggle) {
+    const syncSummary = () => {
+      const open = !panel.hidden && window.getComputedStyle(panel).display !== "none";
+      const url = new URL(window.location.href);
+      url.searchParams.delete("summary");
+      url.searchParams.set("summary", open ? "0" : "1");
+      summaryToggle.setAttribute("href", url.pathname + "?" + url.searchParams.toString());
+      summaryToggle.setAttribute("aria-pressed", open ? "true" : "false");
+    };
+    syncSummary();
+    const narrow = window.matchMedia("(max-width: 1180px)");
+    if (narrow.addEventListener) narrow.addEventListener("change", syncSummary);
+    else if (narrow.addListener) narrow.addListener(syncSummary);
+  }
+
   window.bsLedgerMoney = money;
 })();

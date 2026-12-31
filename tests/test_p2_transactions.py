@@ -548,6 +548,98 @@ def test_merchant_rename_moves_rows_and_keeps_the_statement(client):
     assert [r["amount_cents"] for r in rows] == [-1000, -2000]
 
 
+def test_duplicate_detector_ignores_cheque_numbers(client):
+    """A cheque number is a reference, not a vendor.
+
+    The live ledger's whole 40-pair suggestion list was "Check #1402 <-> Check #1403" and
+    friends: every cheque is a different payment, so none of them may be offered as one
+    shop. Nothing is renamed or merged — the suggestions are just not made.
+    """
+    sign_up(client)
+    acc = add_account(client)
+    hid = hid_of()
+    today = db.local_today().isoformat()
+    for name in ("Check #1402", "Check #1403", "Check #1404", "CHECK 2210", "chk 88",
+                 "DRAFT 1042", "Teller Cashed Check", "4412"):
+        insert(hid, acc, -5000, name, today)
+
+    pairs = txledger.possible_duplicates(hid)
+    names = {p["left"]["name"] for p in pairs} | {p["right"]["name"] for p in pairs}
+    assert names == set(), f"reference names must not pair: {sorted(names)}"
+    # The rows are still there, untouched.
+    assert db.query_one("SELECT COUNT(*) AS n FROM merchants")["n"] == 8
+
+
+def test_duplicate_detector_ignores_names_that_differ_only_by_digits(client):
+    """'Zelle 123' and 'Zelle 456' are two payments, not two spellings of one vendor."""
+    sign_up(client)
+    acc = add_account(client)
+    hid = hid_of()
+    today = db.local_today().isoformat()
+    for name in ("Zelle 123", "Zelle 456", "POS 4412", "POS 4413"):
+        insert(hid, acc, -2500, name, today)
+    assert txledger.possible_duplicates(hid) == []
+
+    # A real vendor variant still pairs, and so does a store number on one side only.
+    insert(hid, acc, -900, "Corner Coffee", today)
+    insert(hid, acc, -900, "Corner Coffee Shop", today)
+    insert(hid, acc, -700, "Fuel Stop", today)
+    insert(hid, acc, -700, "Fuel Stop 44", today)
+    pairs = txledger.possible_duplicates(hid)
+    found = {frozenset((p["left"]["name"], p["right"]["name"])) for p in pairs}
+    assert frozenset(("Corner Coffee", "Corner Coffee Shop")) in found
+    assert frozenset(("Fuel Stop", "Fuel Stop 44")) in found
+
+
+def test_reference_name_rules():
+    """The filter is a name test, so it can be checked without a database."""
+    for name in ("Check #1402", "CHECK 2210", "check 4021", "chk 88", "DRAFT 1042",
+                 "Withdrawal Trans To Loan ############1328", "Teller Cashed Check",
+                 "4412", "#4412", "POS 4412", "Payment", "Deposit", ""):
+        assert txledger.is_reference_name(name), name
+    for name in ("Alamo Drafthouse", "Corner Coffee", "Giant Food", "7-Eleven",
+                 "Zelle 123", "Lockheed Martin", "Bull Run"):
+        assert not txledger.is_reference_name(name), name
+
+
+def test_differs_only_by_digits_keeps_identical_numbers():
+    assert txledger.differs_only_by_digits("zelle 123", "zelle 456")
+    assert txledger.differs_only_by_digits("pos 4412", "pos 4413")
+    assert txledger.differs_only_by_digits("check 1402", "check 1403")
+    # Same digits, different punctuation: one shop, still a suggestion.
+    assert not txledger.differs_only_by_digits("7-eleven", "7 eleven")
+    # A store number on one side only is the documented "coffee shop 1234" case.
+    assert not txledger.differs_only_by_digits("coffee shop", "coffee shop 1234")
+
+
+def test_summary_toggle_is_a_panel_icon_with_a_mobile_default(client):
+    """The toggle says Summary, draws a side panel, and is closed by default on a phone."""
+    sign_up(client)
+    page = client.get("/transactions").text
+    assert 'data-summary-toggle' in page
+    assert 'aria-label="Summary"' in page
+    assert 'title="Show/Hide the summary"' in page
+    # The glyph itself: a side panel, not the bar chart that read as "Chart" (the sidebar's
+    # Cash Flow link still uses ico-bars, so the assertion has to be scoped to the button).
+    toggle = re.search(r'<a class="tx-toolbtn"[^>]*data-summary-toggle.*?</a>', page, re.S)
+    assert toggle, "the summary toggle is missing"
+    assert "ico-panel-right" in toggle.group(0)
+    assert "ico-bars" not in toggle.group(0)
+    assert 'data-summary-state="auto"' in page
+    # The stylesheet owns the phone default, so there is no flash before JS runs.
+    css = client.get("/static/css/shell.css").text
+    assert '.tx-layout[data-summary-state="auto"] .tx-panel { display: none; }' in css
+    assert '.tx-layout[data-summary-state="1"] .tx-panel { order: -1; }' in css
+    # `display: grid` on .tx-panel beats the UA's [hidden] rule, so it needs its own.
+    assert ".tx-panel[hidden] { display: none; }" in css
+
+    opened = client.get("/transactions?summary=1").text
+    assert 'data-summary-state="1"' in opened
+    closed = client.get("/transactions?summary=0").text
+    assert 'data-summary-state="0"' in closed
+    assert 'data-summary-panel hidden' in closed
+
+
 def test_duplicate_detector_and_merge_with_undo(client):
     sign_up(client)
     acc = add_account(client)

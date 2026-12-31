@@ -189,6 +189,18 @@ def test_back_to_top_button_is_on_every_page_and_starts_hidden(client):
     assert 'class="top-fab"' in client.get("/login").text
 
 
+def test_back_to_top_circle_is_only_an_arrow(client):
+    """No decoration inside the disc: the striped "awning" band read as vertical bars."""
+    create_household(client)
+    sign_in(client)
+    page = client.get("/").text
+    assert "top-fab-awning" not in page
+    css = client.get("/static/css/app.css").text
+    assert ".top-fab-awning" not in css
+    # The arrow itself stays.
+    assert '<path d="M12 18V6"/>' in page
+
+
 def test_back_to_top_slot_sits_between_the_nav_and_the_foot(client):
     """On a desktop the circle lives in the sidebar's gap: one button, one slot, in order.
 
